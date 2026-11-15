@@ -559,10 +559,8 @@ except ImportError:
 
 @app.post("/api/v1/refresh/trigger")
 @app.post("/api/refresh/trigger")
-async def trigger_refresh(background_tasks: BackgroundTasks):
+async def trigger_refresh():
     """Triggers the refresh pipeline in background and returns immediate status."""
-    from app.refresh_pipeline.orchestrator import RefreshPipelineOrchestrator
-    background_tasks.add_task(RefreshPipelineOrchestrator.run_full_refresh)
     result = refresh_orchestrator.trigger()
     return {
         **result,

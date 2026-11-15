@@ -897,7 +897,7 @@ class TradeIdeasEngine:
                 from backend.app.quant_engine.reversal_scanner import ReversalScanner
             except ImportError:
                 from app.quant_engine.reversal_scanner import ReversalScanner
-            reversals_summary = ReversalScanner.run_reversal_scan(force=force_refresh)
+            reversals_summary = ReversalScanner.run_reversal_scan(force=force_refresh, universe_limit=75)
         except Exception as rev_err:
             logger.debug(f"[TradeIdeasEngine] Reversal scan integration notice: {rev_err}")
 

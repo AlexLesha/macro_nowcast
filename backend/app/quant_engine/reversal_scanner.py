@@ -253,7 +253,7 @@ class ReversalScanner:
     def run_reversal_scan(
         cls,
         force: bool = False,
-        universe_limit: int = 500,
+        universe_limit: int = 150,
         account_equity: float = 100000.0,
         risk_pct: float = 1.0,
     ) -> Dict[str, Any]:

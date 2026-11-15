@@ -828,10 +828,8 @@ except ImportError:
 
 @api_router.post("/v1/refresh/trigger")
 @api_router.post("/refresh/trigger")
-async def trigger_refresh_pipeline(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+async def trigger_refresh_pipeline():
     """Triggers the full 4-stage pipeline across media scrapers, quant engines, and LLM synthesis in background."""
-    from app.refresh_pipeline.orchestrator import RefreshPipelineOrchestrator
-    background_tasks.add_task(RefreshPipelineOrchestrator.run_full_refresh)
     result = refresh_orchestrator.trigger()
     return {
         **result,

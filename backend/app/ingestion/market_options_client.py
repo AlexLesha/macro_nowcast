@@ -158,9 +158,32 @@ class MarketOptionsClient:
         target_tickers = tickers or DEFAULT_RISK_MATRIX_TICKERS
         total_ingested = 0
 
+        # High-performance batch download across all target tickers (~2s vs 60s sequential)
+        batch_dfs: Dict[str, pd.DataFrame] = {}
+        try:
+            raw = yf.download(target_tickers, period="1y", interval="1d", auto_adjust=True, progress=False)
+            if not raw.empty and isinstance(raw.columns, pd.MultiIndex):
+                for tk in target_tickers:
+                    try:
+                        sub = pd.DataFrame({
+                            "open": raw["Open"][tk],
+                            "high": raw["High"][tk],
+                            "low": raw["Low"][tk],
+                            "close": raw["Close"][tk],
+                            "volume": raw["Volume"][tk],
+                        }).dropna(subset=["close"])
+                        if not sub.empty:
+                            sub.index = pd.to_datetime(sub.index).tz_localize(None)
+                            batch_dfs[tk] = sub
+                    except Exception:
+                        pass
+        except Exception as e:
+            logger.warning(f"Batch market download notice (falling back to sequential): {e}")
+
         for ticker in target_tickers:
-            logger.info(f"Ingesting daily market data for {ticker}")
-            df = self.fetch_ticker_daily(ticker, period="1y")
+            df = batch_dfs.get(ticker)
+            if df is None or df.empty:
+                df = self.fetch_ticker_daily(ticker, period="1y")
             if df.empty:
                 continue
 
