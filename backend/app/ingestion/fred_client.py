@@ -1,7 +1,8 @@
 import io
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import httpx
 import numpy as np
 import pandas as pd
@@ -29,7 +30,7 @@ class FredClient:
             headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MacroPulseAlpha/1.0"
             },
-            timeout=30.0,
+            timeout=8.0,
             follow_redirects=True,
         )
 
@@ -182,15 +183,96 @@ class FredClient:
             logger.error(f"Error persisting FRED records for {series_id}: {e}")
             return 0
 
-    def ingest_all_series(self, db: Session, series_list: Optional[List[str]] = None, limit_records: int = 120) -> Dict[str, int]:
-        """Ingests all configured FRED macro series."""
+    def ingest_all_series(self, db: Session, series_list: Optional[List[str]] = None, limit_records: int = 120, force: bool = False) -> Dict[str, int]:
+        """Ingests configured FRED macro series with concurrent fetching and smart 12-hour DB freshness caching."""
         targets = series_list or settings.FRED_SERIES
         results = {}
-        for s_id in targets:
+
+        # 1. Identify series that already have fresh records in DB (<12 hours old)
+        stale_targets = list(targets)
+        if not force:
             try:
-                cnt = self.ingest_series(s_id, db, limit_records=limit_records)
-                results[s_id] = cnt
+                cutoff = datetime.now(timezone.utc) - timedelta(hours=12)
+                fresh_rows = (
+                    db.query(MacroSeries.series_id)
+                    .filter(MacroSeries.series_id.in_(targets), MacroSeries.updated_at >= cutoff)
+                    .distinct()
+                    .all()
+                )
+                fresh_set = {r[0] for r in fresh_rows}
+                for s_id in fresh_set:
+                    results[s_id] = 1  # Marked as up to date
+                stale_targets = [s for s in targets if s not in fresh_set]
+                if not stale_targets:
+                    logger.info(f"All {len(targets)} FRED series are up to date in DB (<12h). Skipping re-download.")
+                    return results
+                logger.info(f"Fetching {len(stale_targets)} stale/missing FRED series concurrently: {stale_targets}")
             except Exception as e:
-                logger.error(f"Error ingesting {s_id}: {e}")
+                logger.warning(f"Error checking DB freshness for FRED series: {e}")
+                stale_targets = list(targets)
+
+        # 2. Concurrently fetch raw DataFrames across workers (~1s vs 120s sequential)
+        raw_dfs: Dict[str, pd.DataFrame] = {}
+        with ThreadPoolExecutor(max_workers=min(5, len(stale_targets))) as executor:
+            future_to_sid = {executor.submit(self.fetch_series_df, s_id): s_id for s_id in stale_targets}
+            for future in as_completed(future_to_sid):
+                s_id = future_to_sid[future]
+                try:
+                    df = future.result()
+                    raw_dfs[s_id] = df
+                except Exception as e:
+                    logger.warning(f"Error in concurrent fetch for {s_id}: {e}")
+                    raw_dfs[s_id] = pd.DataFrame()
+
+        # 3. Process and persist transformed series into DB
+        for s_id in stale_targets:
+            raw_df = raw_dfs.get(s_id, pd.DataFrame())
+            if raw_df.empty:
                 results[s_id] = 0
+                continue
+            try:
+                transformed_df = self.compute_transformations(raw_df)
+                if limit_records:
+                    transformed_df = transformed_df.tail(limit_records)
+
+                now = datetime.now(timezone.utc)
+                existing_records = {r.date: r for r in db.query(MacroSeries).filter_by(series_id=s_id).all()}
+                inserted_count = 0
+
+                for idx_date, row in transformed_df.iterrows():
+                    record_date = idx_date.date()
+                    val = float(row["value"]) if pd.notnull(row["value"]) else None
+                    yoy = float(row["yoy_roc"]) if pd.notnull(row["yoy_roc"]) else None
+                    mom = float(row["mom_roc"]) if pd.notnull(row["mom_roc"]) else None
+                    z_score = float(row["z_score_3y"]) if pd.notnull(row["z_score_3y"]) else None
+
+                    db_item = existing_records.get(record_date)
+                    if db_item:
+                        db_item.value = val
+                        db_item.yoy_roc = yoy
+                        db_item.mom_roc = mom
+                        db_item.z_score_3y = z_score
+                        db_item.updated_at = now
+                    else:
+                        db_item = MacroSeries(
+                            series_id=s_id,
+                            source="FRED",
+                            date=record_date,
+                            value=val,
+                            yoy_roc=yoy,
+                            mom_roc=mom,
+                            z_score_3y=z_score,
+                            updated_at=now,
+                        )
+                        db.add(db_item)
+                        existing_records[record_date] = db_item
+                    inserted_count += 1
+
+                db.commit()
+                results[s_id] = inserted_count
+            except Exception as e:
+                db.rollback()
+                logger.error(f"Error persisting {s_id}: {e}")
+                results[s_id] = 0
+
         return results

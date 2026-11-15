@@ -99,7 +99,7 @@ def fetch_fcte_holdings() -> HoldingsResult:
         "Accept-Language": "en-US,en;q=0.5",
     }
     try:
-        with httpx.Client(headers=headers, timeout=20.0, follow_redirects=True) as client:
+        with httpx.Client(headers=headers, timeout=8.0, follow_redirects=True) as client:
             res = client.get(FCTE_URL)
             if res.status_code != 200:
                 err_msg = f"Data not available: HTTP {res.status_code} {res.reason_phrase}"
@@ -194,7 +194,7 @@ class EtfHoldingsClient:
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
                 "Accept-Language": "en-US,en;q=0.5",
             },
-            timeout=25.0,
+            timeout=8.0,
             follow_redirects=True,
         )
 

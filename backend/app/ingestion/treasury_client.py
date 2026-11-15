@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, date, timezone
+from datetime import datetime, date, timezone, timedelta
 from typing import Dict, Any, List, Optional
 import httpx
 from sqlalchemy.orm import Session
@@ -27,7 +27,7 @@ class TreasuryClient:
             "page[size]": page_size,
         }
         try:
-            with httpx.Client(headers=self.headers, timeout=20.0) as client:
+            with httpx.Client(headers=self.headers, timeout=10.0) as client:
                 res = client.get(url, params=params)
                 res.raise_for_status()
                 data = res.json()
@@ -66,7 +66,7 @@ class TreasuryClient:
             "page[size]": page_size,
         }
         try:
-            with httpx.Client(headers=self.headers, timeout=20.0) as client:
+            with httpx.Client(headers=self.headers, timeout=10.0) as client:
                 res = client.get(url, params=params)
                 res.raise_for_status()
                 data = res.json()
@@ -89,48 +89,66 @@ class TreasuryClient:
             logger.error(f"Error fetching MTS deficits from Treasury API: {e}")
             return []
 
-    def ingest_treasury_data(self, db: Session) -> Dict[str, int]:
-        """Ingests live TGA balances and MTS deficit outlays into MacroSeries table."""
+    def ingest_treasury_data(self, db: Session, force: bool = False) -> Dict[str, int]:
+        """Ingests live TGA balances and MTS deficit outlays into MacroSeries table with batched DB queries."""
+        if not force:
+            try:
+                cutoff = datetime.now(timezone.utc) - timedelta(hours=12)
+                recent = db.query(MacroSeries).filter(MacroSeries.series_id == "TGA_DAILY", MacroSeries.updated_at >= cutoff).first()
+                if recent:
+                    logger.info("Treasury data (TGA_DAILY) already fresh in DB (<12h). Skipping re-download.")
+                    return {"TGA_DAILY": 1, "MTS_NET_OUTLAYS": 1}
+            except Exception as e:
+                logger.warning(f"Error checking Treasury freshness: {e}")
+
         tga_data = self.fetch_tga_cash_balance(page_size=120)
         mts_data = self.fetch_mts_deficits(page_size=60)
         
         counts = {"TGA_DAILY": 0, "MTS_NET_OUTLAYS": 0}
         now = datetime.now(timezone.utc)
 
+        # Batch-fetch existing records to avoid 180 individual DB queries
+        existing_tga = {r.date: r for r in db.query(MacroSeries).filter_by(series_id="TGA_DAILY").all()}
+        existing_mts = {r.date: r for r in db.query(MacroSeries).filter_by(series_id="MTS_NET_OUTLAYS").all()}
+
         # Ingest TGA
         for item in tga_data:
             rec_date = item["date"]
             val = item["value"]
-            existing = db.query(MacroSeries).filter_by(series_id="TGA_DAILY", date=rec_date).first()
+            existing = existing_tga.get(rec_date)
             if existing:
                 existing.value = val
                 existing.updated_at = now
             else:
-                db.add(MacroSeries(
+                new_row = MacroSeries(
                     series_id="TGA_DAILY",
                     source="US_TREASURY_DTS",
                     date=rec_date,
                     value=val,
                     updated_at=now,
-                ))
+                )
+                db.add(new_row)
+                existing_tga[rec_date] = new_row
             counts["TGA_DAILY"] += 1
 
         # Ingest MTS
         for item in mts_data:
             rec_date = item["date"]
             val = item["value"]
-            existing = db.query(MacroSeries).filter_by(series_id="MTS_NET_OUTLAYS", date=rec_date).first()
+            existing = existing_mts.get(rec_date)
             if existing:
                 existing.value = val
                 existing.updated_at = now
             else:
-                db.add(MacroSeries(
+                new_row = MacroSeries(
                     series_id="MTS_NET_OUTLAYS",
                     source="US_TREASURY_MTS",
                     date=rec_date,
                     value=val,
                     updated_at=now,
-                ))
+                )
+                db.add(new_row)
+                existing_mts[rec_date] = new_row
             counts["MTS_NET_OUTLAYS"] += 1
 
         try:

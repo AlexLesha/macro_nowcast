@@ -63,7 +63,7 @@ export const RefreshModal: React.FC<RefreshModalProps> = ({
         // Connect to SSE stream
         eventSource = new EventSource(getApiUrl("/api/v1/refresh/stream"));
 
-        eventSource.onmessage = (event) => {
+        const handleEvent = (event: MessageEvent) => {
           if (!isSubscribed) return;
           try {
             const data: StreamEvent = JSON.parse(event.data);
@@ -92,6 +92,10 @@ export const RefreshModal: React.FC<RefreshModalProps> = ({
             // Non-JSON comments/heartbeats
           }
         };
+
+        eventSource.onmessage = handleEvent;
+        eventSource.addEventListener("progress", handleEvent as EventListener);
+        eventSource.addEventListener("complete", handleEvent as EventListener);
 
         eventSource.onerror = () => {
           if (status === "RUNNING") {
