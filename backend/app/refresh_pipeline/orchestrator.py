@@ -274,6 +274,13 @@ class RefreshPipelineOrchestrator:
             snapshot.debt_to_liquidity_pct = glob_liq.get("debt_to_liquidity_pct", 114.0)
             db.commit()
 
+            # Atomically refresh the Central Global Macro State in DB and hot memory
+            try:
+                from app.quant_engine.global_macro_state import GlobalMacroStateManager
+                GlobalMacroStateManager.get_global_macro_state(force_refresh=True)
+            except Exception as gms_err:
+                logger.warning(f"[Pipeline] GlobalMacroStateManager sync notice: {gms_err}")
+
             return {
                 "us_monthly_quad": current_quad,
                 "grid_regime": grid_regime,

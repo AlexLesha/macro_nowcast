@@ -132,17 +132,20 @@ class PortfolioOptimizerEngine:
         now_iso = datetime.now(timezone.utc).isoformat()
         returns_df = cls.fetch_universe_returns()
 
-        # 1. Fetch live Macro & Liquidity State
-        macro_regime = "DEFLATION"
+        # 1. Fetch live Macro & Liquidity State from Central GlobalMacroStateManager (<0.1ms)
+        macro_regime = "REFLATION"
         liquidity_trend = "EXPANSION"
         try:
-            liq_payload = LiquidityEngine.build_complete_liquidity_payload(force_refresh=False)
-            macro_regime = liq_payload.get("macro_regime", {}).get("primary_regime", "DEFLATION").upper()
-            liq_series = liq_payload.get("us_net_liquidity", {})
-            net_liq_4w = float(liq_series.get("net_liquidity_4w_change_bn", 0.0))
-            liquidity_trend = "EXPANSION" if net_liq_4w >= 0 else "CONTRACTION"
+            try:
+                from app.quant_engine.global_macro_state import GlobalMacroStateManager
+            except ImportError:
+                from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+            state = GlobalMacroStateManager.get_global_macro_state(force_refresh=False)
+            macro_regime = state.get("regime", {}).get("active_regime_label", "REFLATION").upper()
+            monthly_roc = float(state.get("liquidity", {}).get("monthly_roc_bn", 50.0))
+            liquidity_trend = "EXPANSION" if monthly_roc >= 0 else "CONTRACTION"
         except Exception as e:
-            logger.debug(f"[PortfolioOptimizer] Liquidity fetch notice: {e}")
+            logger.debug(f"[PortfolioOptimizer] Central macro state fetch notice: {e}")
 
         # 2. Riskfolio HRP Optimization
         hrp_weights: Dict[str, float] = {}

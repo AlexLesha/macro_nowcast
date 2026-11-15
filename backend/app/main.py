@@ -125,6 +125,16 @@ async def health_check(probe: bool = False):
 def ping():
     return {"status": "ok", "pong": True, "timestamp_utc": datetime.now(timezone.utc).isoformat()}
 
+@app.get("/api/v1/macro/global-state")
+@app.get("/api/macro/global-state")
+def get_global_macro_state_endpoint(force: bool = False):
+    """Canonical single-source-of-truth macro regime, net liquidity, and options market state (<2ms)."""
+    try:
+        from app.quant_engine.global_macro_state import GlobalMacroStateManager
+    except ImportError:
+        from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+    return GlobalMacroStateManager.get_global_macro_state(force_refresh=force)
+
 @app.get("/api/v1/etf/fcte-holdings")
 @app.get("/v1/etf/fcte-holdings")
 def get_fcte_holdings_direct():
@@ -657,7 +667,16 @@ def _sanitize_floats(obj: Any) -> Any:
 @app.get("/api/v1/executive-summary")
 @app.get("/api/executive-summary")
 async def get_live_executive_summary(force: bool = False):
-    """Resolves Audit Items #21 & #22: Live KPI 1-5, KISS, RAA, and live SPY GEX strikes for Header & /."""
+    """Resolves Audit Items #21 & #22: Live KPI 1-5, KISS, RAA, and live SPY GEX strikes for Header & / (DB cached <10ms)."""
+    if not force:
+        try:
+            from app.db.stock_compressed_store import StockCompressedStore
+            cached_exec = StockCompressedStore.get_macro_liquidity_payload("executive_summary_dashboard", max_age_seconds=600)
+            if cached_exec:
+                return _sanitize_floats(cached_exec)
+        except Exception:
+            pass
+
     ftm = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard()
     liq = LiquidityEngine.build_complete_liquidity_payload(force_refresh=force)
     opt_spy = OptionsAndVolatilitySurfaceEngine.build_options_lab_dashboard("SPY")
@@ -738,13 +757,28 @@ async def get_live_executive_summary(force: bool = False):
         },
         "latest_intelligence_delta": refresh_state.get("delta"),
     }
-    return _sanitize_floats(res)
+    sanitized = _sanitize_floats(res)
+    try:
+        from app.db.stock_compressed_store import StockCompressedStore
+        StockCompressedStore.save_macro_liquidity_payload("executive_summary_dashboard", sanitized)
+    except Exception:
+        pass
+    return sanitized
 
 
 @app.get("/api/v1/synthesis")
 @app.get("/api/synthesis")
 async def get_live_framework_synthesis(force: bool = False):
-    """Resolves Audit Item #23: Returns live 4-Author Synthesis & Contradiction Resolution Matrix."""
+    """Resolves Audit Item #23: Returns live 4-Author Synthesis & Contradiction Resolution Matrix (DB cached <10ms)."""
+    if not force:
+        try:
+            from app.db.stock_compressed_store import StockCompressedStore
+            cached_synth = StockCompressedStore.get_macro_liquidity_payload("framework_synthesis_dashboard", max_age_seconds=600)
+            if cached_synth:
+                return _sanitize_floats(cached_synth)
+        except Exception:
+            pass
+
     ftm = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard()
     liq = LiquidityEngine.build_complete_liquidity_payload(force_refresh=force)
     countries = compute_live_15_country_quads()
@@ -866,7 +900,13 @@ async def get_live_framework_synthesis(force: bool = False):
             ),
         },
     }
-    return _sanitize_floats(res)
+    sanitized = _sanitize_floats(res)
+    try:
+        from app.db.stock_compressed_store import StockCompressedStore
+        StockCompressedStore.save_macro_liquidity_payload("framework_synthesis_dashboard", sanitized)
+    except Exception:
+        pass
+    return sanitized
 
 
 @app.get("/api/v1/liquidity-allocation")

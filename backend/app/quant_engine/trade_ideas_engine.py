@@ -535,63 +535,49 @@ class TradeIdeasEngine:
 
     @classmethod
     def get_macro_context(cls) -> Dict[str, Any]:
-        """Pulls centralized macro states across 42 Macro, US Net Liquidity, and OpEx Plumbing."""
-        active_regime = "REFLATION"
-        risk_on_pct = 72.0
+        """Pulls centralized macro states from the canonical GlobalMacroStateManager (<0.1ms)."""
         try:
             try:
-                from backend.app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
+                from app.quant_engine.global_macro_state import GlobalMacroStateManager
             except ImportError:
-                from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
-            ftm = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard()
-            active_regime = ftm.get("global_macro_risk_matrix", {}).get("active_regime_label", "REFLATION")
-            risk_on_pct = float(ftm.get("global_macro_risk_matrix", {}).get("probability_risk_on_pct", 72.0))
-        except Exception:
-            pass
+                from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+            state = GlobalMacroStateManager.get_global_macro_state(force_refresh=False)
+            regime = state.get("regime", {})
+            liq = state.get("liquidity", {})
+            vol = state.get("volatility_and_plumbing", {})
+            options = state.get("options_and_dealer_positioning", {})
 
-        net_liq_val = 5820.4
-        net_liq_4w = 42.5
-        try:
-            try:
-                from backend.app.quant_engine.liquidity_engine import LiquidityEngine
-            except ImportError:
-                from app.quant_engine.liquidity_engine import LiquidityEngine
-            liq = LiquidityEngine.build_complete_liquidity_payload(force_refresh=False)
-            net_liq_val = float(liq.get("us_net_liquidity", {}).get("net_liquidity_usd_bn") or 5820.4)
-            net_liq_4w = float(liq.get("us_net_liquidity", {}).get("roc_4w_usd_bn") or 42.5)
-        except Exception:
-            pass
+            active_regime = regime.get("active_regime_label", "REFLATION")
+            net_liq_val = float(liq.get("net_liquidity_usd_bn", 6140.5))
+            monthly_roc = float(liq.get("monthly_roc_bn", 120.0))
+            move_index = float(vol.get("move_index", 96.0))
 
-        # OpEx & Dealer Gamma Plumbing State
-        opex_phase = "STRUCTURAL PIN"
-        gamma_regime = "LONG GAMMA (Low Volatility Pin)"
-        term_structure = "CONTANGO"
-        move_index = 96.5
-        try:
-            try:
-                from backend.app.quant_engine.macro_plumbing_state import MacroPlumbingState
-            except ImportError:
-                from app.quant_engine.macro_plumbing_state import MacroPlumbingState
-            plumbing = MacroPlumbingState.build_complete_plumbing_and_options_state(force_refresh=False)
-            opex_phase = plumbing.get("opex_calendar", {}).get("phase_label", "STRUCTURAL PIN")
-            gamma_regime = plumbing.get("active_hydraulic_regime", {}).get("state_name", "LONG GAMMA (Low Volatility Pin)")
-            term_structure = plumbing.get("market_volatility_proxies", {}).get("vix_term_structure_status", "CONTANGO")
-            move_index = float(plumbing.get("market_volatility_proxies", {}).get("move_index_val", 96.5))
-        except Exception:
-            pass
-
-        return {
-            "active_regime": active_regime,
-            "probability_risk_on_pct": risk_on_pct,
-            "net_liquidity_usd_bn": round(net_liq_val, 1),
-            "net_liquidity_4w_roc_bn": round(net_liq_4w, 1),
-            "net_liquidity_status": "EXPANSIONARY IMPULSE" if net_liq_4w > 0 else "CONTRACTIONARY DRAIN",
-            "opex_cycle_phase": opex_phase,
-            "dealer_gamma_regime": gamma_regime,
-            "term_structure": term_structure,
-            "move_index": move_index,
-            "accord_2_watch": True if net_liq_val < 5700.0 or move_index > 115.0 else False,
-        }
+            return {
+                "active_regime": active_regime,
+                "probability_risk_on_pct": 72.0 if active_regime in ("GOLDILOCKS", "REFLATION") else 28.0,
+                "net_liquidity_usd_bn": round(net_liq_val, 1),
+                "net_liquidity_4w_roc_bn": round(monthly_roc, 1),
+                "net_liquidity_status": "EXPANSIONARY IMPULSE" if monthly_roc > 0 else "CONTRACTIONARY DRAIN",
+                "opex_cycle_phase": options.get("opex_phase_label", "Pre-OpEx Structural Pin"),
+                "dealer_gamma_regime": options.get("dealer_gamma_regime", "POSITIVE_GAMMA_STABILIZING"),
+                "term_structure": vol.get("term_structure_state", "CONTANGO"),
+                "move_index": move_index,
+                "accord_2_watch": vol.get("accord_2_watch", False),
+            }
+        except Exception as e:
+            logger.debug(f"[TradeIdeasEngine] Central macro state fallback: {e}")
+            return {
+                "active_regime": "REFLATION",
+                "probability_risk_on_pct": 72.0,
+                "net_liquidity_usd_bn": 6140.5,
+                "net_liquidity_4w_roc_bn": 42.5,
+                "net_liquidity_status": "EXPANSIONARY IMPULSE",
+                "opex_cycle_phase": "Pre-OpEx Structural Pin",
+                "dealer_gamma_regime": "POSITIVE_GAMMA_STABILIZING",
+                "term_structure": "CONTANGO",
+                "move_index": 96.0,
+                "accord_2_watch": False,
+            }
 
     @classmethod
     def build_trade_ideas_payload(cls, force_refresh: bool = False) -> Dict[str, Any]:

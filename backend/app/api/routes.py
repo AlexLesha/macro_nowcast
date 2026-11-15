@@ -65,6 +65,20 @@ def get_health(db: Session = Depends(get_db)):
 
 
 # ----------------------------------------------------
+# Global Macro State Endpoint (Single Source of Truth)
+# ----------------------------------------------------
+@api_router.get("/v1/macro/global-state")
+@api_router.get("/macro/global-state")
+def get_global_macro_state_endpoint(force: bool = False):
+    """Canonical single-source-of-truth macro regime, net liquidity, and options market state (<2ms)."""
+    try:
+        from app.quant_engine.global_macro_state import GlobalMacroStateManager
+    except ImportError:
+        from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+    return GlobalMacroStateManager.get_global_macro_state(force_refresh=force)
+
+
+# ----------------------------------------------------
 # Macro Series Endpoints
 # ----------------------------------------------------
 @api_router.get("/macro/series/latest", response_model=List[MacroSeriesItem])
