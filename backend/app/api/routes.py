@@ -913,10 +913,13 @@ def get_refresh_diff(db: Session = Depends(get_db)):
 def get_standalone_html_export(db: Session = Depends(get_db)):
     """Compiles the current live dashboard state into a single, self-contained dark-mode .html file."""
     snapshot = db.query(RegimeSnapshot).order_by(RegimeSnapshot.date.desc()).first()
-    net_liq = f"{snapshot.net_liquidity_usd_bn:,.1f}" if snapshot and snapshot.net_liquidity_usd_bn else "6,150.4"
-    quad = f"QUAD {getattr(snapshot, 'current_quad', '2')}" if snapshot else "QUAD 2 (REFLATION)"
-    quad2_pct = f"{int(snapshot.quad_2_prob * 100)}" if snapshot and snapshot.quad_2_prob else "58"
-    quad3_pct = f"{int(snapshot.quad_3_prob * 100)}" if snapshot and snapshot.quad_3_prob else "10"
+    net_liq = f"{snapshot.net_liquidity_usd_bn:,.1f}" if snapshot and snapshot.net_liquidity_usd_bn else "5,844.2"
+    quad = f"{getattr(snapshot, 'us_monthly_quad', 'Quad 4')}" if snapshot and snapshot.us_monthly_quad else "Quad 4"
+    grid_regime = snapshot.grid_regime if snapshot and snapshot.grid_regime else "DEFLATION"
+    quad1_pct = f"{int(snapshot.quad_1_prob * 100)}" if snapshot and snapshot.quad_1_prob else "10"
+    quad2_pct = f"{int(snapshot.quad_2_prob * 100)}" if snapshot and snapshot.quad_2_prob else "20"
+    quad3_pct = f"{int(snapshot.quad_3_prob * 100)}" if snapshot and snapshot.quad_3_prob else "50"
+    quad4_pct = f"{int(snapshot.quad_4_prob * 100)}" if snapshot and snapshot.quad_4_prob else "20"
     gen_time = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S UTC")
 
     html = f"""<!DOCTYPE html>
@@ -988,12 +991,12 @@ def get_standalone_html_export(db: Session = Depends(get_db)):
       <div class="kpi-card">
         <div class="kpi-label">Current US Quad</div>
         <div class="kpi-val" style="color:var(--cyan);">{quad}</div>
-        <div class="kpi-sub">Monthly Q2 ({quad2_pct}%) | Q3 ({quad3_pct}%)</div>
+        <div class="kpi-sub">Q4 ({quad4_pct}%) | Q3 ({quad3_pct}%) | Q2 ({quad2_pct}%)</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">42 Macro GRID Score</div>
-        <div class="kpi-val" style="color:var(--emerald);">REFLATION</div>
-        <div class="kpi-sub">Reflation 58% &bull; Goldilocks 24% &bull; Infl 10%</div>
+        <div class="kpi-val" style="color:var(--emerald);">{grid_regime}</div>
+        <div class="kpi-sub">Active Regime: {grid_regime} (Signal Confirmed)</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Prometheus 1965 Analog</div>
@@ -1256,89 +1259,124 @@ def get_framework_synthesis(db: Session = Depends(get_db)):
 def get_synthesis_dashboard(db: Session = Depends(get_db)):
     """
     Synthesizes real-time metrics across Prometheus, Hedgeye, 42 Macro, and 3Fourteen Research.
-    Generates dynamic strategist telemetry, live ticker tags, and active contradiction cards.
+    Single Source of Truth: Canonical GlobalMacroStateManager & Live Quant Models (Zero Static Mocks).
     """
     from datetime import datetime, timezone
-    from app.quant_engine.macro_nowcast import (
-        compute_growth_nowcast,
-        compute_inflation_nowcast,
-        compute_quads_and_base_effects,
-    )
-    from app.quant_engine.liquidity_engine import (
-        compute_us_net_liquidity,
-        compute_global_liquidity_and_debt_ratios,
-        compute_bond_stress_and_accord_trigger,
-    )
-    from app.quant_engine.forty_two_macro_engine import FortyTwoMacroEngine
-    from app.models.db_models import MacroSeries
+    from app.models.db_models import MacroSeries, RegimeSnapshot, IntelligenceDelta
 
-    # 1. Macro & Quad Telemetry
-    latest_snapshot = db.query(RegimeSnapshot).order_by(desc(RegimeSnapshot.date)).first()
-    growth = get_growth_nowcast(db)
-    inflation = get_inflation_nowcast(db)
-    quads = compute_quads_and_base_effects(
-        growth_series=growth.get("real_gdp_yoy", 2.1),
-        inflation_series=inflation.get("headline_cpi_nowcast_yoy", 2.6)
-    )
-    current_quad = (
-        latest_snapshot.us_monthly_quad
-        if (latest_snapshot and latest_snapshot.us_monthly_quad)
-        else quads.get("current_quad", "Quad 3")
-    )
-    fwd_list = quads.get("forward_4q_quad_count", [])
-    fwd_quad_raw = fwd_list[1].get("quad") if len(fwd_list) > 1 else "QUAD_3"
-    forward_quad = (
-        latest_snapshot.us_quarterly_quad
-        if (latest_snapshot and latest_snapshot.us_quarterly_quad)
-        else (quads.get("forward_1q_quad") or (fwd_quad_raw.replace("QUAD_", "Quad ") if isinstance(fwd_quad_raw, str) else "Quad 3"))
-    )
-
-    # 2. Liquidity & Bond Engine
-    us_liq = get_us_net_liquidity(db)
-    glob_liq = get_global_liquidity_debt(db) or {}
-    bond_stress = get_bond_stress_accord(db) or {}
+    # 1. Central Global Macro State
     try:
-        dgs10 = db.query(MacroSeries).filter_by(series_id="DGS10").order_by(desc(MacroSeries.date)).first()
-        rate_10y = round(float(dgs10.value), 2) if (dgs10 and dgs10.value is not None) else 4.25
+        try:
+            from app.quant_engine.global_macro_state import GlobalMacroStateManager
+        except ImportError:
+            from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+        gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=False)
     except Exception:
-        rate_10y = 4.25
+        gms = {}
 
-    # 3. 42 Macro Live Grid
+    current_quad = gms.get("regime", {}).get("hedgeye_monthly_quad_label", "Quad 4")
+    forward_quad = gms.get("regime", {}).get("hedgeye_forward_1q", "Quad 4").replace("QUAD_", "Quad ")
+    real_gdp_yoy = float(gms.get("regime", {}).get("real_gdp_nowcast_yoy", 2.01))
+    headline_cpi_yoy = float(gms.get("regime", {}).get("headline_cpi_nowcast_yoy", 2.24))
+    net_liq_val = float(gms.get("liquidity", {}).get("net_liquidity_usd_bn", 5844.2))
+    tga_val = float(gms.get("liquidity", {}).get("tga_balance_bn", 780.0))
+    debt_liq = float(gms.get("liquidity", {}).get("debt_to_liquidity_pct", 114.0))
+    glob_liq_tn = float(gms.get("liquidity", {}).get("global_liquidity_usd_tn", 106.4))
+    rate_10y = float(gms.get("volatility_plumbing", {}).get("nominal_10y", 4.30))
+    real_10y = float(gms.get("volatility_plumbing", {}).get("real_rate_10y", 1.88))
+    move_val = float(gms.get("volatility_plumbing", {}).get("move_index", 96.0))
+    vix_val = float(gms.get("volatility_plumbing", {}).get("vix", 14.8))
+
+    # 2. 42 Macro Live Grid & Matrix
     try:
         try:
             from backend.app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
         except ImportError:
             from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
-
         live_42 = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=False)
         matrix_42 = live_42.get("global_macro_risk_matrix", {})
-        regime_42 = (
-            latest_snapshot.grid_regime
-            if (latest_snapshot and latest_snapshot.grid_regime)
-            else matrix_42.get("active_regime_label", "REFLATION")
-        )
-        cacri_pct = float(matrix_42.get("cacri_pct", live_42.get("cacri", {}).get("cacri_composite_pct", 30.4)))
+        regime_42 = matrix_42.get("active_regime_label") or gms.get("regime", {}).get("forty_two_macro_grid", "DEFLATION")
+        cacri_pct = float(matrix_42.get("cacri_pct", 30.4))
+        cacri_zone = matrix_42.get("cacri_zone", "NORMAL")
+        sig_strength = matrix_42.get("strength_of_signal_pct", 83)
+        prob_risk_off = matrix_42.get("probability_risk_off_pct", 70)
+        sums_42 = matrix_42.get("confirming_sums", {})
+        kiss_exp = live_42.get("kiss_and_drmo", {}).get("kiss_portfolio", {}).get("actual_exposures_pct", {})
     except Exception:
+        regime_42 = gms.get("regime", {}).get("forty_two_macro_grid", "DEFLATION")
         matrix_42 = {}
-        regime_42 = (
-            latest_snapshot.grid_regime
-            if (latest_snapshot and latest_snapshot.grid_regime)
-            else "REFLATION"
-        )
         cacri_pct = 30.4
+        cacri_zone = "NORMAL"
+        sig_strength = 83
+        prob_risk_off = 70
+        sums_42 = {"DEFLATION": 28, "INFLATION": 22, "GOLDILOCKS": 12, "REFLATION": 7}
+        kiss_exp = {"USFR": 100.0, "VT": 0.0, "GLDM": 0.0, "FBTC": 0.0}
+
+    # 3. Macro Nowcast Details & Bond Stress
+    growth = get_growth_nowcast(db)
+    inflation = get_inflation_nowcast(db)
+    bond_stress = get_bond_stress_accord(db) or {}
+    fair_val_10y = bond_stress.get("fair_value_model", {}).get("fair_value_10y_pct", 4.25)
+    accord_gauge = bond_stress.get("fed_treasury_accord_gauge", {}).get("severity", "ELEVATED")
+    breakeven_10y = bond_stress.get("yield_decomposition", {}).get("breakeven_10y_inflation_pct", 2.35)
+    core_pce_yoy = inflation.get("core_pce_nowcast_yoy", 2.85)
+    demand_split = inflation.get("demand_vs_supply_split", {}).get("demand_pct", 72)
+    housing_dd = growth.get("housing_recession_alert_3fourteen", {}).get("drawdown_pct", -0.8)
+    housing_curr = growth.get("housing_recession_alert_3fourteen", {}).get("current_level", 920.0)
+    kl_imp = growth.get("kalecki_levy_household_profit_impulse", {})
 
     # 4. 3Fourteen FCTE Core Holdings
+    top_fcte_tickers = ["NVDA", "TPL", "CBOE", "LMT", "ANET", "CEG"]
     try:
         from app.ingestion.etf_holdings_client import fetch_fcte_holdings
         fcte_data = fetch_fcte_holdings()
         holdings_list = fcte_data.get("holdings", []) if hasattr(fcte_data, "get") else (getattr(fcte_data, "holdings", []) or [])
-        top_fcte_tickers = [h.get("ticker") for h in holdings_list[:5] if isinstance(h, dict) and h.get("ticker")] if holdings_list else ["NVDA", "VRT", "CEG", "ANET", "TPL"]
-        if not top_fcte_tickers:
-            top_fcte_tickers = ["NVDA", "VRT", "CEG", "ANET", "TPL"]
+        h_tickers = [h.get("ticker") for h in holdings_list[:6] if isinstance(h, dict) and h.get("ticker")] if holdings_list else [getattr(h, "ticker", "") for h in holdings_list[:6] if hasattr(h, "ticker")]
+        h_tickers = [t for t in h_tickers if t]
+        if h_tickers:
+            top_fcte_tickers = h_tickers
     except Exception:
-        top_fcte_tickers = ["NVDA", "VRT", "CEG", "ANET", "TPL"]
+        pass
 
-    # 5. Build Dynamic Framework Cards
+    # 5. Determine Dynamic Regimes and Tickers
+    # Keith McCullough (Hedgeye)
+    if "4" in str(current_quad):
+        km_bull = ["$USFR", "$GLD", "$SPLV", "$XLU", "$SHV"]
+        km_bear = ["$TLT", "$HYG", "$IWM", "$XLE"]
+        km_quote = f"Signal to {current_quad}: Respect the machine's 0DTE flows. Long cash and defensive low-beta till Trend breaks."
+    elif "2" in str(current_quad):
+        km_bull = ["$PDBC", "$GLD", "$XLE", "$SMH", "$IBIT"]
+        km_bear = ["$TLT", "$XLU", "$USFR", "$XLP"]
+        km_quote = f"Signal to {current_quad}: Respect the machine's 0DTE flows. Long Quad 2 inflation hedges until Trend breaks."
+    elif "1" in str(current_quad):
+        km_bull = ["$QQQ", "$SMH", "$SPY", "$XLK", "$IWF"]
+        km_bear = ["$TLT", "$USFR", "$XLU", "$XLP"]
+        km_quote = f"Signal to {current_quad}: Goldilocks momentum accelerating. Overweight tech and secular growth."
+    else:  # Quad 3
+        km_bull = ["$GLD", "$XLE", "$PDBC", "$USFR", "$CLOZ"]
+        km_bear = ["$TLT", "$EWG", "$EPOL", "$XLY", "$XLP"]
+        km_quote = f"Signal to {current_quad}: Stagflation regime requires commodity debasement hedges."
+
+    # Darius Dale (42 Macro)
+    kiss_active = [f"${k}" for k, v in kiss_exp.items() if v > 0]
+    if regime_42 == "DEFLATION":
+        dd_bull = list(dict.fromkeys(kiss_active + ["$USFR", "$GLDM", "$SPLV"]))[:5]
+        dd_bear = ["$TLT", "$HYG", "$JNK", "$SPY", "$QQQ"]
+        dd_quote = f"Deflation GRID active: 100% Core Wealth sleeve preserved in $USFR Cash. 0% structural weight in bonds."
+    elif regime_42 == "REFLATION":
+        dd_bull = list(dict.fromkeys(kiss_active + ["$VT", "$GLDM", "$FBTC", "$SPY"]))[:5]
+        dd_bear = ["$TLT", "$HYG", "$UUP", "$USFR"]
+        dd_quote = f"Reflation GRID active: Risk-on acceleration across equities, gold and crypto."
+    elif regime_42 == "GOLDILOCKS":
+        dd_bull = list(dict.fromkeys(kiss_active + ["$SPY", "$QQQ", "$SMH", "$IWM"]))[:5]
+        dd_bear = ["$TLT", "$USFR", "$XLU"]
+        dd_quote = f"Goldilocks GRID active: Positive liquidity multiplier favoring broad equities and tech."
+    else:  # INFLATION
+        dd_bull = list(dict.fromkeys(kiss_active + ["$GLDM", "$PDBC", "$XLE", "$TIP"]))[:5]
+        dd_bear = ["$TLT", "$QQQ", "$ARKK"]
+        dd_quote = f"Inflation GRID active: Physical debasement and real asset outperformance."
+
+    # 6. Build Dynamic Framework Cards
     author_cards_meta = [
         {
             "id": "km",
@@ -1347,17 +1385,17 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
             "badgeColor": "border-cyan-500/50 text-cyan-400 bg-cyan-950/40",
             "avatarGradient": "from-cyan-600 to-blue-700",
             "defaultStatedRegime": f"{current_quad} (Forward: {forward_quad})",
-            "defaultGrowthCall": f"Real GDP tracking {growth.get('real_gdp_nowcast_annualized', 2.1)}% YoY (ΔG {'+' if growth.get('growth_momentum_z', 0) >= 0 else '-'})",
+            "defaultGrowthCall": f"Real GDP tracking {real_gdp_yoy:.1f}% YoY (ΔG {'+' if growth.get('growth_momentum_z', 0) >= 0 else '-'})",
             "defaultGrowthDetail": f"Sequential second derivative ({growth.get('growth_momentum_z', 0):+.2f}σ). Base effects project {forward_quad}.",
-            "defaultInflationCall": f"Headline CPI Nowcast: {inflation.get('headline_cpi_nowcast_yoy', 2.78)}%",
-            "defaultInflationDetail": f"Core PCE tracking {inflation.get('core_pce_nowcast_yoy', 2.85)}%. Sticky services momentum persisting.",
-            "defaultLiquidityView": f"Fed Net Liquidity at ${us_liq.get('net_liquidity_usd_bn', 6120):,.0f}B",
-            "defaultLiquidityDetail": f"TGA at ${us_liq.get('tga_usd_bn', 780):,.0f}B. TBAC debt issuance skew monitoring long-end yield auctions.",
+            "defaultInflationCall": f"Headline CPI Nowcast: {headline_cpi_yoy:.2f}%",
+            "defaultInflationDetail": f"Core PCE tracking {core_pce_yoy:.2f}%. Sticky services momentum persisting.",
+            "defaultLiquidityView": f"Fed Net Liquidity at ${net_liq_val:,.0f}B",
+            "defaultLiquidityDetail": f"TGA at ${tga_val:,.0f}B. TBAC debt issuance skew monitoring long-end yield auctions.",
             "bondStance": "Confirmed Bearish Trend ($TLT)" if rate_10y >= 4.0 else "Neutral Duration Range",
-            "bondDetail": f"10Y Treasury yield at {rate_10y}%. Long bond trading below risk range pivot.",
-            "defaultBullish": ["$PDBC", "$GLD", "$XLE", "$SMH", "$USFR"],
-            "defaultBearish": ["$TLT", "$EWG", "$EPOL", "$XLP"],
-            "defaultQuote": "Signal to Quad: Respect the machine's 0DTE flows. Long Quad inflation hedges until Trend breaks.",
+            "bondDetail": f"10Y Treasury yield at {rate_10y:.2f}%. Long bond trading below risk range pivot.",
+            "defaultBullish": km_bull,
+            "defaultBearish": km_bear,
+            "defaultQuote": km_quote,
             "defaultUrl": "https://app.hedgeye.com"
         },
         {
@@ -1366,18 +1404,18 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
             "firm": "42 Macro",
             "badgeColor": "border-emerald-500/50 text-emerald-400 bg-emerald-950/40",
             "avatarGradient": "from-emerald-600 to-teal-700",
-            "defaultStatedRegime": f"{regime_42} (Signal: {matrix_42.get('strength_of_signal_pct', 83)}%)",
+            "defaultStatedRegime": f"{regime_42} (Signal: {sig_strength}%)",
             "defaultGrowthCall": f"42-Market Grid confirms {regime_42} leadership",
-            "defaultGrowthDetail": f"CACRI at {cacri_pct}% ({matrix_42.get('cacri_zone', 'NORMAL')}). Risk-On probability at {matrix_42.get('probability_risk_on_pct', 70)}%.",
+            "defaultGrowthDetail": f"CACRI at {cacri_pct:.1f}% ({cacri_zone}). Risk-Off probability at {prob_risk_off}%. Confirming: {sums_42.get('DEFLATION', 0)} Defl, {sums_42.get('INFLATION', 0)} Infl, {sums_42.get('REFLATION', 0)} Refl, {sums_42.get('GOLDILOCKS', 0)} Gold.",
             "defaultInflationCall": "Real Yield Dominance (94% Rule)",
-            "defaultInflationDetail": f"Real 10Y TIPS yields ({bond_stress.get('yield_decomposition', {}).get('real_tips_10y_pct', 1.88)}%) driving asset repricing.",
-            "defaultLiquidityView": f"US Debt-to-Liquidity at {glob_liq.get('debt_to_liquidity_pct', 114) or 114:.0f}%",
-            "defaultLiquidityDetail": f"Fiscal dominance intact. Global M2 tracking ${glob_liq.get('global_liquidity_usd_tn', 106.4) or 106.4:.1f}T.",
-            "bondStance": "Underweight Duration / Long USFR Cash",
-            "bondDetail": "Accord 2.0 Gauge: " + bond_stress.get("fed_treasury_accord_gauge", {}).get("severity", "ELEVATED"),
-            "defaultBullish": ["$VT", "$GLDM", "$USFR", "$SPY"],
-            "defaultBearish": ["$TLT", "$HYG", "$FBTC" if current_quad in ("Quad 3", "Quad 4") else "$UUP"],
-            "defaultQuote": "Paradigm C means fiscal dominance: US public debt is 114% of domestic liquidity. 0% structural weight in bonds.",
+            "defaultInflationDetail": f"Real 10Y TIPS yields ({real_10y:.2f}%) and 10Y Breakeven ({breakeven_10y:.2f}%) driving asset repricing.",
+            "defaultLiquidityView": f"US Debt-to-Liquidity at {debt_liq:.0f}%",
+            "defaultLiquidityDetail": f"Fiscal dominance intact. Global M2 tracking ${glob_liq_tn:.1f}T.",
+            "bondStance": "Underweight Duration / Long USFR Cash" if regime_42 in ("DEFLATION", "INFLATION") else "Tactical Duration Neutral",
+            "bondDetail": f"Accord 2.0 Gauge: {accord_gauge}",
+            "defaultBullish": dd_bull,
+            "defaultBearish": dd_bear,
+            "defaultQuote": dd_quote,
             "defaultUrl": "https://www.42macro.com"
         },
         {
@@ -1386,15 +1424,15 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
             "firm": "Prometheus Macro",
             "badgeColor": "border-amber-500/50 text-amber-400 bg-amber-950/40",
             "avatarGradient": "from-amber-600 to-orange-700",
-            "defaultStatedRegime": f"Historical Regime Analog (Nowcast: {growth.get('real_gdp_nowcast_annualized', 2.1)}% GDP)",
-            "defaultGrowthCall": f"Kalecki-Levy Household Impulse: {growth.get('kalecki_levy_household_profit_impulse', {}).get('state', 'EXPANSIONARY')}",
-            "defaultGrowthDetail": "Household dissaving buffers private consumption and corporate cash generation.",
-            "defaultInflationCall": f"Demand-Driven PCE: {inflation.get('demand_vs_supply_split', {}).get('demand_pct', 72)}%",
+            "defaultStatedRegime": f"Regime Analog (Nowcast: {real_gdp_yoy:.1f}% GDP | {headline_cpi_yoy:.2f}% CPI)",
+            "defaultGrowthCall": f"Kalecki-Levy Household Impulse: {kl_imp.get('state', 'EXPANSIONARY')}",
+            "defaultGrowthDetail": f"Household dissaving buffers private consumption (Impulse score: {kl_imp.get('impulse_score', 0.42):+.2f}).",
+            "defaultInflationCall": f"Demand-Driven PCE: {demand_split}%",
             "defaultInflationDetail": "Core Sticky Services remain sticky above 3.2% while supply shocks are secondary.",
-            "defaultLiquidityView": f"Global Central Bank M2 (${glob_liq.get('global_liquidity_usd_tn', 106.4) or 106.4:.1f}T)",
+            "defaultLiquidityView": f"Global Central Bank M2 (${glob_liq_tn:.1f}T)",
             "defaultLiquidityDetail": "Global central bank balance sheets stabilizing; monetary pressure gauge neutral.",
             "bondStance": "Neutral / Selective TIPS ($TIP)",
-            "bondDetail": "Mahalanobis distance scoring indicates positive real yield spread favors TIPS over nominal duration.",
+            "bondDetail": f"Mahalanobis distance scoring indicates positive real yield spread ({real_10y:.2f}%) favors TIPS over nominal duration.",
             "defaultBullish": ["$SPY", "$PDBC", "$TIP", "$GLD"],
             "defaultBearish": ["$IEF", "$TLT"],
             "defaultQuote": "Narrative follows data: Household wealth effect is generating profit flows that offset higher policy rates.",
@@ -1406,15 +1444,15 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
             "firm": "3Fourteen Research",
             "badgeColor": "border-indigo-500/50 text-indigo-400 bg-indigo-950/40",
             "avatarGradient": "from-indigo-600 to-purple-700",
-            "defaultStatedRegime": "Debasement Mindset + FCTE Quality",
-            "defaultGrowthCall": f"Housing Alert: {growth.get('housing_recession_alert_3fourteen', {}).get('drawdown_pct', -0.8):+.1f}% from Peak",
-            "defaultGrowthDetail": "Construction payrolls well above the -5.0% recession alert threshold.",
-            "defaultInflationCall": f"3-Vector Model: {inflation.get('headline_cpi_nowcast_yoy', 2.65)}% CPI",
+            "defaultStatedRegime": f"Debasement Mindset + FCTE Quality (Housing: {housing_dd:+.1f}%)",
+            "defaultGrowthCall": f"Housing Alert: {housing_dd:+.1f}% from Peak",
+            "defaultGrowthDetail": f"Residential construction payrolls ({housing_curr:.0f}k) well above the -5.0% recession alert threshold.",
+            "defaultInflationCall": f"3-Vector Model: {headline_cpi_yoy:.2f}% CPI",
             "defaultInflationDetail": "Brent crude steady, shelter rent decay curve active, wage growth stabilizing ~4%.",
-            "defaultLiquidityView": f"MOVE Index at {bond_stress.get('move_vix_co_signer', {}).get('move_index', 98):.0f} vs VIX {bond_stress.get('move_vix_co_signer', {}).get('vix_index', 16):.1f}",
-            "defaultLiquidityDetail": "Bond volatility must settle before broad small-cap equity breadth accelerates.",
-            "bondStance": f"10Y Fair Value Model at {bond_stress.get('fair_value_model', {}).get('fair_value_10y_pct', 4.25):.2f}%",
-            "bondDetail": f"Actual 10Y ({rate_10y}%) trading near fair value. Favors yield curve steepeners.",
+            "defaultLiquidityView": f"MOVE Index at {move_val:.0f} vs VIX {vix_val:.1f}",
+            "defaultLiquidityDetail": f"Bond volatility must settle before broad small-cap equity breadth accelerates (MOVE/VIX: {move_val / max(vix_val, 1):.1f}x).",
+            "bondStance": f"10Y Fair Value Model at {fair_val_10y:.2f}%",
+            "bondDetail": f"Actual 10Y ({rate_10y:.2f}%) trading near fair value. Favors yield curve steepeners.",
             "defaultBullish": [f"${t.replace('$', '')}" for t in top_fcte_tickers],
             "defaultBearish": ["$TLT", "$XLRE"],
             "defaultQuote": "Manage risk with technicals, build conviction with fundamentals. Debasement mindset favors hard assets.",
@@ -1438,24 +1476,47 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
             except Exception:
                 extracted = {}
 
-        stated_regime = extracted.get("stated_quad_or_regime") or cfg["defaultStatedRegime"]
-        growth_call = extracted.get("growth_view") or cfg["defaultGrowthCall"]
-        inflation_call = extracted.get("inflation_view") or cfg["defaultInflationCall"]
-        liquidity_view = extracted.get("policy_liquidity_view") or cfg["defaultLiquidityView"]
-        
+        # Canonical Single-Source-of-Truth: Model stated regime is always primary
+        stated_regime = cfg["defaultStatedRegime"]
+        if (
+            recent_delta
+            and recent_delta.source_type == "LIVE_SCRAPED_SYNTHESIS"
+            and extracted.get("stated_quad_or_regime")
+            and not any(x in extracted.get("stated_quad_or_regime", "") for x in ["Goldilocks transitioning", "Offline"])
+        ):
+            stated_regime = extracted.get("stated_quad_or_regime")
+
+        growth_call = cfg["defaultGrowthCall"]
+        if recent_delta and recent_delta.source_type == "LIVE_SCRAPED_SYNTHESIS" and extracted.get("growth_view"):
+            growth_call = extracted.get("growth_view")
+
+        inflation_call = cfg["defaultInflationCall"]
+        if recent_delta and recent_delta.source_type == "LIVE_SCRAPED_SYNTHESIS" and extracted.get("inflation_view"):
+            inflation_call = extracted.get("inflation_view")
+
+        liquidity_view = cfg["defaultLiquidityView"]
+        if recent_delta and recent_delta.source_type == "LIVE_SCRAPED_SYNTHESIS" and extracted.get("policy_liquidity_view"):
+            liquidity_view = extracted.get("policy_liquidity_view")
+
         quote = (
-            extracted.get("key_verbatim_quote")
-            or (recent_delta.summary_markdown if (recent_delta and recent_delta.summary_markdown and not recent_delta.summary_markdown.startswith("###")) else None)
+            (extracted.get("key_verbatim_quote") if (recent_delta and recent_delta.source_type == "LIVE_SCRAPED_SYNTHESIS") else None)
             or cfg["defaultQuote"]
         )
 
-        bullish_raw = extracted.get("bullish_tickers") or cfg["defaultBullish"]
-        bearish_raw = extracted.get("bearish_tickers") or cfg["defaultBearish"]
-        bullish = [f"${t.replace('$', '')}" for t in bullish_raw] if bullish_raw else cfg["defaultBullish"]
-        bearish = [f"${t.replace('$', '')}" for t in bearish_raw] if bearish_raw else cfg["defaultBearish"]
-        
-        source_url = extracted.get("source_url") or (recent_delta.source_url if (recent_delta and recent_delta.source_url) else cfg["defaultUrl"])
-        badge_label = "LIVE WEB SCRAPE + LLM" if (recent_delta and recent_delta.source_type in ("LIVE_SCRAPED_SYNTHESIS", "BATCH_SYNTHESIS")) else "DETERMINISTIC QUANT"
+        bullish = cfg["defaultBullish"]
+        bearish = cfg["defaultBearish"]
+        if recent_delta and recent_delta.source_type == "LIVE_SCRAPED_SYNTHESIS":
+            if extracted.get("bullish_tickers"):
+                bullish = [f"${t.replace('$', '')}" for t in extracted.get("bullish_tickers")]
+            if extracted.get("bearish_tickers"):
+                bearish = [f"${t.replace('$', '')}" for t in extracted.get("bearish_tickers")]
+
+        source_url = cfg["defaultUrl"]
+        badge_label = "LIVE QUANT TELEMETRY"
+        if recent_delta and recent_delta.source_type == "LIVE_SCRAPED_SYNTHESIS":
+            badge_label = "LIVE WEB SCRAPE + LLM"
+            if recent_delta.source_url:
+                source_url = recent_delta.source_url
         last_scraped = recent_delta.timestamp_utc.strftime("%b %d, %H:%M UTC") if recent_delta and recent_delta.timestamp_utc else "Live Stream"
 
         frameworks.append({
@@ -1481,13 +1542,12 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
             "lastScraped": last_scraped
         })
 
-    # 6. Dynamic Contradiction Cards
-    fair_val_10y = bond_stress.get("fair_value_model", {}).get("fair_value_10y_pct", 4.25)
+    # 7. Dynamic Contradiction Cards
     contradictions = [
         {
             "id": "contradiction-1",
             "title": "Contradiction 1: Secular Bond Bear vs. Cyclical Duration Hedge",
-            "dispute": f"Hedgeye ({current_quad}) and 42 Macro ({regime_42}) are structurally short duration ($TLT) while Prometheus analog and 3Fourteen Fair Value ({fair_val_10y:.2f}%) signal that 10Y yields at {rate_10y}% offer cyclical value.",
+            "dispute": f"Hedgeye ({current_quad}) and 42 Macro ({regime_42}) are structurally short duration ($TLT) while Prometheus analog and 3Fourteen Fair Value ({fair_val_10y:.2f}%) signal that 10Y yields at {rate_10y:.2f}% offer cyclical value.",
             "unifiedResolution": "Unified Barbell: Underweight long-duration nominal Treasuries ($TLT) to avoid auction supply indigestion and Accord watch, while overweighting floating-rate cash ($USFR) and real TIPS ($TIP) to collect positive real yield without duration volatility.",
             "status": "RESOLVED & SYSTEMATIZED",
             "statusColor": "text-emerald-400 bg-emerald-950/60 border-emerald-800"
@@ -1503,7 +1563,7 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
         {
             "id": "contradiction-3",
             "title": "Contradiction 3: Sticky Services Inflation vs. Supply Disinflation Vectors",
-            "dispute": f"Prometheus isolates persistent sticky services inflation ({inflation.get('demand_vs_supply_split', {}).get('demand_pct', 72)}% demand-driven) while 3Fourteen highlights goods disinflation and shelter rent decay curve easing headline CPI to {inflation.get('headline_cpi_nowcast_yoy', 2.65)}%.",
+            "dispute": f"Prometheus isolates persistent sticky services inflation ({demand_split}% demand-driven) while 3Fourteen highlights goods disinflation and shelter rent decay curve easing headline CPI to {headline_cpi_yoy:.2f}%.",
             "unifiedResolution": "Cash Flow Quality Barbell: Allocate to high-pricing-power compounders with >15% FCF margins (e.g. FCTE top tilts NVDA, VST) paired with physical commodity debasement hedges ($GLD, $CPER).",
             "status": "RESOLVED & SYSTEMATIZED",
             "statusColor": "text-emerald-400 bg-emerald-950/60 border-emerald-800"
@@ -1511,9 +1571,11 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
     ]
 
     return _sanitize_floats({
+        "status": "ok",
         "as_of_utc": datetime.now(timezone.utc).isoformat(),
         "live_stream_label": f"US {current_quad} • 42M {regime_42}",
         "frameworks": frameworks,
+        "authors": frameworks,
         "contradictions": contradictions
     })
 

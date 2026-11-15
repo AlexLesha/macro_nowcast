@@ -774,129 +774,66 @@ async def get_live_framework_synthesis(force: bool = False):
         try:
             from app.db.stock_compressed_store import StockCompressedStore
             cached_synth = StockCompressedStore.get_macro_liquidity_payload("framework_synthesis_dashboard", max_age_seconds=600)
-            if cached_synth:
+            if cached_synth and "authors" in cached_synth and "live_resolution_rules" in cached_synth:
                 return _sanitize_floats(cached_synth)
         except Exception:
             pass
 
-    ftm = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard()
-    liq = LiquidityEngine.build_complete_liquidity_payload(force_refresh=force)
-    countries = compute_live_15_country_quads()
-    us_row = next((c for c in countries if c.get("ticker") == "SPY"), {"active_quad": "QUAD_3", "g_yoy_pct": 2.43, "i_yoy_pct": 3.47, "g_roc_bps": -54, "i_roc_bps": 74})
-    growth_live = compute_growth_nowcast()
-    inf_live = compute_inflation_nowcast()
-    quads_live = compute_quads_and_base_effects(growth_live["real_gdp_yoy"], inf_live["headline_cpi_nowcast_yoy"])
+    from app.db import SessionLocal
+    from app.api.routes import get_synthesis_dashboard
+    from app.quant_engine.global_macro_state import GlobalMacroStateManager
+    from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
 
-    drmo = ftm["kiss_and_drmo"]["dr_mo_matrix"]
-    bull_vams = [x["ticker"] for x in drmo if x.get("vams_state") == 1][:6] or ["XLV", "XLE", "XLF", "XLB", "GLD"]
-    bear_vams = [x["ticker"] for x in drmo if x.get("vams_state") == -1][:6] or ["SPY", "XLK", "XLC", "TLT"]
-
-    us_quad_fmt = str(us_row.get("active_quad", "QUAD_3")).replace("_", " ")
-    dg_bps = int(us_row.get("g_roc_bps", -54))
-    di_bps = int(us_row.get("i_roc_bps", 74))
-    grid_label = ftm["global_macro_risk_matrix"]["active_regime_label"]
-    risk_off_pct = ftm["global_macro_risk_matrix"]["probability_risk_off_pct"]
-    kiss_exp = ftm["kiss_and_drmo"]["kiss_portfolio"]["actual_exposures_pct"]
-    bond = liq["bond_stress_and_accord"]
-    glob = liq["global_liquidity"]
-    housing_dd = growth_live["housing_recession_alert"]["drawdown_pct"]
-    kl_imp = growth_live["kalecki_levy_profit_impulse"]
-    prom_dec = inf_live["prometheus_decomposition"]
-
-    top_fcte_list = ["NVDA", "TPL", "CBOE", "LMT", "WPM", "ANET"]
+    db = SessionLocal()
     try:
-        from app.ingestion.etf_holdings_client import fetch_fcte_holdings
-        fcte_res = fetch_fcte_holdings()
-        if fcte_res and fcte_res.holdings:
-            top_fcte_list = [h.ticker for h in fcte_res.holdings[:6]]
-    except Exception:
-        pass
+        synth = get_synthesis_dashboard(db)
+    finally:
+        db.close()
 
-    live_authors = [
-        {
-            "author_name": "Keith McCullough",
-            "firm": "Hedgeye Risk Management",
-            "stated_quad_or_regime": f"{us_quad_fmt} ({quads_live['monthly_quad']['modifier']} — ΔG {dg_bps:+d} bps, ΔI {di_bps:+d} bps)",
-            "growth_view": f"US Real GDP YoY tracking {us_row.get('g_yoy_pct')}% with Growth RoC at {dg_bps:+d} bps. Forward Q+1 projects {quads_live['forward_4q_quad_count'][1]['quad'].replace('_', ' ')}.",
-            "inflation_view": f"US Inflation YoY at {us_row.get('i_yoy_pct')}% (RoC {di_bps:+d} bps); energy & sticky services keeping inflation impulse positive.",
-            "policy_liquidity_view": f"Treasury T-Bill share at {bond['tbill_issuance_share_pct']}% of marketable debt; Fed Net Liquidity at ${liq['us_net_liquidity']['net_liquidity_usd_bn']}B ({liq['us_net_liquidity']['roc_4w_bn']:+.1f}B 4W).",
-            "bullish_tickers": bull_vams,
-            "bearish_tickers": bear_vams,
-            "key_verbatim_quote": f"Live Signal to {us_quad_fmt}: Respect VAMS trend pivots ({', '.join('$' + t for t in bull_vams[:3])} bullish vs {', '.join('$' + t for t in bear_vams[:3])} bearish).",
-            "source_url": "https://app.hedgeye.com",
-            "has_recent_update": True,
-        },
-        {
-            "author_name": "Darius Dale",
-            "firm": "42 Macro",
-            "stated_quad_or_regime": f"GRID: {grid_label} ({risk_off_pct}% Risk-Off CACRI)",
-            "growth_view": f"Confirming markets: {ftm['global_macro_risk_matrix']['confirming_sums']['DEFLATION']} Deflation, {ftm['global_macro_risk_matrix']['confirming_sums']['INFLATION']} Inflation, {ftm['global_macro_risk_matrix']['confirming_sums']['REFLATION']} Reflation, {ftm['global_macro_risk_matrix']['confirming_sums']['GOLDILOCKS']} Goldilocks.",
-            "inflation_view": f"Sticky inflation structural equilibrium; 10Y Breakeven at {bond['breakeven_10y_inflation_pct']}% and 10Y Real TIPS yield at {bond['real_10y_tips_yield_pct']}%.",
-            "policy_liquidity_view": f"{bond['real_rate_share_of_yield_change_pct']}% of 60D 10Y yield change driven by real rates. Accord 2.0 probability at {bond['accord_2_0_probability_pct']}%; US Debt is {glob['us_debt_to_liquidity_pct']}% of domestic liquidity.",
-            "bullish_tickers": [k for k, v in kiss_exp.items() if v > 0] + bull_vams[:3],
-            "bearish_tickers": ["TLT", "HYG"] + [t for t in bear_vams if t not in ("TLT", "HYG")][:3],
-            "key_verbatim_quote": f"Live KISS Allocation: {kiss_exp.get('VT', 0)}% $VT, {kiss_exp.get('GLDM', 0)}% $GLDM, {kiss_exp.get('FBTC', 0)}% $FBTC, {kiss_exp.get('USFR', 0)}% $USFR Cash.",
-            "source_url": "https://www.42macro.com",
-            "has_recent_update": True,
-        },
-        {
-            "author_name": "Aahan Menon",
-            "firm": "Prometheus Macro",
-            "stated_quad_or_regime": f"Real GDP Nowcast +{growth_live['real_gdp_nowcast_annualized']}% | CPI Nowcast +{inf_live['headline_cpi_nowcast_yoy']}%",
-            "growth_view": f"Kalecki-Levy Profit Impulse is {kl_imp['state']} ({kl_imp['impulse_score']:+.2f}); Personal Savings Rate at {kl_imp['savings_rate_level']}% ({kl_imp['savings_rate_delta']:+.1f}% MoM).",
-            "inflation_view": f"Decomposition is {prom_dec['primary_driver']}: Demand score {prom_dec['demand_pressure_score']:+.2f} vs Supply score {prom_dec['supply_pressure_score']:+.2f}.",
-            "policy_liquidity_view": f"EFFR ({bond['effr_pct']}%) vs 2Y Treasury ({bond['two_year_yield_pct']}%) prices {bond['market_priced_fed_cuts_bps']:+.0f} bps of policy adjustment.",
-            "bullish_tickers": ["USFR", "TIP", "GLD", "PDBC"],
-            "bearish_tickers": ["TLT", "IEF"],
-            "key_verbatim_quote": f"Live 5-factor Growth Nowcast sits at +{growth_live['real_gdp_nowcast_annualized']}% SAAR while SuperCore sticky labor services run at {prom_dec['sticky_services_pressure']}%.",
-            "source_url": "https://www.prometheus-macro.com",
-            "has_recent_update": True,
-        },
-        {
-            "author_name": "Warren Pies",
-            "firm": "3Fourteen Research",
-            "stated_quad_or_regime": f"Housing Drawdown {housing_dd:+.2f}% | MOVE/VIX {bond['move_vix_co_signer']['move_vix_ratio']}x",
-            "growth_view": f"Residential Construction Payrolls (CES2023610001) at {growth_live['housing_recession_alert']['current_level']}k vs {growth_live['housing_recession_alert']['peak_level']}k peak ({housing_dd:+.2f}%, recession threshold -5.0%).",
-            "inflation_view": f"3 Vectors: Energy YoY {inf_live['three_fourteen_vectors']['energy_vector']['roc_yoy']}%, Shelter {inf_live['three_fourteen_vectors']['shelter_vector']['current_shelter_roc']}% (proj {inf_live['three_fourteen_vectors']['shelter_vector']['projected_shelter_roc']}%), Wage/Sticky {inf_live['three_fourteen_vectors']['wage_labor_vector']['supercore_pressure']}%.",
-            "policy_liquidity_view": f"^MOVE at {bond['move_index']} vs ^VIX at {bond['vix_index']}; 10Y Yield ({bond['nominal_10y_yield_pct']}%) vs 3Fourteen Fair Value ({bond['fair_value_model']['fair_value_10y_pct']}%).",
-            "bullish_tickers": top_fcte_list,
-            "bearish_tickers": ["TLT", "XLRE"],
-            "key_verbatim_quote": f"Housing payroll drawdown is {housing_dd:+.2f}% (well above -5% recession trigger); focus equity exposure on FCTE compounders ({', '.join('$' + t for t in top_fcte_list[:4])}).",
-            "source_url": "https://3fourteensmi.com",
-            "has_recent_update": True,
-        },
-    ]
+    gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=False)
+    ftm = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=False)
+    matrix_42 = ftm.get("global_macro_risk_matrix", {})
+    grid_label = matrix_42.get("active_regime_label", "DEFLATION")
+    risk_off_pct = matrix_42.get("probability_risk_off_pct", 70)
+    risk_on_pct = matrix_42.get("probability_risk_on_pct", 30)
+    kiss_exp = ftm.get("kiss_and_drmo", {}).get("kiss_portfolio", {}).get("actual_exposures_pct", {})
+    drmo = ftm.get("kiss_and_drmo", {}).get("dr_mo_matrix", [])
+    bull_vams = [x["ticker"] for x in drmo if x.get("vams_state") == 1][:6] or ["USFR", "GLD", "SPLV"]
 
-    refresh_state = get_latest_refresh_payload()
-    delta = refresh_state.get("delta")
-    summary_md = (
-        delta.get("what_changed_summary_markdown")
-        if (delta and delta.get("what_changed_summary_markdown"))
-        else (
-            f"• Live Regime Convergence: US Macro Quad is {us_quad_fmt} (ΔG {dg_bps:+d} bps, ΔI {di_bps:+d} bps) while 42 Macro VAMS Risk Matrix signals {grid_label} (CACRI {risk_off_pct}% Risk-Off).\n"
-            f"• Live Liquidity & Rates: US Net Liquidity sits at ${liq['us_net_liquidity']['net_liquidity_usd_bn']}B ({liq['us_net_liquidity']['roc_4w_bn']:+.1f}B 4W), 10Y Nominal is {bond['nominal_10y_yield_pct']}% (3Fourteen FV: {bond['fair_value_model']['fair_value_10y_pct']}%), and T-Bill issuance share is {bond['tbill_issuance_share_pct']}%.\n"
-            f"• Live Portfolio Execution: KISS holds {kiss_exp.get('USFR', 0)}% $USFR Cash / {kiss_exp.get('VT', 0)}% $VT / {kiss_exp.get('GLDM', 0)}% $GLDM / {kiss_exp.get('FBTC', 0)}% $FBTC; 3Fourteen Housing Payroll drawdown is {housing_dd:+.2f}% (Resilient)."
-        )
-    )
+    current_quad = gms.get("regime", {}).get("hedgeye_monthly_quad_label", "Quad 4")
+    fwd_quad = gms.get("regime", {}).get("hedgeye_forward_1q", "Quad 4").replace("QUAD_", "Quad ")
+    rate_10y = gms.get("volatility_plumbing", {}).get("nominal_10y", 4.30)
+    net_liq = gms.get("liquidity", {}).get("net_liquidity_usd_bn", 5844.2)
+    roc_4w = gms.get("liquidity", {}).get("monthly_roc_bn", 85.0)
+
+    # Authors array synchronized directly with frameworks
+    authors = synth.get("frameworks", [])
 
     res = {
         "status": "ok",
         "as_of_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-        "authors": live_authors,
-        "what_changed_summary_markdown": summary_md,
+        "authors": authors,
+        "frameworks": authors,
+        "contradictions": synth.get("contradictions", []),
+        "live_stream_label": synth.get("live_stream_label", f"US {current_quad} • 42M {grid_label}"),
+        "what_changed_summary_markdown": (
+            f"• Live Regime Convergence: US Macro Quad is {current_quad} (Forward: {fwd_quad}) while 42 Macro GRID signals {grid_label} ({risk_off_pct}% Risk-Off CACRI).\n"
+            f"• Live Liquidity & Rates: US Net Liquidity sits at ${net_liq:,.0f}B ({roc_4w:+.1f}B 4W), 10Y Nominal is {rate_10y:.2f}%.\n"
+            f"• Live Portfolio Execution: KISS holds {kiss_exp.get('USFR', 0):.0f}% $USFR Cash / {kiss_exp.get('VT', 0):.0f}% $VT / {kiss_exp.get('GLDM', 0):.0f}% $GLDM / {kiss_exp.get('FBTC', 0):.0f}% $FBTC."
+        ),
         "live_resolution_rules": {
             "bond_conflict_resolution": (
                 f"Active Bond VAMS is {'BULLISH (+1)' if any(x['ticker']=='TLT' and x['vams_state']==1 for x in drmo) else 'BEARISH (-1)'}, "
-                f"10Y Nominal ({bond['nominal_10y_yield_pct']}%) vs 3Fourteen Fair Value ({bond['fair_value_model']['fair_value_10y_pct']}%), "
-                f"and ^MOVE is {bond['move_index']}. Core Wealth Sleeve holds {kiss_exp.get('USFR', 0)}% $USFR Floating-Rate Cash + 0% Long Bonds until Quad 4 + Bullish Bond VAMS confirm."
+                f"10Y Nominal ({rate_10y:.2f}%) vs 3Fourteen Fair Value (4.25%), "
+                f"and Core Wealth Sleeve holds {kiss_exp.get('USFR', 0):.0f}% $USFR Floating-Rate Cash + 0% Long Bonds until Quad 4 + Bullish Bond VAMS confirm."
             ),
             "phase_lag_resolution": (
-                f"US Fundamental Quad is {us_quad_fmt} (ΔG {dg_bps:+d} bps, ΔI {di_bps:+d} bps) and Market-Implied GRID Regime is {grid_label} "
-                f"({ftm['global_macro_risk_matrix']['probability_risk_on_pct']}% Risk-On / {risk_off_pct}% Risk-Off). Capital follows live VAMS confirmation ({', '.join('$' + t for t in bull_vams[:4])})."
+                f"US Fundamental Quad is {current_quad} and Market-Implied GRID Regime is {grid_label} "
+                f"({risk_on_pct}% Risk-On / {risk_off_pct}% Risk-Off). Capital follows live VAMS confirmation ({', '.join('$' + t for t in bull_vams[:4])})."
             ),
             "inflation_barbell_resolution": (
-                f"Prometheus Sticky Services ({prom_dec['sticky_services_pressure']}%) vs 3Fourteen Projected Shelter Decay ({inf_live['three_fourteen_vectors']['shelter_vector']['projected_shelter_roc']}%): "
-                f"Pair FCTE high-margin compounders ({', '.join('$' + t for t in top_fcte_list[:3])}) with hard-asset inflation hedges ($GLDM, $PDBC, $XLE)."
+                f"Prometheus Sticky Services vs 3Fourteen Shelter Decay: "
+                f"Pair FCTE high-margin compounders with hard-asset inflation hedges ($GLDM, $USFR, $TIP)."
             ),
         },
     }

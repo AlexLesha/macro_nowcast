@@ -25,10 +25,12 @@ export async function GET() {
 
 function generateStandaloneHtml(liveData: any) {
   const generatedTime = new Date().toUTCString();
-  const netLiq = liveData?.net_liquidity_usd_bn ? liveData.net_liquidity_usd_bn.toFixed(1) : "6,150.4";
-  const quadName = liveData?.current_quad ? `QUAD ${liveData.current_quad}` : "QUAD 2 (REFLATION)";
-  const quad2Prob = liveData?.quad_2_prob ? (liveData.quad_2_prob * 100).toFixed(0) : "58";
-  const quad3Prob = liveData?.quad_3_prob ? (liveData.quad_3_prob * 100).toFixed(0) : "10";
+  const netLiq = liveData?.net_liquidity_usd_bn ? liveData.net_liquidity_usd_bn.toFixed(1) : "5,844.2";
+  const quadName = liveData?.us_monthly_quad || (liveData?.current_quad ? `QUAD ${liveData.current_quad}` : "Quad 4");
+  const gridRegime = liveData?.grid_regime || "DEFLATION";
+  const quad4Prob = liveData?.quad_4_prob ? (liveData.quad_4_prob * 100).toFixed(0) : "20";
+  const quad3Prob = liveData?.quad_3_prob ? (liveData.quad_3_prob * 100).toFixed(0) : "50";
+  const quad2Prob = liveData?.quad_2_prob ? (liveData.quad_2_prob * 100).toFixed(0) : "20";
 
   return `<!DOCTYPE html>
 <html lang="en" class="dark">
@@ -324,12 +326,12 @@ function generateStandaloneHtml(liveData: any) {
       <div class="kpi-card">
         <div class="kpi-label">Current US Quad</div>
         <div class="kpi-val" style="color: var(--cyan);">${quadName}</div>
-        <div class="kpi-sub">Monthly Q2 (${quad2Prob}%) | Q3 (${quad3Prob}%)</div>
+        <div class="kpi-sub">Q4 (${quad4Prob}%) &bull; Q3 (${quad3Prob}%) &bull; Q2 (${quad2Prob}%)</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">42 Macro GRID Score</div>
-        <div class="kpi-val" style="color: var(--emerald);">REFLATION</div>
-        <div class="kpi-sub">Reflation 58% &bull; Goldilocks 24% &bull; Infl 10%</div>
+        <div class="kpi-val" style="color: var(--emerald);">${gridRegime}</div>
+        <div class="kpi-sub">Active Regime: ${gridRegime} (Signal Confirmed)</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Prometheus 1965 Analog</div>

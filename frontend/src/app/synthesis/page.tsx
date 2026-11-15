@@ -21,18 +21,18 @@ const DEFAULT_FRAMEWORKS = [
     firm: "Hedgeye Risk Management",
     badgeColor: "border-cyan-500/50 text-cyan-400 bg-cyan-950/40",
     avatarGradient: "from-cyan-600 to-blue-700",
-    statedRegime: "Quad 3 (Forward: Quad 4)",
-    growthCall: "Real GDP tracking 2.1% YoY (ΔG -)",
-    growthDetail: "Sequential second derivative (-0.54σ). Base effects project Quad 4.",
-    inflationCall: "Headline CPI Nowcast: 2.78%",
-    inflationDetail: "Core PCE tracking 2.85%. Sticky services momentum persisting.",
-    liquidityView: "Fed Net Liquidity at $5,742B",
-    liquidityDetail: "TGA at $780B. TBAC debt issuance skew monitoring long-end yield auctions.",
-    bondStance: "Confirmed Bearish Trend ($TLT)",
-    bondDetail: "10Y Treasury yield at 4.25%. Long bond trading below risk range pivot.",
-    bullishTickers: ["$PDBC", "$GLD", "$XLE", "$SMH", "$USFR"],
-    bearishTickers: ["$TLT", "$EWG", "$EPOL", "$XLP"],
-    quote: "Signal to Quad: Respect the machine's 0DTE flows. Long Quad inflation hedges until Trend breaks.",
+    statedRegime: "Synchronizing Hedgeye Quads...",
+    growthCall: "Tracking Real GDP and Growth Momentum (RoC)...",
+    growthDetail: "Sequential second derivative and multi-quarter base effects...",
+    inflationCall: "Tracking Headline CPI and Core PCE Nowcasts...",
+    inflationDetail: "Persistent services momentum vs disinflation comps...",
+    liquidityView: "Monitoring Fed Net Liquidity...",
+    liquidityDetail: "TGA balance, RRP drainage, and TBAC debt issuance skew...",
+    bondStance: "Trend Duration Assessment",
+    bondDetail: "Evaluating 10Y Treasury yield against risk range pivot...",
+    bullishTickers: ["$GLD", "$USFR", "$SPLV"],
+    bearishTickers: ["$TLT", "$HYG", "$IWM"],
+    quote: "Signal to Quad: Respect the machine's 0DTE flows. Systematic risk management through quantitative factor tilts.",
     badgeLabel: "LIVE QUANT TELEMETRY",
     url: "https://app.hedgeye.com",
   },
@@ -42,18 +42,18 @@ const DEFAULT_FRAMEWORKS = [
     firm: "42 Macro",
     badgeColor: "border-emerald-500/50 text-emerald-400 bg-emerald-950/40",
     avatarGradient: "from-emerald-600 to-teal-700",
-    statedRegime: "REFLATION (Signal: 83%)",
-    growthCall: "42-Market Grid confirms REFLATION leadership",
-    growthDetail: "CACRI at 30.4% (NORMAL). Risk-On probability at 70%.",
+    statedRegime: "Synchronizing 42 Macro GRID...",
+    growthCall: "42-Market Grid evaluating cross-asset confirming sums...",
+    growthDetail: "CACRI risk composite and market-implied risk regime probabilities...",
     inflationCall: "Real Yield Dominance (94% Rule)",
-    inflationDetail: "Real 10Y TIPS yields (1.88%) driving asset repricing.",
-    liquidityView: "US Debt-to-Liquidity at 114%",
-    liquidityDetail: "Fiscal dominance intact. Global M2 tracking $106.4T.",
-    bondStance: "Underweight Duration / Long USFR Cash",
-    bondDetail: "Accord 2.0 Gauge: ELEVATED",
-    bullishTickers: ["$VT", "$GLDM", "$USFR", "$SPY"],
-    bearishTickers: ["$TLT", "$HYG", "$FBTC"],
-    quote: "Paradigm C means fiscal dominance: US public debt is 114% of domestic liquidity. 0% structural weight in bonds.",
+    inflationDetail: "10Y TIPS real yields and breakeven inflation pricing asset multiples...",
+    liquidityView: "US Debt-to-Liquidity Monitoring",
+    liquidityDetail: "Fiscal dominance, domestic liquidity, and global central bank M2...",
+    bondStance: "Systematic Duration Positioning",
+    bondDetail: "Accord 2.0 Gauge and Treasury volatility cosigner...",
+    bullishTickers: ["$USFR", "$GLDM", "$SPLV"],
+    bearishTickers: ["$TLT", "$HYG", "$SPY"],
+    quote: "Paradigm C means fiscal dominance: US public debt is 114% of domestic liquidity. Systematic capital allocation.",
     badgeLabel: "LIVE QUANT TELEMETRY",
     url: "https://www.42macro.com",
   },
@@ -63,15 +63,15 @@ const DEFAULT_FRAMEWORKS = [
     firm: "Prometheus Macro",
     badgeColor: "border-amber-500/50 text-amber-400 bg-amber-950/40",
     avatarGradient: "from-amber-600 to-orange-700",
-    statedRegime: "Historical Regime Analog (Nowcast: 2.1% GDP)",
-    growthCall: "Kalecki-Levy Household Impulse: EXPANSIONARY",
-    growthDetail: "Household dissaving buffers private consumption and corporate cash generation.",
-    inflationCall: "Demand-Driven PCE: 72%",
-    inflationDetail: "Core Sticky Services remain sticky above 3.2% while supply shocks are secondary.",
-    liquidityView: "Global Central Bank M2 ($106.4T)",
-    liquidityDetail: "Global central bank balance sheets stabilizing; monetary pressure gauge neutral.",
+    statedRegime: "Synchronizing Prometheus Nowcasts...",
+    growthCall: "Kalecki-Levy Corporate Profit Impulse Assessment...",
+    growthDetail: "Household dissaving buffers private consumption and corporate cash generation...",
+    inflationCall: "Demand vs Supply Inflation Decomposition...",
+    inflationDetail: "Core Sticky Services persistent demand pressure...",
+    liquidityView: "Global Central Bank Balance Sheets",
+    liquidityDetail: "Global liquidity transmission and policy rate expectations...",
     bondStance: "Neutral / Selective TIPS ($TIP)",
-    bondDetail: "Mahalanobis distance scoring indicates positive real yield spread favors TIPS over nominal duration.",
+    bondDetail: "Mahalanobis distance scoring on positive real yield spread...",
     bullishTickers: ["$SPY", "$PDBC", "$TIP", "$GLD"],
     bearishTickers: ["$IEF", "$TLT"],
     quote: "Narrative follows data: Household wealth effect is generating profit flows that offset higher policy rates.",
@@ -84,16 +84,16 @@ const DEFAULT_FRAMEWORKS = [
     firm: "3Fourteen Research",
     badgeColor: "border-indigo-500/50 text-indigo-400 bg-indigo-950/40",
     avatarGradient: "from-indigo-600 to-purple-700",
-    statedRegime: "Debasement Mindset + FCTE Quality",
-    growthCall: "Housing Alert: -0.8% from Peak",
-    growthDetail: "Construction payrolls well above the -5.0% recession alert threshold.",
-    inflationCall: "3-Vector Model: 2.65% CPI",
-    inflationDetail: "Brent crude steady, shelter rent decay curve active, wage growth stabilizing ~4%.",
-    liquidityView: "MOVE Index at 98 vs VIX 16.0",
-    liquidityDetail: "Bond volatility must settle before broad small-cap equity breadth accelerates.",
-    bondStance: "10Y Fair Value Model at 4.25%",
-    bondDetail: "Actual 10Y (4.25%) trading near fair value. Favors yield curve steepeners.",
-    bullishTickers: ["$NVDA", "$VRT", "$CEG", "$ANET", "$TPL"],
+    statedRegime: "Synchronizing Debasement & FCTE...",
+    growthCall: "Housing Recession Alert (Residential Construction Payrolls)...",
+    growthDetail: "Construction payrolls drawdown evaluated against -5.0% recession alert threshold...",
+    inflationCall: "3-Vector Inflation Model (Crude, Rent, Wages)...",
+    inflationDetail: "Shelter rent decay curve and supercore wage stabilization...",
+    liquidityView: "MOVE Index vs VIX Volatility Co-Signer",
+    liquidityDetail: "Bond volatility settling before small-cap equity breadth accelerates...",
+    bondStance: "10Y Fair Value Model Assessment",
+    bondDetail: "Actual 10Y yield evaluated against structural fair value model...",
+    bullishTickers: ["$NVDA", "$TPL", "$CBOE", "$LMT"],
     bearishTickers: ["$TLT", "$XLRE"],
     quote: "Manage risk with technicals, build conviction with fundamentals. Debasement mindset favors hard assets.",
     badgeLabel: "LIVE FCTE TELEMETRY",
@@ -106,7 +106,7 @@ const DEFAULT_CONTRADICTIONS = [
     id: "contradiction-1",
     title: "Contradiction 1: Secular Bond Bear vs. Cyclical Duration Hedge",
     dispute:
-      "Hedgeye (Quad 3) and 42 Macro (REFLATION) are structurally short duration ($TLT) while Prometheus analog and 3Fourteen Fair Value (4.25%) signal that 10Y yields offer cyclical value.",
+      "Cross-model tension: Structural debt supply and fiscal dominance favor duration underweight ($TLT), while fair value models and cyclical deceleration signal potential duration relief.",
     unifiedResolution:
       "Unified Barbell: Underweight long-duration nominal Treasuries ($TLT) to avoid auction supply indigestion and Accord watch, while overweighting floating-rate cash ($USFR) and real TIPS ($TIP) to collect positive real yield without duration volatility.",
     status: "RESOLVED & SYSTEMATIZED",
@@ -116,7 +116,7 @@ const DEFAULT_CONTRADICTIONS = [
     id: "contradiction-2",
     title: "Contradiction 2: Base-Effect Forward Quads vs. High-Frequency VAMS Momentum",
     dispute:
-      "Hedgeye's 12-month base effects signal a potential forward transition toward Quad 4, whereas 42 Macro's daily VAMS and 3Fourteen's FCTE remain in confirmed Bullish Trend today.",
+      "Leading indicator tension: Multi-quarter base effects project forward macro shifts, while daily trend signals and dealer gamma track prevailing momentum.",
     unifiedResolution:
       "Horizon Separation: Use forward Base-Effect projections to cap multi-quarter equity leverage, while allowing daily VAMS and 0DTE dealer GEX to trade bullish momentum until a confirmed trend breakdown occurs.",
     status: "RESOLVED & SYSTEMATIZED",
@@ -126,9 +126,9 @@ const DEFAULT_CONTRADICTIONS = [
     id: "contradiction-3",
     title: "Contradiction 3: Sticky Services Inflation vs. Supply Disinflation Vectors",
     dispute:
-      "Prometheus isolates persistent sticky services inflation (72% demand-driven) while 3Fourteen highlights goods disinflation and shelter rent decay curve easing headline CPI to 2.65%.",
+      "Inflation vector tension: Persistent demand-driven sticky services inflation contrasts with shelter rent decay and commodity normalization.",
     unifiedResolution:
-      "Cash Flow Quality Barbell: Allocate to high-pricing-power compounders with >15% FCF margins (e.g. FCTE top tilts NVDA, VST) paired with physical commodity debasement hedges ($GLD, $CPER).",
+      "Cash Flow Quality Barbell: Allocate to high-pricing-power compounders with >15% FCF margins paired with physical commodity debasement hedges ($GLD, $CPER).",
     status: "RESOLVED & SYSTEMATIZED",
     statusColor: "text-emerald-400 bg-emerald-950/60 border-emerald-800",
   },
@@ -210,8 +210,32 @@ export default function FrameworkSynthesisPage() {
       </div>
 
       {/* 4-COLUMN COMPARISON MATRIX */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {frameworks.map((fw: any) => {
+      {isLoading && !data ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div
+              key={i}
+              className="rounded-2xl bg-[#0c121e] border border-slate-800/80 p-5 space-y-4 shadow-xl animate-pulse"
+            >
+              <div className="flex items-center gap-2.5 border-b border-slate-800/80 pb-3">
+                <div className="h-8 w-8 rounded-lg bg-slate-800" />
+                <div className="space-y-1.5 flex-1">
+                  <div className="h-3.5 bg-slate-800 rounded w-2/3" />
+                  <div className="h-2.5 bg-slate-800/60 rounded w-1/3" />
+                </div>
+              </div>
+              <div className="space-y-3">
+                <div className="h-10 bg-slate-800/50 rounded-lg" />
+                <div className="h-14 bg-slate-800/30 rounded-lg" />
+                <div className="h-14 bg-slate-800/30 rounded-lg" />
+                <div className="h-14 bg-slate-800/30 rounded-lg" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {frameworks.map((fw: any) => {
           const cleanUrl = (fw.url || "")
             .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
             .replace(/[\[\]]/g, "")
@@ -324,6 +348,7 @@ export default function FrameworkSynthesisPage() {
           );
         })}
       </div>
+      )}
 
       {/* CONSENSUS VS. CONTRADICTION RESOLUTION ENGINE */}
       <div className="space-y-4">
