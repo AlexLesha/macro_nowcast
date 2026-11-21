@@ -1934,6 +1934,101 @@ async def trigger_refresher_routine(
         raise HTTPException(status_code=500, detail=f"Refresher error: {str(e)}")
 
 
+# ----------------------------------------------------
+# Global & US Share Buybacks Analytics Endpoints (/api/v1/buybacks/...)
+# ----------------------------------------------------
+@api_router.get("/v1/buybacks/us-macro")
+@api_router.get("/buybacks/us-macro")
+def get_buybacks_us_macro(db: Session = Depends(get_db)):
+    """Returns chronological 2009-present US total share buybacks, ROC, SPY Cap %, GDP % & benchmarks."""
+    try:
+        from app.quant_engine.buybacks_engine import get_us_macro_payload
+    except ImportError:
+        from backend.app.quant_engine.buybacks_engine import get_us_macro_payload
+    return _sanitize_floats(get_us_macro_payload(db))
+
+
+@api_router.get("/v1/buybacks/us-sectors")
+@api_router.get("/buybacks/us-sectors")
+def get_buybacks_us_sectors(
+    sectors: Optional[str] = Query(None, description="Comma-separated GICS sector names"),
+    db: Session = Depends(get_db),
+):
+    """Returns quarterly buyback ROC across all 11 GICS sectors paired with SPY, NDQ, and US 10Y yield."""
+    try:
+        from app.quant_engine.buybacks_engine import get_us_sectors_payload
+    except ImportError:
+        from backend.app.quant_engine.buybacks_engine import get_us_sectors_payload
+    return _sanitize_floats(get_us_sectors_payload(db, sectors_param=sectors))
+
+
+@api_router.get("/v1/buybacks/countries")
+@api_router.get("/buybacks/countries")
+def get_buybacks_countries(db: Session = Depends(get_db)):
+    """Returns multi-country buybacks (USA, JPN, GBR, EUR, AUS, CAN) vs US baseline ROC & GDP %."""
+    try:
+        from app.quant_engine.buybacks_engine import get_countries_payload
+    except ImportError:
+        from backend.app.quant_engine.buybacks_engine import get_countries_payload
+    return _sanitize_floats(get_countries_payload(db))
+
+
+@api_router.get("/v1/buybacks/status")
+@api_router.get("/buybacks/status")
+def get_buybacks_refresh_status(db: Session = Depends(get_db)):
+    """Lightweight status & refresh countdown clock for /buybacks (<2ms, zero external calls)."""
+    try:
+        from app.quant_engine.buybacks_engine import get_buybacks_status_payload
+    except ImportError:
+        from backend.app.quant_engine.buybacks_engine import get_buybacks_status_payload
+    return _sanitize_floats(get_buybacks_status_payload(db))
+
+
+@api_router.post("/v1/buybacks/refresh")
+@api_router.post("/buybacks/refresh")
+async def trigger_buybacks_refresh(
+    mode: str = Query("incremental", description="Refresh mode: 'incremental' or 'full'"),
+):
+    """
+    Triggers non-blocking background ingestion for the Share Buybacks dataset ONLY.
+    Immediately returns status so /ping remains <50ms.
+    """
+    import asyncio
+
+    mode_clean = mode.strip().lower()
+    if mode_clean not in ("incremental", "full"):
+        mode_clean = "incremental"
+
+    try:
+        from app.quant_engine.buybacks_engine import (
+            refresh_buybacks_cache,
+            compute_refresh_schedule,
+            _get_async_lock,
+        )
+    except ImportError:
+        from backend.app.quant_engine.buybacks_engine import (
+            refresh_buybacks_cache,
+            compute_refresh_schedule,
+            _get_async_lock,
+        )
+
+    lock = _get_async_lock()
+    if lock.locked():
+        return _sanitize_floats({
+            "status": "already_running",
+            "mode": mode_clean,
+            "refresh_schedule": compute_refresh_schedule(),
+        })
+
+    asyncio.create_task(refresh_buybacks_cache(mode=mode_clean))
+    return _sanitize_floats({
+        "status": "started",
+        "mode": mode_clean,
+        "refresh_schedule": compute_refresh_schedule(),
+    })
+
+
+
 
 
 

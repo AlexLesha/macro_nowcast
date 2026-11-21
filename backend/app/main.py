@@ -44,15 +44,24 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"StockCompressedStore table initialization warning: {e}")
 
-    # 2. Pre-warm the 26 Benchmark ETFs in background task to eliminate startup delay on Uvicorn bind
+    # 2. Pre-warm the 26 Benchmark ETFs & schedule Buybacks Adaptive Clock in background
+    buybacks_task = None
     try:
         import asyncio
         asyncio.create_task(BenchmarkETFCacheManager.warm_cache())
         logger.info("BenchmarkETFCacheManager warmup scheduled in background.")
+        try:
+            from app.quant_engine.buybacks_engine import buybacks_auto_refresh_loop
+        except ImportError:
+            from backend.app.quant_engine.buybacks_engine import buybacks_auto_refresh_loop
+        buybacks_task = asyncio.create_task(buybacks_auto_refresh_loop())
+        logger.info("Buybacks Adaptive Refresh Clock loop scheduled in background.")
     except Exception as e:
-        logger.warning(f"BenchmarkETFCacheManager warmup warning: {e}")
+        logger.warning(f"Background startup scheduler warning: {e}")
 
     yield
+    if buybacks_task is not None and not buybacks_task.done():
+        buybacks_task.cancel()
     logger.info("MacroPulse Alpha Engine shutting down.")
 
 

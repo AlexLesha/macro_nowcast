@@ -424,3 +424,145 @@ class ReversalSignal(Base):
             "throttle_pct": self.throttle_pct,
             "thesis": self.thesis,
         }
+
+
+class BuybackQuarterlyAggregate(Base):
+    """Stores country and GICS sector quarterly share buyback aggregates and macro ratios."""
+    __tablename__ = "buyback_quarterly_aggregates"
+
+    id = Column(String(128), primary_key=True)  # e.g. "USA:ALL:2026-Q3" or "USA:Information Technology:2026-Q3"
+    country_iso3 = Column(String(8), index=True, nullable=False)  # USA, JPN, GBR, EUR, AUS, CAN
+    gics_sector = Column(String(64), index=True, nullable=False)  # "ALL" or one of 11 GICS sectors
+    calendar_quarter = Column(String(16), index=True, nullable=False)  # "2026-Q3"
+    period_end = Column(Date, index=True, nullable=False)
+    gross_buybacks_usd_bn = Column(Float, nullable=False, default=0.0)
+    net_buybacks_usd_bn = Column(Float, nullable=True)
+    ttm_buybacks_usd_bn = Column(Float, nullable=True)
+    yoy_roc_pct = Column(Float, nullable=True)
+    qoq_roc_pct = Column(Float, nullable=True)
+    ttm_yoy_roc_pct = Column(Float, nullable=True)
+    pct_of_spy_cap = Column(Float, nullable=True)
+    pct_of_country_gdp = Column(Float, nullable=True)
+    constituent_count = Column(Integer, default=0)
+    source = Column(String(64), default="EDGAR_XBRL")
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        Index("idx_buyback_agg_country_sector_q", "country_iso3", "gics_sector", "calendar_quarter"),
+    )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "country_iso3": self.country_iso3,
+            "gics_sector": self.gics_sector,
+            "calendar_quarter": self.calendar_quarter,
+            "period_end": self.period_end.isoformat() if self.period_end else None,
+            "gross_buybacks_usd_bn": self.gross_buybacks_usd_bn,
+            "net_buybacks_usd_bn": self.net_buybacks_usd_bn,
+            "ttm_buybacks_usd_bn": self.ttm_buybacks_usd_bn,
+            "yoy_roc_pct": self.yoy_roc_pct,
+            "qoq_roc_pct": self.qoq_roc_pct,
+            "ttm_yoy_roc_pct": self.ttm_yoy_roc_pct,
+            "pct_of_spy_cap": self.pct_of_spy_cap,
+            "pct_of_country_gdp": self.pct_of_country_gdp,
+            "constituent_count": self.constituent_count,
+            "source": self.source,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class BuybackBenchmarkQuarter(Base):
+    """Stores quarterly equity index benchmarks, US 10Y yields, and SPY market cap denominators."""
+    __tablename__ = "buyback_benchmark_quarters"
+
+    calendar_quarter = Column(String(16), primary_key=True)  # "2026-Q3"
+    period_end = Column(Date, index=True, nullable=False)
+    spy_close = Column(Float, nullable=True)
+    ndq_close = Column(Float, nullable=True)       # QQQ quarter-end close
+    us10y_yield = Column(Float, nullable=True)     # ^TNX / FRED DGS10 (%)
+    spy_market_cap_usd_bn = Column(Float, nullable=True)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "calendar_quarter": self.calendar_quarter,
+            "period_end": self.period_end.isoformat() if self.period_end else None,
+            "spy_close": self.spy_close,
+            "ndq_close": self.ndq_close,
+            "us10y_yield": self.us10y_yield,
+            "spy_market_cap_usd_bn": self.spy_market_cap_usd_bn,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class BuybackCompanyQuarter(Base):
+    """Granular company-level quarterly buybacks for incremental history caching and matched ROC."""
+    __tablename__ = "buyback_company_quarters"
+
+    country_iso3 = Column(String(8), nullable=False, index=True)
+    entity_key = Column(String(32), nullable=False, index=True)
+    calendar_quarter = Column(String(16), nullable=False, index=True)
+    cik10 = Column(String(10), nullable=True, index=True)
+    gics_sector = Column(String(64), nullable=False, default="ALL", index=True)
+    period_end = Column(Date, nullable=False)
+    gross_buybacks_usd_bn = Column(Float, nullable=False, default=0.0)
+    issuance_usd_bn = Column(Float, nullable=True)
+    net_buybacks_usd_bn = Column(Float, nullable=True)
+    is_annual_allocated = Column(Integer, default=0)
+    filed_date = Column(String(16), nullable=True)
+    source = Column(String(64), default="EDGAR_XBRL")
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("country_iso3", "entity_key", "calendar_quarter", name="pk_buyback_company_q"),
+        Index("idx_buyback_co_lookup", "country_iso3", "gics_sector", "calendar_quarter"),
+    )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "country_iso3": self.country_iso3,
+            "entity_key": self.entity_key,
+            "calendar_quarter": self.calendar_quarter,
+            "cik10": self.cik10,
+            "gics_sector": self.gics_sector,
+            "period_end": self.period_end.isoformat() if self.period_end else None,
+            "gross_buybacks_usd_bn": self.gross_buybacks_usd_bn,
+            "issuance_usd_bn": self.issuance_usd_bn,
+            "net_buybacks_usd_bn": self.net_buybacks_usd_bn,
+            "is_annual_allocated": self.is_annual_allocated,
+            "filed_date": self.filed_date,
+            "source": self.source,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class BuybackSyncState(Base):
+    """Per-company incremental sync state for SEC EDGAR XBRL & global buybacks ingestion."""
+    __tablename__ = "buyback_sync_state"
+
+    entity_key = Column(String(48), primary_key=True)  # e.g. "USA:AAPL" or "JPN:6758.T"
+    country_iso3 = Column(String(8), nullable=False, index=True)
+    ticker = Column(String(32), nullable=False)
+    cik10 = Column(String(10), nullable=True)
+    gics_sector = Column(String(64), nullable=False, default="ALL")
+    latest_period_end = Column(Date, nullable=True)
+    latest_filed_date = Column(String(16), nullable=True)
+    quarters_found = Column(Integer, default=0)
+    last_synced_at = Column(DateTime, default=utc_now, index=True)
+    source = Column(String(64), default="EDGAR_XBRL")
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "entity_key": self.entity_key,
+            "country_iso3": self.country_iso3,
+            "ticker": self.ticker,
+            "cik10": self.cik10,
+            "gics_sector": self.gics_sector,
+            "latest_period_end": self.latest_period_end.isoformat() if self.latest_period_end else None,
+            "latest_filed_date": self.latest_filed_date,
+            "quarters_found": self.quarters_found,
+            "last_synced_at": self.last_synced_at.isoformat() if self.last_synced_at else None,
+            "source": self.source,
+        }
+

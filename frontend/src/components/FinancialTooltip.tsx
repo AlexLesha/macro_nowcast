@@ -286,6 +286,37 @@ export const FINANCIAL_DEFINITIONS: Record<string, TooltipDefinition> = {
     definition: "The rate of decline in the value of an option contract due to the passage of time, all else equal. Theta accelerates non-linearly within the final 30 to 45 days prior to expiration.",
     interpretation: "The sweet spot for harvest strategies is 30–45 DTE, where theta decay accelerates rapidly without catastrophic tail gamma risk.",
   },
+  BUYBACK_ROC: {
+    title: "Share Buyback Rate of Change (YoY / QoQ / TTM)",
+    formula: "ROC % = ((Buybacks_t / Buybacks_{t-k}) - 1) × 100",
+    definition: "Second-derivative momentum of corporate share repurchases computed across S&P 500 SEC EDGAR filers and global blue-chip equities, normalized to calendar quarters.",
+    interpretation: "Accelerating buyback YoY/TTM ROC injects systematic corporate bid liquidity into equities; sharp decelerations tighten the corporate repurchase bid during blackout windows.",
+    bullishThreshold: "> +5.0% YoY (Expanding Corporate Equity Bid)",
+    bearishThreshold: "< -10.0% YoY (Liquidity Bid Contraction)",
+  },
+  BUYBACK_YIELD_SPY: {
+    title: "Buybacks % of SPY Market Cap",
+    formula: "(TTM Gross Buybacks USD $B / S&P 500 Total Market Cap $B) × 100",
+    definition: "Aggregate Trailing 12-Month share repurchases scaled against total S&P 500 capitalization derived dynamically from live SPY holdings weights and historical index scaling.",
+    interpretation: "Functions as the effective equity shrink / capital-return buyback yield across the US market.",
+    bullishThreshold: "> 1.8% Annualized Buyback Yield",
+  },
+  BUYBACK_PCT_GDP: {
+    title: "Buybacks % of Country Annual GDP",
+    formula: "(TTM Gross Buybacks USD $B / Country Nominal Annual GDP $B) × 100",
+    definition: "Measures corporate share buybacks relative to domestic economic output using World Bank NY.GDP.MKTP.CD (Global) and FRED GDP (United States) denominators.",
+    interpretation: "Allows apples-to-apples cross-country comparison of corporate financialization and capital-return intensity.",
+  },
+  NET_BUYBACKS: {
+    title: "Net Share Buybacks (Gross − Issuance)",
+    formula: "Net Buybacks = Gross Repurchases − Proceeds From Stock Issuance",
+    definition: "Actual net equity retirement after deducting proceeds from share issuance and option/RSU exercises reported in SEC EDGAR XBRL or cash-flow statements.",
+  },
+  TTM_BUYBACKS: {
+    title: "Trailing 12-Month (TTM) Cumulative Buybacks",
+    formula: "TTM = Sum of Trailing 4 Calendar Quarters of Gross Buybacks ($B USD)",
+    definition: "Smooths quarterly corporate reporting seasonality (Q4 budget flushes vs Q1 blackout pauses) to measure the annual corporate repurchase run-rate.",
+  },
 };
 
 interface FinancialTooltipProps {
@@ -802,6 +833,22 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
   "LIMIT ENTRY ZONE": {
     formula: "[Current Close - 0.5%, Current Close + 0.2%]",
     explanation: "Optimal limit order entry band to avoid chasing gap-ups while ensuring execution fill on opening auction liquidity.",
+  },
+  "BUYBACK ROC": {
+    formula: "((Buybacks_t / Buybacks_{t-k}) - 1) * 100",
+    explanation: "Rate-of-change in gross corporate share repurchases across YoY (4Q), QoQ (1Q), or TTM YoY horizons. Tracks the acceleration or contraction of the systematic corporate equity bid.",
+  },
+  "% OF SPY CAP": {
+    formula: "(TTM Buybacks $B / S&P 500 Market Cap $B) * 100",
+    explanation: "Trailing 12-month share buybacks expressed as a percentage of total S&P 500 capitalization (effective corporate buyback yield).",
+  },
+  "% OF COUNTRY GDP": {
+    formula: "(TTM Buybacks $B / Country Nominal GDP $B) * 100",
+    explanation: "Trailing 12-month buybacks scaled by World Bank NY.GDP.MKTP.CD (and FRED GDP for US), enabling cross-country capital-return comparison.",
+  },
+  "NET BUYBACKS": {
+    formula: "Gross Repurchases - Common Stock Issuance Proceeds",
+    explanation: "Net corporate cash returned via share count reduction after offsetting share issuance and option exercises.",
   },
 };
 
