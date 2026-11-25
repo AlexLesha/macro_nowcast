@@ -124,9 +124,10 @@ class CftcSentimentClient:
         list_res = inst.fetch_cot_summary()
         return {item["contract"]: item for item in list_res}
 
-    def ingest_cftc_sentiment(self, db: Session) -> int:
+    def ingest_cftc_sentiment(self, db: Session, benchmarks: Optional[List[Dict[str, Any]]] = None) -> int:
         """Stores CFTC positioning indicators into MacroSeries & IntelligenceDelta."""
-        benchmarks = self.fetch_cot_summary()
+        if benchmarks is None:
+            benchmarks = self.fetch_cot_summary()
         today = date.today()
         now = datetime.now(timezone.utc)
 

@@ -445,6 +445,7 @@ def get_full_nowcast(db: Session = Depends(get_db)):
 
 
 from app.quant_engine.liquidity_engine import (
+    LiquidityEngine,
     compute_us_net_liquidity,
     compute_global_liquidity_and_debt_ratios,
     compute_bond_stress_and_accord_trigger,
@@ -457,55 +458,41 @@ from app.quant_engine.liquidity_engine import (
 @api_router.get("/liquidity/us-net")
 def get_us_net_liquidity(db: Session = Depends(get_db)):
     """Computes US Net Liquidity = WALCL - (WTREGEN + RRPONTSYD), RoC, Z-score, and asset gaps."""
-    series_map = {}
-    try:
-        records = db.query(MacroSeries).all()
-        series_map = {r.series_id: (r.value if r.value is not None else 0.0) for r in records}
-        spy_daily = db.query(MarketDaily).filter_by(ticker="SPY").order_by(desc(MarketDaily.date)).first()
-        if spy_daily and spy_daily.close:
-            series_map["SPY"] = spy_daily.close
-    except Exception as e:
-        logger.debug(f"DB query MacroSeries error in get_us_net_liquidity: {e}")
-
-    return compute_us_net_liquidity(series_map)
+    suite = LiquidityEngine.build_complete_liquidity_payload(force_refresh=False)
+    return _sanitize_floats(suite.get("us_net_liquidity", {}))
 
 
 @api_router.get("/liquidity/global-debt-ratios")
 def get_global_liquidity_debt(db: Session = Depends(get_db)):
-    """Computes global central bank balance sheets, broad M2, 42 Macro Debt-to-Liquidity, and IIPUSNETIQ."""
-    series_map = {}
-    try:
-        records = db.query(MacroSeries).all()
-        series_map = {r.series_id: (r.value if r.value is not None else 0.0) for r in records}
-    except Exception as e:
-        logger.debug(f"DB query MacroSeries error in get_global_liquidity_debt: {e}")
-    return compute_global_liquidity_and_debt_ratios(series_map)
+    """Computes global central bank balance sheets, broad M2, IMF/WB peer Debt-to-Liquidity, and ABS/FRED NIIP."""
+    suite = LiquidityEngine.build_complete_liquidity_payload(force_refresh=False)
+    return _sanitize_floats(suite.get("global_liquidity", {}))
 
 
 @api_router.get("/liquidity/bond-stress-accord")
 def get_bond_stress_accord(db: Session = Depends(get_db)):
     """Computes 10Y real vs breakeven decomposition, 3Fourteen Fair Value, MOVE/VIX, and Accord 2.0 gauge."""
-    series_map = {}
-    try:
-        records = db.query(MacroSeries).all()
-        series_map = {r.series_id: (r.value if r.value is not None else 0.0) for r in records}
-    except Exception as e:
-        logger.debug(f"DB query MacroSeries error in get_bond_stress_accord: {e}")
-    return compute_bond_stress_and_accord_trigger(series_map)
+    suite = LiquidityEngine.build_complete_liquidity_payload(force_refresh=False)
+    return _sanitize_floats(suite.get("bond_stress_and_accord", {}))
 
 
 @api_router.get("/liquidity/full-suite")
-def get_full_liquidity_suite(db: Session = Depends(get_db)):
+def get_full_liquidity_suite(force: bool = False, db: Session = Depends(get_db)):
     """Executes the full liquidity and sovereign fiscal stress engine and syncs to RegimeSnapshot."""
-    us_liq = get_us_net_liquidity(db)
-    global_ratios = get_global_liquidity_debt(db)
-    bond_accord = get_bond_stress_accord(db)
+    suite = LiquidityEngine.build_complete_liquidity_payload(force_refresh=force)
+    us_liq = suite.get("us_net_liquidity", {})
+    global_ratios = suite.get("global_liquidity", {})
+    bond_accord = suite.get("bond_stress_and_accord", {})
 
     try:
         from app.quant_engine.macro_plumbing_state import MacroPlumbingAndOptionsStateEngine
     except ImportError:
         from backend.app.quant_engine.macro_plumbing_state import MacroPlumbingAndOptionsStateEngine
-    plumbing_state = MacroPlumbingAndOptionsStateEngine.build_complete_plumbing_and_options_state()
+    plumbing_state = MacroPlumbingAndOptionsStateEngine.build_complete_plumbing_and_options_state(
+        force_refresh=force,
+        us_liq=us_liq,
+        bond_stress=bond_accord,
+    )
 
     # Sync into RegimeSnapshot
     try:
@@ -515,19 +502,24 @@ def get_full_liquidity_suite(db: Session = Depends(get_db)):
             snapshot = RegimeSnapshot(date=today)
             db.add(snapshot)
 
-        snapshot.net_liquidity_usd_bn = us_liq["net_liquidity_usd_bn"]
-        snapshot.global_liquidity_usd_tn = global_ratios["global_liquidity_usd_tn"]
-        snapshot.debt_to_liquidity_pct = global_ratios["debt_to_domestic_liquidity_ratios"]["united_states_pct"]
+        snapshot.net_liquidity_usd_bn = us_liq.get("net_liquidity_usd_bn")
+        snapshot.global_liquidity_usd_tn = global_ratios.get("global_liquidity_usd_tn")
+        snapshot.debt_to_liquidity_pct = (
+            global_ratios.get("debt_to_domestic_liquidity_ratios", {}).get("united_states_pct")
+            or global_ratios.get("us_debt_to_liquidity_pct")
+        )
         db.commit()
     except Exception as e:
         logger.debug(f"RegimeSnapshot sync error: {e}")
 
-    return {
+    return _sanitize_floats({
         "us_net_liquidity": us_liq,
+        "global_liquidity": global_ratios,
         "global_debt_ratios": global_ratios,
         "bond_stress_accord": bond_accord,
+        "bond_stress_and_accord": bond_accord,
         "macro_plumbing_state": plumbing_state,
-    }
+    })
 
 
 @api_router.get("/v1/macro/plumbing-options-state")

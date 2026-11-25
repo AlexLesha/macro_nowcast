@@ -30,7 +30,7 @@ from app.quant_engine.macro_nowcast import (
     compute_inflation_nowcast,
     compute_quads_and_base_effects,
 )
-from app.quant_engine.liquidity_engine import compute_us_net_liquidity, compute_global_liquidity_and_debt_ratios
+from app.quant_engine.liquidity_engine import LiquidityEngine
 from sqlalchemy.orm import Session
 
 try:
@@ -250,58 +250,111 @@ class RefreshPipelineOrchestrator:
                 db.close()
 
     def _sync_stage2_quant_math(self) -> dict:
-        """Synchronous Stage 2 models running entirely within a worker thread."""
+        """Synchronous Stage 2 models running in parallel worker pools within strict Stage-2 budget."""
+        from concurrent.futures import ThreadPoolExecutor
+
         db = None
         try:
             db = SessionLocal()
 
-            # 1. Growth & Inflation Nowcast
-            growth = compute_growth_nowcast()
-            inflation = compute_inflation_nowcast()
-            quads = compute_quads_and_base_effects(
-                growth_series=growth.get("real_gdp_yoy", 2.1),
-                inflation_series=inflation.get("headline_cpi_nowcast_yoy", 2.6)
-            )
+            # Group 1: Run independent heavy Stage-2 fetches/models concurrently
+            def _run_growth_inflation():
+                g = compute_growth_nowcast()
+                inf = compute_inflation_nowcast()
+                q = compute_quads_and_base_effects(
+                    growth_series=g.get("real_gdp_yoy", 2.1),
+                    inflation_series=inf.get("headline_cpi_nowcast_yoy", 2.6),
+                )
+                return g, inf, q
+
+            def _run_42macro():
+                try:
+                    from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
+                    return FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=True)
+                except Exception as e:
+                    logger.warning(f"Live FortyTwoMacroLiveBuilder notice: {e}")
+                    return None
+
+            def _run_cftc():
+                try:
+                    from app.quant_engine.liquidity_allocation_service import LiquidityAllocationService
+                    return LiquidityAllocationService.get_cftc_cached(force_refresh=True)
+                except Exception as e:
+                    logger.warning(f"CFTC COT fetch notice: {e}")
+                    return None
+
+            def _run_options():
+                try:
+                    from app.quant_engine.options_surface_engine import OptionsAndVolatilitySurfaceEngine
+                    OptionsAndVolatilitySurfaceEngine.build_options_lab_dashboard(target_ticker="SPY", force_refresh=True)
+                except Exception as e:
+                    logger.warning(f"Live OptionsEngine refresh notice: {e}")
+
+            def _run_global_grid():
+                try:
+                    from app.quant_engine.global_grid_engine import GlobalGridEngine
+                    GlobalGridEngine.build_global_grid_payload(force_refresh=True)
+                except Exception as e:
+                    logger.warning(f"GlobalGridEngine refresh notice: {e}")
+
+            def _run_scenarios():
+                try:
+                    from app.quant_engine.scenarios_engine import ScenariosEngine
+                    return ScenariosEngine.build_scenarios_payload(force=True)
+                except Exception as e:
+                    logger.warning(f"ScenariosEngine refresh notice: {e}")
+                    return None
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                gi_fut = pool.submit(_run_growth_inflation)
+                liq_fut = pool.submit(LiquidityEngine.build_complete_liquidity_payload, True)
+                ftm_fut = pool.submit(_run_42macro)
+                cftc_fut = pool.submit(_run_cftc)
+                opt_fut = pool.submit(_run_options)
+                grid_fut = pool.submit(_run_global_grid)
+                scen_fut = pool.submit(_run_scenarios)
+
+                growth, inflation, quads = gi_fut.result()
+                liq_suite = liq_fut.result()
+                live_42_raw = ftm_fut.result()
+                cftc_summary = cftc_fut.result()
+                opt_fut.result()
+                grid_fut.result()
+                scenarios_data = scen_fut.result()
+
             current_quad = quads.get("current_quad", "Quad 3")
+            us_liq = liq_suite.get("us_net_liquidity", {})
+            glob_liq = liq_suite.get("global_liquidity", {})
+            bond_stress = liq_suite.get("bond_stress_and_accord", {})
+            net_liq_val = float(us_liq.get("net_liquidity_usd_bn", 5800.0))
 
-            # 2. Liquidity & Debt Ratios
-            us_liq = compute_us_net_liquidity(db=db)
-            glob_liq = compute_global_liquidity_and_debt_ratios()
-            net_liq_val = us_liq.get("net_liquidity_usd_bn", 5745.7)
+            live_42 = live_42_raw or {"move_index": float(bond_stress.get("move_index", 96.0))}
+            grid_matrix = (
+                live_42.get("global_macro_risk_matrix")
+                or {"active_regime_label": "DEFLATION" if ("3" in current_quad or "4" in current_quad) else "REFLATION"}
+            )
+            grid_regime = grid_matrix.get("active_regime_label", "DEFLATION")
 
-            # 3. 42 Macro Live Matrix
+            # Group 2: Macro Plumbing (reuses us_liq, bond_stress & freshly refreshed SPY options cache) + CFTC DB rows
+            if cftc_summary:
+                try:
+                    from app.ingestion.cftc_sentiment_client import CftcSentimentClient
+                    CftcSentimentClient().ingest_cftc_sentiment(db, benchmarks=cftc_summary)
+                except Exception as cftc_err:
+                    logger.warning(f"CFTC COT DB persist notice: {cftc_err}")
+
+            plumbing_state = {}
             try:
-                from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
-                live_42 = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=True)
-                grid_matrix = live_42.get("global_macro_risk_matrix", {})
-                grid_regime = grid_matrix.get("active_regime_label", "DEFLATION" if "3" in current_quad else "REFLATION")
-            except Exception as fte_err:
-                logger.warning(f"Live FortyTwoMacroLiveBuilder notice: {fte_err}")
-                grid_matrix = {"active_regime_label": "DEFLATION" if "3" in current_quad else "REFLATION"}
-                grid_regime = grid_matrix["active_regime_label"]
-                live_42 = {"move_index": 98.0}
+                from app.quant_engine.macro_plumbing_state import MacroPlumbingAndOptionsStateEngine
+                plumbing_state = MacroPlumbingAndOptionsStateEngine.build_complete_plumbing_and_options_state(
+                    force_refresh=True,
+                    us_liq=us_liq,
+                    bond_stress=bond_stress,
+                )
+            except Exception as p_err:
+                logger.warning(f"MacroPlumbingAndOptionsStateEngine refresh notice: {p_err}")
 
-            # 4. Options Lab Core Snapshot
-            try:
-                from app.quant_engine.options_surface_engine import OptionsAndVolatilitySurfaceEngine
-                OptionsAndVolatilitySurfaceEngine.build_options_lab_dashboard(target_ticker="SPY", force_refresh=True)
-            except Exception as e:
-                logger.warning(f"Live OptionsEngine refresh notice: {e}")
-
-            # 5. Global Grid & Scenarios Engine
-            try:
-                from app.quant_engine.global_grid_engine import GlobalGridEngine
-                GlobalGridEngine.build_global_grid_payload(force_refresh=True)
-            except Exception as e:
-                logger.warning(f"GlobalGridEngine refresh notice: {e}")
-
-            try:
-                from app.quant_engine.scenarios_engine import ScenariosEngine
-                ScenariosEngine.build_scenarios_payload(force=True)
-            except Exception as e:
-                logger.warning(f"ScenariosEngine refresh notice: {e}")
-
-            # Atomic Snapshot Commit
+            # Atomic RegimeSnapshot Commit (with accurate us_debt_to_liquidity_pct key)
             today = datetime.now(timezone.utc).date()
             snapshot = db.query(RegimeSnapshot).filter_by(date=today).first()
             if not snapshot:
@@ -310,23 +363,50 @@ class RefreshPipelineOrchestrator:
 
             snapshot.us_monthly_quad = current_quad
             snapshot.us_quarterly_quad = quads.get("forward_1q_quad", "Quad 4")
-            snapshot.quad_1_prob = quads.get("quad_probabilities", {}).get("Q1", 0.1)
-            snapshot.quad_2_prob = quads.get("quad_probabilities", {}).get("Q2", 0.2)
-            snapshot.quad_3_prob = quads.get("quad_probabilities", {}).get("Q3", 0.5)
-            snapshot.quad_4_prob = quads.get("quad_probabilities", {}).get("Q4", 0.2)
+            snapshot.quad_1_prob = quads.get("quad_probabilities", {}).get("quad_1_prob", quads.get("quad_probabilities", {}).get("Q1", 0.1))
+            snapshot.quad_2_prob = quads.get("quad_probabilities", {}).get("quad_2_prob", quads.get("quad_probabilities", {}).get("Q2", 0.2))
+            snapshot.quad_3_prob = quads.get("quad_probabilities", {}).get("quad_3_prob", quads.get("quad_probabilities", {}).get("Q3", 0.5))
+            snapshot.quad_4_prob = quads.get("quad_probabilities", {}).get("quad_4_prob", quads.get("quad_probabilities", {}).get("Q4", 0.2))
             snapshot.grid_regime = grid_regime
             snapshot.grid_scores_json = json.dumps(grid_matrix.get("confirming_sums", {}))
             snapshot.net_liquidity_usd_bn = net_liq_val
-            snapshot.global_liquidity_usd_tn = glob_liq.get("global_liquidity_usd_tn", 106.4)
-            snapshot.debt_to_liquidity_pct = glob_liq.get("debt_to_liquidity_pct", 114.0)
+            snapshot.global_liquidity_usd_tn = float(glob_liq.get("global_liquidity_usd_tn", 120.0))
+            snapshot.debt_to_liquidity_pct = float(glob_liq.get("us_debt_to_liquidity_pct", 140.0))
             db.commit()
 
-            # Atomically refresh the Central Global Macro State in DB and hot memory
+            # Group 3: Atomically refresh Central Global Macro State, Portfolio Optimizer & Unified Allocation Payload
+            gms = None
             try:
                 from app.quant_engine.global_macro_state import GlobalMacroStateManager
-                GlobalMacroStateManager.get_global_macro_state(force_refresh=True)
+                gms = GlobalMacroStateManager.get_global_macro_state(
+                    force_refresh=True,
+                    liq_suite=liq_suite,
+                    live_42=live_42,
+                )
             except Exception as gms_err:
                 logger.warning(f"[Pipeline] GlobalMacroStateManager sync notice: {gms_err}")
+
+            try:
+                from app.quant_engine.portfolio_optimizer import PortfolioOptimizerEngine
+                from app.quant_engine.liquidity_allocation_service import LiquidityAllocationService
+                kiss_exp = (live_42.get("kiss_and_drmo") or {}).get("kiss_portfolio", {}).get("actual_exposures_pct")
+                opt_res = PortfolioOptimizerEngine.optimize_portfolio(
+                    force_refresh=True,
+                    macro_state=gms,
+                    kiss_weights_live=kiss_exp,
+                )
+                LiquidityAllocationService.build_full_allocation_payload(
+                    force_refresh=True,
+                    precomputed_liq=liq_suite,
+                    precomputed_ftm=live_42,
+                    precomputed_gms=gms,
+                    precomputed_plumbing=plumbing_state or None,
+                    precomputed_opt=opt_res,
+                    precomputed_cftc=cftc_summary,
+                    precomputed_scenarios=scenarios_data,
+                )
+            except Exception as alloc_err:
+                logger.warning(f"[Pipeline] LiquidityAllocationService sync notice: {alloc_err}")
 
             return {
                 "us_monthly_quad": current_quad,
@@ -523,19 +603,19 @@ class RefreshPipelineOrchestrator:
             except Exception as e:
                 logger.warning(f"[Pipeline] ETF sync notice: {e}")
 
-            # Stage 2: Quant Math & Regime Recalculation (45s timeout guard)
+            # Stage 2: Quant Math & Regime Recalculation (65s timeout guard)
             self.current_stage = "quant_math"
             self.progress_pct = 52
             self.broadcast("progress", {
                 "stage": "quant_math",
                 "progress_pct": 52,
-                "message": "Recalculating Growth/Inflation Nowcasts, Net Liquidity & 42 Macro GRID...",
+                "message": "Recalculating Growth/Inflation Nowcasts, Net Liquidity, Portfolio Optimizer & 42 Macro GRID...",
                 "status": "RUNNING",
             })
 
             math_snapshot = {}
             try:
-                math_snapshot = await asyncio.wait_for(asyncio.to_thread(self._sync_stage2_quant_math), timeout=45.0)
+                math_snapshot = await asyncio.wait_for(asyncio.to_thread(self._sync_stage2_quant_math), timeout=65.0)
                 self.progress_pct = 68
                 self.broadcast("progress", {
                     "stage": "quant_math",

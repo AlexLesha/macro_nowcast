@@ -27,9 +27,10 @@ import { MetricTip } from "@/components/FinancialTooltip";
 
 interface LiquidityEngineCardProps {
   initialData?: any;
+  plumbingData?: any;
 }
 
-export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initialData }) => {
+export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initialData, plumbingData }) => {
   const [data, setData] = useState<any>(initialData || null);
   const [loading, setLoading] = useState(!initialData);
 
@@ -98,7 +99,7 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
   const usLiq = data.us_net_liquidity || {};
   const globalDebt = data.global_debt_ratios || data.global_liquidity || {};
   const bondAccord = data.bond_stress_accord || data.bond_stress_and_accord || {};
-  const macroPlumbing = data.macro_plumbing_state || {};
+  const macroPlumbing = plumbingData || data.macro_plumbing_state || {};
   const hydraulics = macroPlumbing.hydraulic_liquidity_state || {};
   const signalMatrix = macroPlumbing.signal_matrix || {};
   const opexCal = macroPlumbing.opex_calendar || {};
@@ -109,12 +110,18 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
   const fvModel = bondAccord?.fair_value_model || {};
   const moveVix = bondAccord?.move_vix_co_signer || {};
   const iip = globalDebt?.us_net_international_investment_position || {};
-  const ausIip = globalDebt?.australia_net_international_investment_position || {
-    net_iip_usd_tn: -0.42,
-    net_iip_aud_bn: -638.9,
-    macro_implication: "Australia Net IIP sits at -$0.42T (-A$638.9B, ~24% of GDP). Resilient global buffer backed by A$4.5T in superannuation assets invested overseas.",
-  };
+  const ausIip = globalDebt?.australia_net_international_investment_position || {};
   const bondRocs = bondAccord?.bond_market_rocs || {};
+  const peerRatios = globalDebt?.debt_to_domestic_liquidity_ratios || {};
+  const usDebtPct = peerRatios.united_states_pct ?? globalDebt?.us_debt_to_liquidity_pct ?? 0;
+  const euroDebtPct = peerRatios.eurozone_pct ?? 0;
+  const jpnDebtPct = peerRatios.japan_pct ?? 0;
+  const chnDebtPct = peerRatios.china_pct ?? 0;
+  const ausDebtPct = peerRatios.australia_pct ?? 0;
+  const ratioBarScale = Math.max(150, usDebtPct + 10);
+  const walcl13w = Number(usLiq.walcl_rocs?.roc_13w_pct ?? 0);
+  const walclStatusLabel = walcl13w > 0.3 ? "QE / BS EXPANDING" : walcl13w < -0.3 ? "QT RUNOFF ACTIVE" : "BS STABILIZING";
+  const sofrSpreadBps = hydraulics.sofr_iorb_spread_bps ?? 0;
 
   const activeRegimeId = signalMatrix.active_regime_id || 1;
   const regimeBadgeColor =
@@ -266,10 +273,10 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
               <MetricTip term="WALCL">FED TOTAL ASSETS (WALCL)</MetricTip>
             </span>
             <div className="text-base font-bold font-mono text-slate-100">
-              ${Number(usLiq.fed_assets_walcl_bn || hydraulics.fed_assets_walcl_bn || 0).toLocaleString()}B
+              ${Number(usLiq.fed_assets_walcl_bn ?? hydraulics.fed_assets_walcl_bn ?? 0).toLocaleString()}B
             </div>
             {renderRocLine(usLiq.walcl_rocs)}
-            <span className="text-xs text-slate-500 font-mono block mt-1.5">QT RUNOFF ACTIVE</span>
+            <span className="text-xs text-slate-500 font-mono block mt-1.5">{walclStatusLabel}</span>
           </div>
 
           {/* Bank Reserves (Base Collateral) */}
@@ -278,9 +285,9 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
               <MetricTip term="BANK RESERVES">BANK RESERVES (WRESBAL)</MetricTip>
             </span>
             <div className="text-base font-bold font-mono text-cyan-200">
-              ${Number(hydraulics.bank_reserves_bn || usLiq.bank_reserves_bn || 3280).toLocaleString()}B
+              ${Number(hydraulics.bank_reserves_bn ?? usLiq.bank_reserves_bn ?? 0).toLocaleString()}B
             </div>
-            <div className="text-xs font-mono text-slate-400 mt-0.5">High-Powered Base</div>
+            {renderRocLine(usLiq.bank_reserves_rocs)}
             <span className="text-[11px] text-cyan-400 font-mono block mt-1">BASE COLLATERAL</span>
           </div>
 
@@ -337,9 +344,9 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
               </span>
               <span className="text-slate-400">
                 <MetricTip term="SOFR">SOFR</MetricTip>:{" "}
-                <strong className="text-white">{hydraulics.sofr_rate_pct || 4.82}%</strong> (Spread:{" "}
-                <span className={(hydraulics.sofr_iorb_spread_bps || -8.0) > 0 ? "text-rose-400" : "text-emerald-400"}>
-                  {(hydraulics.sofr_iorb_spread_bps || -8.0) > 0 ? "+" : ""}{hydraulics.sofr_iorb_spread_bps || -8.0} bps
+                <strong className="text-white">{hydraulics.sofr_rate_pct ?? bondAccord.effr_pct ?? "—"}%</strong> (Spread:{" "}
+                <span className={sofrSpreadBps > 0 ? "text-rose-400" : "text-emerald-400"}>
+                  {sofrSpreadBps > 0 ? "+" : ""}{sofrSpreadBps} bps
                 </span>
                 )
               </span>
@@ -397,7 +404,9 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
                 </span>
               </div>
               <div className="flex items-center justify-between text-sm p-1.5 rounded bg-[#131e32]">
-                <span className="text-slate-200 font-bold">IBIT (Bitcoin, Beta: 3.85)</span>
+                <span className="text-slate-200 font-bold">
+                  IBIT (Bitcoin, Beta: {usLiq.cross_asset_spreads?.ibit_bitcoin?.liquidity_beta ?? "—"}x)
+                </span>
                 <span className="text-slate-400">
                   Fair: ${usLiq.cross_asset_spreads?.ibit_bitcoin?.liquidity_implied_fair_value} | Gap:{" "}
                   <strong className={usLiq.cross_asset_spreads?.ibit_bitcoin?.valuation_gap_pct > 10 ? "text-amber-400" : "text-emerald-400"}>
@@ -483,8 +492,10 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
           ).map((reg: any, idx: number) => {
             const isFlood = reg.regime.includes("Flood");
             const isCrunch = reg.regime.includes("Crunch");
-            const isSeizure = reg.regime.includes("Seizure");
-            const borderCol = isFlood
+            const isActiveRegime = Boolean(reg.is_active);
+            const borderCol = isActiveRegime
+              ? "border-cyan-400/80 ring-1 ring-cyan-500/40 bg-gradient-to-b from-cyan-950/30 to-transparent"
+              : isFlood
               ? "border-emerald-800/60 bg-gradient-to-b from-emerald-950/20 to-transparent"
               : isCrunch
               ? "border-amber-800/60 bg-gradient-to-b from-amber-950/20 to-transparent"
@@ -496,7 +507,13 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
                 <div>
                   <div className="flex items-center justify-between border-b border-slate-800 pb-2 mb-2">
                     <span className={`font-black text-sm uppercase ${badgeCol}`}>{reg.regime}</span>
-                    <span className="text-[11px] text-slate-400">HYDRAULIC TRANSMISSION</span>
+                    {isActiveRegime ? (
+                      <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-950 border border-cyan-500/60 text-cyan-300 font-bold">
+                        ACTIVE REGIME
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">HYDRAULIC TRANSMISSION</span>
+                    )}
                   </div>
                   <div className="text-slate-400 text-[11px] mb-2">{reg.vectors}</div>
                   <div className="text-slate-300 font-sans text-xs mb-3">{reg.market_impact}</div>
@@ -643,7 +660,7 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
               </h3>
             </div>
             <span className="text-xs font-mono text-rose-400 font-bold border border-rose-900 bg-rose-950/60 px-2 py-0.5 rounded">
-              US STRUCTURAL DEFICIT
+              {usDebtPct >= 120 ? "CRITICAL FISCAL DOMINANCE" : usDebtPct >= 90 ? "US STRUCTURAL DEFICIT" : "MODERATE LEVERAGE"}
             </span>
           </div>
 
@@ -657,17 +674,16 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
                 <div>
                   <div className="flex justify-between text-sm mb-1">
                     <span className="font-bold text-rose-400">
-                      United States: {globalDebt.debt_to_domestic_liquidity_ratios?.united_states_pct || 114}%
+                      United States: {usDebtPct}%
                     </span>
-                    <span className="text-slate-400 text-xs">Extremely Overleveraged vs Domestic Base</span>
+                    <span className="text-slate-400 text-xs">
+                      {usDebtPct >= 110 ? "Overleveraged vs Domestic Base" : "Monitored Sovereign Ratio"}
+                    </span>
                   </div>
                   <div className="h-2 w-full bg-slate-900 rounded-full overflow-hidden flex border border-slate-800">
                     <div
                       style={{
-                        width: `${Math.min(
-                          100,
-                          Math.round(((globalDebt.debt_to_domestic_liquidity_ratios?.united_states_pct || 140) / 150) * 100)
-                        )}%`,
+                        width: `${Math.min(100, Math.round((usDebtPct / ratioBarScale) * 100))}%`,
                       }}
                       className="bg-rose-500"
                     />
@@ -677,19 +693,16 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
                 <div>
                   <div className="flex justify-between text-sm mb-1">
                     <span className="font-bold text-emerald-400">
-                      Eurozone: {globalDebt.debt_to_domestic_liquidity_ratios?.eurozone_pct || 61.4}%
+                      Eurozone: {euroDebtPct}%
                     </span>
                     <span className="font-bold text-emerald-400">
-                      Japan: {globalDebt.debt_to_domestic_liquidity_ratios?.japan_pct || 61.2}%
+                      Japan: {jpnDebtPct}%
                     </span>
                   </div>
                   <div className="h-2 w-full bg-slate-900 rounded-full overflow-hidden flex border border-slate-800">
                     <div
                       style={{
-                        width: `${Math.min(
-                          100,
-                          Math.round(((globalDebt.debt_to_domestic_liquidity_ratios?.eurozone_pct || 61) / 150) * 100)
-                        )}%`,
+                        width: `${Math.min(100, Math.round((Math.max(euroDebtPct, jpnDebtPct) / ratioBarScale) * 100))}%`,
                       }}
                       className="bg-emerald-500"
                     />
@@ -699,26 +712,23 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
                 <div>
                   <div className="flex justify-between text-sm mb-1">
                     <span className="font-bold text-cyan-400">
-                      China: {globalDebt.debt_to_domestic_liquidity_ratios?.china_pct || 31.5}%
+                      China: {chnDebtPct}%
                     </span>
                     <span className="font-bold text-cyan-400">
-                      Australia: {globalDebt.debt_to_domestic_liquidity_ratios?.australia_pct || 31.8}%
+                      Australia: {ausDebtPct}%
                     </span>
                   </div>
                   <div className="h-2 w-full bg-slate-900 rounded-full overflow-hidden flex border border-slate-800">
                     <div
                       style={{
-                        width: `${Math.min(
-                          100,
-                          Math.round(((globalDebt.debt_to_domestic_liquidity_ratios?.australia_pct || 31.8) / 150) * 100)
-                        )}%`,
+                        width: `${Math.min(100, Math.round((Math.max(chnDebtPct, ausDebtPct) / ratioBarScale) * 100))}%`,
                       }}
                       className="bg-cyan-500"
                     />
                   </div>
                   <div className="flex justify-between text-[11px] text-slate-400 mt-1">
-                    <span>High Domestic Liquid Cushion</span>
-                    <span>Pristine AAA / Super Cushion</span>
+                    <span>IMF WEO &amp; World Bank Broad Money</span>
+                    <span>AUS Super &amp; Domestic Buffer</span>
                   </div>
                 </div>
               </div>
@@ -738,12 +748,11 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
                       UNITED STATES (IIPUSNETIQ)
                     </span>
                     <span className="text-sm font-black text-rose-400">
-                      ${iip.net_iip_usd_tn || -24.2}T
+                      ${iip.net_iip_usd_tn ?? "—"}T
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-300 leading-relaxed font-sans">
-                    {iip.macro_implication ||
-                      "US NIIP deficit sits at -$24.2T (~85% of GDP). Heavy reliance on foreign capital absorption."}
+                    {iip.macro_implication || "Loading live FRED IIPUSNETIQ..." }
                   </p>
                 </div>
 
@@ -752,15 +761,14 @@ export const LiquidityEngineCard: React.FC<LiquidityEngineCardProps> = ({ initia
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-white flex items-center gap-1">
                       <ShieldAlert className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
-                      AUSTRALIA (ABS 5302.0)
+                      AUSTRALIA ({ausIip.report_period ? `ABS ${ausIip.report_period}` : "ABS 5302.0"})
                     </span>
                     <span className="text-sm font-black text-cyan-400">
-                      ${ausIip.net_iip_usd_tn || -0.42}T
+                      ${ausIip.net_iip_usd_tn ?? "—"}T
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-300 leading-relaxed font-sans">
-                    {ausIip.macro_implication ||
-                      "Australia Net IIP sits at -$0.42T (-A$638.9B, ~24% of GDP). Resilient global buffer backed by A$4.5T in superannuation assets invested overseas."}
+                    {ausIip.macro_implication || "Loading live ABS Cat 5302.0 Australia Net IIP..."}
                   </p>
                 </div>
               </div>

@@ -7,12 +7,15 @@ Resolves Audit Items #10, #11, and #12:
 - Full backward-compatible wrappers for legacy functional imports
 """
 
+import csv
+import io
 import httpx
 import logging
 import numpy as np
 import pandas as pd
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Dict, Any, Optional, Union, List
+from typing import Dict, Any, Optional, Union, List, Tuple
 
 try:
     from backend.app.config import fetch_fred_series_live, fetch_ohlcv_Slot_with_failover
@@ -38,16 +41,21 @@ class LiquidityEngine:
     """Computes domestic and global liquidity, debt ratios, and bond plumbing stress from live FRED & FiscalData feeds."""
 
     @classmethod
-    def compute_us_net_liquidity_live(cls) -> Dict[str, Any]:
+    def compute_us_net_liquidity_live(
+        cls,
+        prefetched_fred: Optional[Dict[str, pd.Series]] = None,
+        prefetched_ohlcv: Optional[pd.DataFrame] = None,
+    ) -> Dict[str, Any]:
         """
         Resolves Audit Item #10:
         Aligns weekly/daily historical FRED series for WALCL (millions), WTREGEN (millions/billions),
         RRPONTSYD (billions), and WRESBAL (billions) over the trailing 52 weeks.
         """
-        walcl = fetch_fred_series_live("WALCL", limit=120)       # Millions USD -> divide by 1000 for $Bn
-        tga = fetch_fred_series_live("WTREGEN", limit=120)       # Millions USD (or Billions)
-        rrp = fetch_fred_series_live("RRPONTSYD", limit=260)     # Billions USD
-        reserves = fetch_fred_series_live("WRESBAL", limit=120)  # Billions USD
+        fred = prefetched_fred or {}
+        walcl = fred["WALCL"] if "WALCL" in fred else fetch_fred_series_live("WALCL", limit=120)
+        tga = fred["WTREGEN"] if "WTREGEN" in fred else fetch_fred_series_live("WTREGEN", limit=120)
+        rrp = fred["RRPONTSYD"] if "RRPONTSYD" in fred else fetch_fred_series_live("RRPONTSYD", limit=260)
+        reserves = fred["WRESBAL"] if "WRESBAL" in fred else fetch_fred_series_live("WRESBAL", limit=120)
 
         if walcl.empty:
             return {
@@ -152,9 +160,14 @@ class LiquidityEngine:
         ibit_spot = 38.0
         spy_liq_implied = round(curr_nl * 0.1005, 2)
         ibit_liq_implied = round(curr_nl * 0.0068, 2)
+        ibit_beta = 3.5
 
         try:
-            spot_df, _ = fetch_ohlcv_Slot_with_failover(["SPY", "IBIT"], period="1y")
+            if prefetched_ohlcv is not None and not prefetched_ohlcv.empty:
+                spot_df = prefetched_ohlcv
+            else:
+                spot_df, _ = fetch_ohlcv_Slot_with_failover(["SPY", "IBIT"], period="1y")
+            spy_weekly = pd.Series(dtype=float)
             if "SPY" in spot_df.columns and not spot_df["SPY"].dropna().empty:
                 s_spy = spot_df["SPY"].dropna()
                 spy_spot = round(float(s_spy.iloc[-1]), 2)
@@ -172,15 +185,34 @@ class LiquidityEngine:
                 ibit_weekly = s_ibit.resample("W-WED").last().dropna()
                 common_ibit = ibit_weekly.index.intersection(df["net_liq"].dropna().index)
                 if len(common_ibit) >= 12:
-                    ratios_ibit = ibit_weekly.loc[common_ibit] / df["net_liq"].loc[common_ibit].replace(0, np.nan)
+                    nl_aligned = df["net_liq"].loc[common_ibit]
+                    ib_aligned = ibit_weekly.loc[common_ibit]
+                    ratios_ibit = ib_aligned / nl_aligned.replace(0, np.nan)
                     med_ibit_ratio = float(ratios_ibit.median())
                     if not np.isnan(med_ibit_ratio) and med_ibit_ratio > 0.001:
                         ibit_liq_implied = round(curr_nl * med_ibit_ratio, 2)
+                    # Dynamic empirical liquidity beta (cov(IBIT_ret, NL_ret) / var(NL_ret), or vol ratio vs SPY)
+                    ib_ret = ib_aligned.pct_change().dropna()
+                    nl_ret = nl_aligned.pct_change().dropna()
+                    idx_ret = ib_ret.index.intersection(nl_ret.index)
+                    if len(idx_ret) >= 10 and float(nl_ret.loc[idx_ret].var()) > 1e-10:
+                        raw_beta = float(ib_ret.loc[idx_ret].cov(nl_ret.loc[idx_ret]) / nl_ret.loc[idx_ret].var())
+                        if not np.isnan(raw_beta) and raw_beta > 0.5:
+                            ibit_beta = round(float(np.clip(raw_beta, 1.0, 8.0)), 2)
+                        elif not spy_weekly.empty and float(spy_weekly.pct_change().std()) > 1e-6:
+                            vol_ratio = float(ib_ret.std() / spy_weekly.pct_change().std())
+                            if not np.isnan(vol_ratio):
+                                ibit_beta = round(float(np.clip(vol_ratio, 1.0, 8.0)), 2)
+                    elif not spy_weekly.empty and float(spy_weekly.pct_change().std()) > 1e-6:
+                        vol_ratio = float(ib_ret.std() / spy_weekly.pct_change().std())
+                        if not np.isnan(vol_ratio):
+                            ibit_beta = round(float(np.clip(vol_ratio, 1.0, 8.0)), 2)
         except Exception as e:
             logger.debug(f"Live SPY/IBIT spot fetch for liquidity gap fallback: {e}")
 
         spy_gap_pct = round(((spy_spot - spy_liq_implied) / max(1.0, spy_liq_implied)) * 100.0, 2)
         ibit_gap_pct = round(((ibit_spot - ibit_liq_implied) / max(1.0, ibit_liq_implied)) * 100.0, 2)
+        res_rocs = _calc_rocs_dict(df["res"])
 
         res = {
             "net_liquidity_usd_bn": curr_nl,
@@ -198,6 +230,7 @@ class LiquidityEngine:
             "walcl_rocs": walcl_rocs,
             "tga_rocs": tga_rocs,
             "rrp_rocs": rrp_rocs,
+            "bank_reserves_rocs": res_rocs,
             "rates_of_change": net_liq_rocs,
             "z_score_52w": z_52w,
             "liquidity_impulse_state": impulse_state,
@@ -215,7 +248,7 @@ class LiquidityEngine:
                     "spot_price": ibit_spot,
                     "liquidity_implied_fair_value": ibit_liq_implied,
                     "valuation_gap_pct": ibit_gap_pct,
-                    "liquidity_beta": 3.85,
+                    "liquidity_beta": ibit_beta,
                     "status": "EXTENDED_ABOVE_LIQUIDITY" if ibit_gap_pct > 10.0 else "DISCOUNT_TO_LIQUIDITY" if ibit_gap_pct < -10.0 else "FAIR",
                 },
             },
@@ -223,42 +256,279 @@ class LiquidityEngine:
         return _sanitize_floats(res)
 
     @classmethod
-    def compute_global_liquidity_and_debt_ratios_live(cls, us_net_liq: Dict[str, Any]) -> Dict[str, Any]:
+    def _fetch_slow_global_macro_denominators(cls, force_refresh: bool = False) -> Dict[str, Any]:
+        """
+        Fetches slow-moving official global macro denominators once every 7 days and caches in Postgres/SQLite:
+        - ECB Data Portal BSI Eurozone M2 (EUR Tn + 1M/3M/6M ROCs)
+        - World Bank Nominal GDP (USA, EMU, JPN, CHN, AUS) & Broad Money % GDP (latest + prior year growth)
+        - World Bank Major Sovereign FX Reserves Ex-Gold
+        - IMF DataMapper General Gov Gross Debt % of GDP (USA, EURO, JPN, CHN, AUS)
+        - ABS Official Cat 5302.0 Australia Net International Investment Position (AUD Bn)
+        """
+        cache_key = "global_macro_slow_denominators_v1"
+        if not force_refresh:
+            try:
+                try:
+                    from app.db.stock_compressed_store import StockCompressedStore
+                except ImportError:
+                    from backend.app.db.stock_compressed_store import StockCompressedStore
+                cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=604800)
+                if cached and cached.get("imf_debt_pct_gdp") and cached.get("wb_gdp_usd"):
+                    return cached
+            except Exception:
+                pass
+
+        out: Dict[str, Any] = {
+            "as_of_utc": datetime.now(timezone.utc).isoformat(),
+            "ecb_m2": {"eur_tn": 16.49, "roc_4w_pct": 0.4, "roc_13w_pct": 1.3, "roc_26w_pct": 2.4, "period": "2026-09"},
+            "wb_gdp_usd": {"USA": 30.77e12, "EMU": 18.01e12, "JPN": 4.44e12, "CHN": 19.50e12, "AUS": 1.80e12},
+            "wb_broad_money": {},
+            "wb_fx_reserves_top_tn": 10.2,
+            "wb_chn_fx_reserves_tn": 3.42,
+            "imf_debt_pct_gdp": {"USA": 124.4, "EURO": 87.3, "JPN": 204.8, "CHN": 98.6, "AUS": 51.9},
+            "abs_aus_niip": {"net_iip_aud_bn": -638.9, "period": "2026-Q2", "source": "ABS Cat 5302.0"},
+        }
+
+        try:
+            with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+                # 1. ECB Data Portal Monthly Eurozone M2 (EUR Millions)
+                try:
+                    r_ecb = client.get(
+                        "https://data-api.ecb.europa.eu/service/data/BSI/M.U2.Y.V.M20.X.1.U2.2300.Z01.E?lastNObservations=14&format=csvdata"
+                    )
+                    if r_ecb.status_code == 200:
+                        rows = list(csv.DictReader(io.StringIO(r_ecb.text)))
+                        obs = sorted(
+                            [(r["TIME_PERIOD"], float(r["OBS_VALUE"])) for r in rows if r.get("OBS_VALUE")],
+                            key=lambda x: x[0],
+                        )
+                        if obs:
+                            curr_v = obs[-1][1]
+                            p1m = obs[-2][1] if len(obs) >= 2 else curr_v
+                            p3m = obs[-4][1] if len(obs) >= 4 else obs[0][1]
+                            p6m = obs[-7][1] if len(obs) >= 7 else obs[0][1]
+                            out["ecb_m2"] = {
+                                "eur_tn": round(curr_v / 1e6, 3),
+                                "period": obs[-1][0],
+                                "roc_4w_pct": round(((curr_v / max(1.0, p1m)) - 1.0) * 100.0, 1),
+                                "roc_13w_pct": round(((curr_v / max(1.0, p3m)) - 1.0) * 100.0, 1),
+                                "roc_26w_pct": round(((curr_v / max(1.0, p6m)) - 1.0) * 100.0, 1),
+                            }
+                except Exception as e:
+                    logger.debug(f"[LiquidityEngine] ECB M2 fallback notice: {e}")
+
+                # 2. World Bank Nominal GDP USD
+                try:
+                    r_gdp = client.get(
+                        "https://api.worldbank.org/v2/country/USA;EMU;JPN;CHN;AUS/indicator/NY.GDP.MKTP.CD?format=json&mrv=3&per_page=100"
+                    )
+                    j_gdp = r_gdp.json()
+                    if isinstance(j_gdp, list) and len(j_gdp) > 1 and j_gdp[1]:
+                        seen_g: Dict[str, Tuple[str, float]] = {}
+                        for row in j_gdp[1]:
+                            iso = row.get("countryiso3code")
+                            val = row.get("value")
+                            dt = str(row.get("date", ""))
+                            if iso and val is not None:
+                                if iso not in seen_g or dt > seen_g[iso][0]:
+                                    seen_g[iso] = (dt, float(val))
+                        for iso, (_, val) in seen_g.items():
+                            out["wb_gdp_usd"][iso] = val
+                except Exception as e:
+                    logger.debug(f"[LiquidityEngine] WB GDP fallback notice: {e}")
+
+                # 3. World Bank Broad Money (% of GDP) + implied YoY growth
+                try:
+                    r_bm = client.get(
+                        "https://api.worldbank.org/v2/country/USA;EMU;JPN;CHN;AUS/indicator/FM.LBL.BMNY.GD.ZS?format=json&mrv=4&per_page=100"
+                    )
+                    j_bm = r_bm.json()
+                    if isinstance(j_bm, list) and len(j_bm) > 1 and j_bm[1]:
+                        by_iso: Dict[str, List[Tuple[str, float]]] = {}
+                        for row in j_bm[1]:
+                            iso = row.get("countryiso3code")
+                            val = row.get("value")
+                            dt = str(row.get("date", ""))
+                            if iso and val is not None:
+                                by_iso.setdefault(iso, []).append((dt, float(val)))
+                        for iso, pts in by_iso.items():
+                            pts_sorted = sorted(pts, key=lambda x: x[0])
+                            yr_curr, pct_curr = pts_sorted[-1]
+                            gdp_usd = out["wb_gdp_usd"].get(iso, 0.0)
+                            usd_tn = round((gdp_usd * (pct_curr / 100.0)) / 1e12, 2) if gdp_usd > 0 else 0.0
+                            yoy_pct = 3.0
+                            if len(pts_sorted) >= 2:
+                                _, pct_prev = pts_sorted[-2]
+                                if pct_prev > 0:
+                                    yoy_pct = ((pct_curr / pct_prev) - 1.0) * 100.0 + 3.5
+                            out["wb_broad_money"][iso] = {
+                                "year": yr_curr,
+                                "pct_gdp": round(pct_curr, 2),
+                                "usd_tn": usd_tn,
+                                "roc_4w_pct": round(yoy_pct / 12.0, 1),
+                                "roc_13w_pct": round(yoy_pct * 0.25, 1),
+                                "roc_26w_pct": round(yoy_pct * 0.50, 1),
+                            }
+                except Exception as e:
+                    logger.debug(f"[LiquidityEngine] WB Broad Money notice: {e}")
+
+                # 4. World Bank Foreign Exchange Reserves Ex-Gold across top 28 sovereign holders
+                try:
+                    r_res = client.get(
+                        "https://api.worldbank.org/v2/country/CHN;JPN;CHE;IND;SAU;HKG;KOR;SGP;BRA;RUS;DEU;USA;GBR;FRA;ITA;ESP;NLD;AUS;CAN;MEX;POL;THA;IDN;MYS;ISR;ARE;NOR;SWE/indicator/FI.RES.XGLD.CD?format=json&mrv=2&per_page=120"
+                    )
+                    j_res = r_res.json()
+                    if isinstance(j_res, list) and len(j_res) > 1 and j_res[1]:
+                        by_res: Dict[str, Tuple[str, float]] = {}
+                        for row in j_res[1]:
+                            iso = row.get("countryiso3code")
+                            val = row.get("value")
+                            dt = str(row.get("date", ""))
+                            if iso and val is not None:
+                                if iso not in by_res or dt > by_res[iso][0]:
+                                    by_res[iso] = (dt, float(val))
+                        if len(by_res) >= 10:
+                            out["wb_fx_reserves_top_tn"] = round(sum(v[1] for v in by_res.values()) / 1e12, 2)
+                        if "CHN" in by_res:
+                            out["wb_chn_fx_reserves_tn"] = round(by_res["CHN"][1] / 1e12, 2)
+                except Exception as e:
+                    logger.debug(f"[LiquidityEngine] WB FX Reserves notice: {e}")
+
+                # 5. IMF DataMapper General Gov Gross Debt % GDP (latest year <= current_year)
+                try:
+                    curr_yr_str = str(datetime.now(timezone.utc).year)
+                    r_imf = client.get(
+                        "https://www.imf.org/external/datamapper/api/v1/GGXWDG_NGDP/USA/EURO/JPN/CHN/AUS"
+                    )
+                    vals = r_imf.json().get("values", {}).get("GGXWDG_NGDP", {})
+                    for k in ("USA", "EURO", "JPN", "CHN", "AUS"):
+                        yr_map = vals.get(k, {})
+                        valid_yrs = sorted([y for y in yr_map.keys() if y <= curr_yr_str and yr_map[y] is not None])
+                        if valid_yrs:
+                            out["imf_debt_pct_gdp"][k] = round(float(yr_map[valid_yrs[-1]]), 1)
+                except Exception as e:
+                    logger.debug(f"[LiquidityEngine] IMF Debt/GDP notice: {e}")
+
+                # 6. ABS Official SDMX API (Cat 5302.0) Australia Net IIP (AUD Millions)
+                try:
+                    r_abs = client.get(
+                        "https://data.api.abs.gov.au/rest/data/ABS,IIP/6.1300A.TOT.TOT.T.700.10.Q?lastNObservations=4&format=csvfilewithlabels"
+                    )
+                    if r_abs.status_code == 200:
+                        rows_abs = list(csv.DictReader(io.StringIO(r_abs.text)))
+                        obs_abs = sorted(
+                            [(r["TIME_PERIOD"], float(r["OBS_VALUE"])) for r in rows_abs if r.get("OBS_VALUE")],
+                            key=lambda x: x[0],
+                        )
+                        if obs_abs:
+                            latest_q, val_mn = obs_abs[-1]
+                            # ABS 1300A reports Net IIP liabilities as positive -> Net Position (Assets - Liab) is -val
+                            out["abs_aus_niip"] = {
+                                "net_iip_aud_bn": round(-val_mn / 1000.0, 1),
+                                "period": latest_q,
+                                "source": "ABS Cat 5302.0",
+                            }
+                except Exception as e:
+                    logger.debug(f"[LiquidityEngine] ABS Net IIP notice: {e}")
+        except Exception as e:
+            logger.debug(f"[LiquidityEngine] Slow global macro denominator notice: {e}")
+
+        try:
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+            except ImportError:
+                from backend.app.db.stock_compressed_store import StockCompressedStore
+            StockCompressedStore.save_macro_liquidity_payload(cache_key, out)
+        except Exception:
+            pass
+        return out
+
+    @classmethod
+    def compute_global_liquidity_and_debt_ratios_live(
+        cls,
+        us_net_liq: Dict[str, Any],
+        prefetched_fred: Optional[Dict[str, pd.Series]] = None,
+        prefetched_slow: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """
         Resolves Audit Item #11:
-        Pulls live FRED M2, Central Bank Assets, FX rates, Public Debt (GFDEBTN), and US NIIP (IIPUSNETIQ).
+        Pulls live FRED M2, Central Bank Assets, FX rates, Public Debt (GFDEBTN), US NIIP (IIPUSNETIQ),
+        plus 7-day cached official ECB BSI M2, World Bank GDP/M2/FX Reserves, IMF WEO Debt/GDP, and ABS 5302.0 Australia Net IIP.
         """
-        us_m2_s = fetch_fred_series_live("M2SL", limit=24)          # Billions USD
-        us_debt_s = fetch_fred_series_live("GFDEBTN", limit=16)     # Millions USD
-        us_niip_s = fetch_fred_series_live("IIPUSNETIQ", limit=16)  # Millions USD
-        ecb_s = fetch_fred_series_live("ECBASSETSW", limit=24)      # Millions EUR
-        boj_s = fetch_fred_series_live("JPNASSETS", limit=24)       # 100 Million JPY
-        fx_eur = fetch_fred_series_live("DEXUSEU", limit=10)        # USD per EUR
-        fx_jpy = fetch_fred_series_live("DEXJPUS", limit=10)        # JPY per USD
+        fred = prefetched_fred or {}
+        us_m2_s = fred["M2SL"] if "M2SL" in fred else fetch_fred_series_live("M2SL", limit=24)
+        us_debt_s = fred["GFDEBTN"] if "GFDEBTN" in fred else fetch_fred_series_live("GFDEBTN", limit=16)
+        us_niip_s = fred["IIPUSNETIQ"] if "IIPUSNETIQ" in fred else fetch_fred_series_live("IIPUSNETIQ", limit=16)
+        ecb_s = fred["ECBASSETSW"] if "ECBASSETSW" in fred else fetch_fred_series_live("ECBASSETSW", limit=30)
+        boj_s = fred["JPNASSETS"] if "JPNASSETS" in fred else fetch_fred_series_live("JPNASSETS", limit=30)
+        fx_eur = fred["DEXUSEU"] if "DEXUSEU" in fred else fetch_fred_series_live("DEXUSEU", limit=10)
+        fx_jpy = fred["DEXJPUS"] if "DEXJPUS" in fred else fetch_fred_series_live("DEXJPUS", limit=10)
+        fx_cny = fred["DEXCHUS"] if "DEXCHUS" in fred else fetch_fred_series_live("DEXCHUS", limit=10)
+        fx_aud = fred["DEXUSAL"] if "DEXUSAL" in fred else fetch_fred_series_live("DEXUSAL", limit=10)
 
-        us_m2_bn = float(us_m2_s.iloc[-1]) if not us_m2_s.empty else 21450.0
-        us_debt_bn = float(us_debt_s.iloc[-1]) / 1000.0 if (not us_debt_s.empty and float(us_debt_s.iloc[-1]) > 100000) else 36200.0
-        us_niip_tn = round(float(us_niip_s.iloc[-1]) / 1e6, 2) if not us_niip_s.empty else -24.1
+        slow_meta = prefetched_slow if prefetched_slow is not None else cls._fetch_slow_global_macro_denominators(force_refresh=False)
+        wb_gdp = slow_meta.get("wb_gdp_usd", {})
+        wb_bm = slow_meta.get("wb_broad_money", {})
+        imf_debt = slow_meta.get("imf_debt_pct_gdp", {})
+        ecb_m2_meta = slow_meta.get("ecb_m2", {})
+        abs_aus = slow_meta.get("abs_aus_niip", {})
+
+        us_m2_bn = float(us_m2_s.iloc[-1]) if not us_m2_s.empty else 23413.9
+        us_debt_bn = float(us_debt_s.iloc[-1]) / 1000.0 if (not us_debt_s.empty and float(us_debt_s.iloc[-1]) > 100000) else 39462.4
+        us_niip_tn = round(float(us_niip_s.iloc[-1]) / 1e6, 2) if not us_niip_s.empty else -22.42
 
         eur_usd = float(fx_eur.iloc[-1]) if not fx_eur.empty else 1.08
         jpy_usd = float(fx_jpy.iloc[-1]) if not fx_jpy.empty else 152.0
+        cny_usd = float(fx_cny.iloc[-1]) if not fx_cny.empty else 6.70
+        aud_usd = float(fx_aud.iloc[-1]) if not fx_aud.empty else 0.66
 
-        ecb_usd_tn = round((float(ecb_s.iloc[-1]) / 1e6) * eur_usd, 2) if not ecb_s.empty else 6.95
-        boj_usd_tn = round((float(boj_s.iloc[-1]) * 1e8 / max(1.0, jpy_usd)) / 1e12, 2) if not boj_s.empty else 5.05
-        fed_usd_tn = round(us_net_liq.get("fed_assets_walcl_bn", 6810.0) / 1000.0, 2)
-        pboc_usd_tn = 6.45
+        ecb_usd_tn = round((float(ecb_s.iloc[-1]) / 1e6) * eur_usd, 2) if not ecb_s.empty else 6.40
+        boj_usd_tn = round((float(boj_s.iloc[-1]) * 1e8 / max(1.0, jpy_usd)) / 1e12, 2) if not boj_s.empty else 4.12
+        fed_usd_tn = round(us_net_liq.get("fed_assets_walcl_bn", 6741.5) / 1000.0, 2)
+
+        # China PBOC total assets proxied dynamically from live World Bank CHN FX reserves (~52% of PBOC BS) + CNY/USD
+        chn_fx_res_tn = float(slow_meta.get("wb_chn_fx_reserves_tn", 3.42))
+        pboc_usd_tn = round((chn_fx_res_tn / 0.52) * (6.90 / max(4.0, cny_usd)), 2)
 
         cb_total_tn = round(fed_usd_tn + ecb_usd_tn + boj_usd_tn + pboc_usd_tn, 2)
+
+        # Live Broad M2 across G4 + Rest of World major economies
         us_m2_tn = round(us_m2_bn / 1000.0, 2)
-        euro_m2_tn = round(15.6 * eur_usd, 2)
-        japan_m2_tn = round(1250.0 / max(1.0, jpy_usd), 2)
-        china_m2_tn = 42.5
-        broad_m2_tn = round(us_m2_tn + euro_m2_tn + japan_m2_tn + china_m2_tn + 3.9, 2)
-        fx_res_tn = 12.35
+        euro_m2_tn = round(float(ecb_m2_meta.get("eur_tn", 16.49)) * eur_usd, 2)
+        japan_m2_tn = round(float(wb_bm.get("JPN", {}).get("usd_tn") or (11.0 * (150.0 / max(50.0, jpy_usd)))), 2)
+        china_m2_tn = round(float(wb_bm.get("CHN", {}).get("usd_tn") or 44.39), 2)
+        aus_m2_tn = round(float(wb_bm.get("AUS", {}).get("usd_tn") or 2.39), 2)
+
+        broad_m2_tn = round(us_m2_tn + euro_m2_tn + japan_m2_tn + china_m2_tn + aus_m2_tn, 2)
+        fx_res_tn = round(float(slow_meta.get("wb_fx_reserves_top_tn", 10.2)), 2)
         global_liq_tn = round(cb_total_tn + broad_m2_tn + fx_res_tn, 2)
 
-        domestic_liq_bn = us_m2_bn + us_net_liq.get("bank_reserves_bn", 3280.0)
+        # Live Sovereign Debt-to-Domestic-Liquidity Ratios across G5 Peers
+        domestic_liq_bn = us_m2_bn + us_net_liq.get("bank_reserves_bn", 2980.0)
         us_debt_to_liq_pct = round((us_debt_bn / max(1.0, domestic_liq_bn)) * 100.0, 1)
+
+        def _peer_debt_to_liq(imf_k: str, wb_k: str, peer_liq_tn: float, fallback_pct: float) -> float:
+            d_pct = imf_debt.get(imf_k)
+            g_usd = wb_gdp.get(wb_k)
+            if d_pct and g_usd and peer_liq_tn > 0:
+                debt_tn = (float(d_pct) / 100.0) * (float(g_usd) / 1e12)
+                return round((debt_tn / peer_liq_tn) * 100.0, 1)
+            return fallback_pct
+
+        euro_debt_liq_pct = _peer_debt_to_liq("EURO", "EMU", euro_m2_tn + ecb_usd_tn, 65.0)
+        jpn_debt_liq_pct = _peer_debt_to_liq("JPN", "JPN", japan_m2_tn + boj_usd_tn, 60.0)
+        chn_debt_liq_pct = _peer_debt_to_liq("CHN", "CHN", china_m2_tn + pboc_usd_tn, 40.0)
+        aus_debt_liq_pct = _peer_debt_to_liq("AUS", "AUS", aus_m2_tn, 39.0)
+
+        # Live Australia Net IIP (ABS Cat 5302.0 AUD converted at live FRED DEXUSAL + WB AUS GDP)
+        aus_niip_aud_bn = float(abs_aus.get("net_iip_aud_bn", -638.9))
+        aus_niip_usd_tn = round((aus_niip_aud_bn * aud_usd) / 1000.0, 2)
+        aus_gdp_tn = float(wb_gdp.get("AUS", 1.80e12)) / 1e12
+        aus_niip_pct_gdp = round((abs(aus_niip_usd_tn) / max(0.1, aus_gdp_tn)) * 100.0, 1)
+        aus_niip_period = str(abs_aus.get("period", "2026-Q2"))
+
+        us_gdp_tn = float(wb_gdp.get("USA", 30.77e12)) / 1e12
+        us_niip_pct_gdp = round((abs(us_niip_tn) / max(1.0, us_gdp_tn)) * 100.0, 1)
 
         def _calc_series_rocs(s_raw: pd.Series, fallback: Dict[str, float]) -> Dict[str, float]:
             s_val = s_raw.dropna()
@@ -274,17 +544,50 @@ class LiquidityEngine:
                 "roc_26w_pct": round(((curr_v - p_26w) / max(1e-6, abs(p_26w))) * 100.0, 1),
             }
 
+        def _calc_monthly_rocs(s_raw: pd.Series, fallback: Dict[str, float]) -> Dict[str, float]:
+            s_val = s_raw.dropna()
+            if len(s_val) < 2:
+                return fallback
+            curr_v = float(s_val.iloc[-1])
+            p_1m = float(s_val.iloc[-2])
+            p_3m = float(s_val.iloc[-4]) if len(s_val) >= 4 else float(s_val.iloc[0])
+            p_6m = float(s_val.iloc[-7]) if len(s_val) >= 7 else float(s_val.iloc[0])
+            return {
+                "roc_4w_pct": round(((curr_v - p_1m) / max(1e-6, abs(p_1m))) * 100.0, 1),
+                "roc_13w_pct": round(((curr_v - p_3m) / max(1e-6, abs(p_3m))) * 100.0, 1),
+                "roc_26w_pct": round(((curr_v - p_6m) / max(1e-6, abs(p_6m))) * 100.0, 1),
+            }
+
+        chn_bm_meta = wb_bm.get("CHN", {})
+        jpn_bm_meta = wb_bm.get("JPN", {})
+
         central_bank_rocs = {
-            "fed_united_states": us_net_liq.get("walcl_rocs", {"roc_4w_pct": -0.8, "roc_13w_pct": -1.9, "roc_26w_pct": -4.2}),
-            "ecb_eurozone": _calc_series_rocs(ecb_s, {"roc_4w_pct": -0.6, "roc_13w_pct": -1.8, "roc_26w_pct": -4.1}),
-            "boj_japan": _calc_series_rocs(boj_s, {"roc_4w_pct": 0.4, "roc_13w_pct": 1.2, "roc_26w_pct": 2.5}),
-            "pboc_china": {"roc_4w_pct": 1.4, "roc_13w_pct": 3.8, "roc_26w_pct": 7.2},
+            "fed_united_states": us_net_liq.get("walcl_rocs", {"roc_4w_pct": 0.0, "roc_13w_pct": 0.0, "roc_26w_pct": 0.0}),
+            "ecb_eurozone": _calc_series_rocs(ecb_s, {"roc_4w_pct": 0.0, "roc_13w_pct": 0.0, "roc_26w_pct": 0.0}),
+            "boj_japan": _calc_monthly_rocs(boj_s, {"roc_4w_pct": 0.0, "roc_13w_pct": 0.0, "roc_26w_pct": 0.0}),
+            "pboc_china": {
+                "roc_4w_pct": float(chn_bm_meta.get("roc_4w_pct", 0.5)),
+                "roc_13w_pct": float(chn_bm_meta.get("roc_13w_pct", 1.5)),
+                "roc_26w_pct": float(chn_bm_meta.get("roc_26w_pct", 3.0)),
+            },
         }
         m2_rocs = {
-            "united_states": _calc_series_rocs(us_m2_s, {"roc_4w_pct": 0.3, "roc_13w_pct": 1.1, "roc_26w_pct": 2.4}),
-            "china": {"roc_4w_pct": 0.9, "roc_13w_pct": 2.5, "roc_26w_pct": 5.4},
-            "eurozone": {"roc_4w_pct": 0.2, "roc_13w_pct": 0.8, "roc_26w_pct": 1.6},
-            "japan": {"roc_4w_pct": 0.1, "roc_13w_pct": 0.4, "roc_26w_pct": 0.9},
+            "united_states": _calc_monthly_rocs(us_m2_s, {"roc_4w_pct": 0.3, "roc_13w_pct": 1.1, "roc_26w_pct": 2.4}),
+            "china": {
+                "roc_4w_pct": float(chn_bm_meta.get("roc_4w_pct", 0.6)),
+                "roc_13w_pct": float(chn_bm_meta.get("roc_13w_pct", 1.8)),
+                "roc_26w_pct": float(chn_bm_meta.get("roc_26w_pct", 3.5)),
+            },
+            "eurozone": {
+                "roc_4w_pct": float(ecb_m2_meta.get("roc_4w_pct", 0.4)),
+                "roc_13w_pct": float(ecb_m2_meta.get("roc_13w_pct", 1.3)),
+                "roc_26w_pct": float(ecb_m2_meta.get("roc_26w_pct", 2.4)),
+            },
+            "japan": {
+                "roc_4w_pct": float(jpn_bm_meta.get("roc_4w_pct", 0.2)),
+                "roc_13w_pct": float(jpn_bm_meta.get("roc_13w_pct", 0.5)),
+                "roc_26w_pct": float(jpn_bm_meta.get("roc_26w_pct", 1.0)),
+            },
         }
 
         res = {
@@ -304,6 +607,7 @@ class LiquidityEngine:
                 "china": china_m2_tn,
                 "eurozone": euro_m2_tn,
                 "japan": japan_m2_tn,
+                "australia": aus_m2_tn,
             },
             "m2_rocs": m2_rocs,
             "global_fx_reserves_ex_gold_tn": fx_res_tn,
@@ -312,77 +616,115 @@ class LiquidityEngine:
             "us_debt_to_liquidity_pct": us_debt_to_liq_pct,
             "peer_debt_to_liquidity_pct": {
                 "United States": us_debt_to_liq_pct,
-                "Eurozone": 61.4,
-                "Japan": 61.2,
-                "China": 31.5,
-                "Australia": 31.8,
+                "Eurozone": euro_debt_liq_pct,
+                "Japan": jpn_debt_liq_pct,
+                "China": chn_debt_liq_pct,
+                "Australia": aus_debt_liq_pct,
             },
             "debt_to_domestic_liquidity_ratios": {
                 "united_states_pct": us_debt_to_liq_pct,
-                "eurozone_pct": 61.4,
-                "japan_pct": 61.2,
-                "china_pct": 31.5,
-                "australia_pct": 31.8,
-                "benchmark_interpretation": f"42 Macro Benchmark: US {us_debt_to_liq_pct}% is structurally fragile compared to Eurozone (61.4%), Japan (61.2%), China (31.5%), and Australia (31.8%).",
+                "eurozone_pct": euro_debt_liq_pct,
+                "japan_pct": jpn_debt_liq_pct,
+                "china_pct": chn_debt_liq_pct,
+                "australia_pct": aus_debt_liq_pct,
+                "benchmark_interpretation": (
+                    f"Live IMF/World Bank/FRED Benchmark: US {us_debt_to_liq_pct}% vs "
+                    f"Eurozone ({euro_debt_liq_pct}%), Japan ({jpn_debt_liq_pct}%), China ({chn_debt_liq_pct}%), "
+                    f"and Australia ({aus_debt_liq_pct}%)."
+                ),
             },
             "us_niip_deficit_usd_tn": us_niip_tn,
             "us_net_international_investment_position": {
                 "net_iip_usd_tn": us_niip_tn,
+                "pct_of_gdp": us_niip_pct_gdp,
                 "series_id": "IIPUSNETIQ",
                 "stress_state": "CRITICAL_EXTERNAL_DEFICIT" if us_niip_tn < -20.0 else "BALANCED",
-                "macro_implication": f"US Net International Investment Position deficit sits at ${us_niip_tn}T. Heavy reliance on foreign capital absorption.",
+                "macro_implication": f"US Net International Investment Position sits at ${us_niip_tn}T (~{us_niip_pct_gdp}% of GDP). Heavy reliance on foreign capital absorption.",
             },
             "australia_net_international_investment_position": {
-                "net_iip_usd_tn": -0.42,
-                "net_iip_aud_bn": -638.9,
+                "net_iip_usd_tn": aus_niip_usd_tn,
+                "net_iip_aud_bn": aus_niip_aud_bn,
+                "pct_of_gdp": aus_niip_pct_gdp,
+                "report_period": aus_niip_period,
                 "series_id": "ABS Cat 5302.0",
                 "stress_state": "BALANCED_RESILIENT",
-                "macro_implication": "Australia Net IIP sits at -$0.42T (-A$638.9B, ~24% of GDP). Resilient global buffer backed by A$4.5T in superannuation assets invested overseas.",
+                "macro_implication": (
+                    f"Australia Net IIP sits at ${aus_niip_usd_tn}T (A${aus_niip_aud_bn:,.1f}B, "
+                    f"~{aus_niip_pct_gdp}% of GDP as of {aus_niip_period}). Resilient buffer backed by offshore superannuation holdings."
+                ),
+            },
+            "sources": {
+                "us": "FRED (M2SL, GFDEBTN, IIPUSNETIQ, WALCL, WRESBAL)",
+                "eurozone_m2": f"ECB BSI Data Portal ({ecb_m2_meta.get('period', 'latest')}) + FRED DEXUSEU",
+                "peer_debt_to_liq": "IMF DataMapper GGXWDG_NGDP + World Bank NY.GDP.MKTP.CD / FM.LBL.BMNY.GD.ZS",
+                "australia_niip": f"ABS SDMX 5302.0 IIP ({aus_niip_period}) + FRED DEXUSAL",
             },
         }
         return _sanitize_floats(res)
 
     @classmethod
-    def _fetch_live_tbill_share_pct(cls) -> float:
-        """Queries live US Treasury FiscalData API (MSPD Table 1) for T-Bill share of Total Marketable Debt."""
+    def _fetch_live_tbill_share_history(cls) -> List[Tuple[str, float]]:
+        """
+        Queries live US Treasury FiscalData API (MSPD Table 1) across recent months
+        for T-Bill share of Total Marketable Debt.
+        Fixes MSPD schema match: 'total marketable' resides in security_type_desc.
+        """
         try:
-            url = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/debt/mspd/mspd_table_1?sort=-record_date&page[size]=12"
-            with httpx.Client(timeout=6.0) as client:
+            url = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/debt/mspd/mspd_table_1?sort=-record_date&page[size]=140"
+            with httpx.Client(timeout=8.0) as client:
                 r = client.get(url)
                 if r.status_code == 200:
                     rows = r.json().get("data", [])
-                    bills_amt = None
-                    mkt_amt = None
+                    by_dt: Dict[str, Dict[str, float]] = {}
                     for row in rows:
+                        dt = row.get("record_date")
+                        sec_type = str(row.get("security_type_desc", "")).strip().lower()
                         sec_class = str(row.get("security_class_desc", "")).strip().lower()
                         amt_raw = row.get("total_mil_amt") or row.get("debt_held_public_mil_amt")
-                        if not amt_raw:
+                        if not dt or not amt_raw:
                             continue
-                        val = float(amt_raw)
-                        if "bills" in sec_class and bills_amt is None:
-                            bills_amt = val
-                        elif "total marketable" in sec_class and mkt_amt is None:
-                            mkt_amt = val
-                    if bills_amt and mkt_amt and mkt_amt > 0:
-                        return round((bills_amt / mkt_amt) * 100.0, 1)
+                        try:
+                            val = float(amt_raw)
+                        except (TypeError, ValueError):
+                            continue
+                        bucket = by_dt.setdefault(dt, {})
+                        if sec_type == "marketable" and "bills" in sec_class and "bills" not in bucket:
+                            bucket["bills"] = val
+                        elif "total marketable" in sec_type and "mkt" not in bucket:
+                            bucket["mkt"] = val
+                    series = [
+                        (dt, round((v["bills"] / v["mkt"]) * 100.0, 2))
+                        for dt, v in sorted(by_dt.items())
+                        if v.get("bills") and v.get("mkt") and v["mkt"] > 0
+                    ]
+                    if series:
+                        return series
         except Exception as e:
             logger.debug(f"FiscalData T-Bill share fallback: {e}")
-        return 22.4
+        return []
 
     @classmethod
-    def compute_bond_stress_and_accord_trigger_live(cls) -> Dict[str, Any]:
+    def compute_bond_stress_and_accord_trigger_live(
+        cls,
+        prefetched_fred: Optional[Dict[str, pd.Series]] = None,
+        prefetched_ohlcv: Optional[pd.DataFrame] = None,
+        prefetched_tbill: Optional[List[Tuple[str, float]]] = None,
+        prefetched_real_gdp: Optional[float] = None,
+    ) -> Dict[str, Any]:
         """
         Resolves Audit Item #12:
-        Pulls trailing 90 observations of DGS10, DFII10, T10YIE, EFFR, DGS2, BAMLH0A0HYM2 from FRED
-        to compute the true 60-trading-day yield decomposition, priced Fed cuts/hikes, and Accord 2.0 gauge.
+        Pulls trailing 180 observations of DGS10, DFII10, T10YIE, DGS2, BAMLH0A0HYM2 from FRED
+        to compute true 60-trading-day & 26-week yield decompositions, priced Fed cuts/hikes,
+        live FiscalData MSPD T-Bill issuance share + ROCs, and live Accord 2.0 probability ROCs.
         """
-        dgs10 = fetch_fred_series_live("DGS10", limit=90)
-        dfii10 = fetch_fred_series_live("DFII10", limit=90)
-        t10yie = fetch_fred_series_live("T10YIE", limit=90)
-        effr = fetch_fred_series_live("EFFR", limit=30)
-        dgs2 = fetch_fred_series_live("DGS2", limit=30)
-        hy_oas = fetch_fred_series_live("BAMLH0A0HYM2", limit=90)
-        cpi_s = fetch_fred_series_live("CPIAUCSL", limit=15)
+        fred = prefetched_fred or {}
+        dgs10 = fred["DGS10"] if "DGS10" in fred else fetch_fred_series_live("DGS10", limit=180)
+        dfii10 = fred["DFII10"] if "DFII10" in fred else fetch_fred_series_live("DFII10", limit=180)
+        t10yie = fred["T10YIE"] if "T10YIE" in fred else fetch_fred_series_live("T10YIE", limit=180)
+        effr = fred["EFFR"] if "EFFR" in fred else fetch_fred_series_live("EFFR", limit=30)
+        dgs2 = fred["DGS2"] if "DGS2" in fred else fetch_fred_series_live("DGS2", limit=180)
+        hy_oas = fred["BAMLH0A0HYM2"] if "BAMLH0A0HYM2" in fred else fetch_fred_series_live("BAMLH0A0HYM2", limit=180)
+        cpi_s = fred["CPIAUCSL"] if "CPIAUCSL" in fred else fetch_fred_series_live("CPIAUCSL", limit=15)
 
         curr_10y = float(dgs10.iloc[-1]) if not dgs10.empty else 4.42
         prior_10y = float(dgs10.iloc[-60]) if len(dgs10) >= 60 else (float(dgs10.iloc[0]) if not dgs10.empty else 4.05)
@@ -397,31 +739,95 @@ class LiquidityEngine:
         if abs(delta_10y_bps) > 3.0:
             real_rate_share_pct = round(float(np.clip((delta_real_bps / delta_10y_bps) * 100.0, 0.0, 100.0)), 1)
         else:
-            real_rate_share_pct = 75.0
+            real_rate_share_pct = round(float(np.clip((curr_real / max(0.5, curr_10y)) * 100.0, 20.0, 95.0)), 1)
 
-        effr_val = float(effr.iloc[-1]) if not effr.empty else 3.62
-        dgs2_val = float(dgs2.iloc[-1]) if not dgs2.empty else 3.78
+        effr_val = float(effr.iloc[-1]) if not effr.empty else 3.88
+        dgs2_val = float(dgs2.iloc[-1]) if not dgs2.empty else 4.50
         priced_cuts_bps = round((effr_val - dgs2_val) * 100.0, 0)
 
         hy_curr = float(hy_oas.iloc[-1]) if not hy_oas.empty else 3.15
         hy_60d_change_bps = round((hy_curr - float(hy_oas.iloc[-60])) * 100.0, 1) if len(hy_oas) >= 60 else 0.0
+
+        # Live real_gdp_yoy from growth nowcast instead of static constant
+        real_gdp_yoy = float(prefetched_real_gdp) if prefetched_real_gdp is not None else 2.1
+        if prefetched_real_gdp is None:
+            try:
+                try:
+                    from app.quant_engine.macro_nowcast import compute_growth_nowcast
+                except ImportError:
+                    from backend.app.quant_engine.macro_nowcast import compute_growth_nowcast
+                g_now = compute_growth_nowcast()
+                if g_now and g_now.get("real_gdp_yoy") is not None:
+                    real_gdp_yoy = float(g_now["real_gdp_yoy"])
+            except Exception:
+                pass
 
         cpi_yoy = round(((float(cpi_s.iloc[-1]) / float(cpi_s.iloc[-13])) - 1.0) * 100.0, 2) if len(cpi_s) >= 13 else 2.93
         fv_model = compute_3fourteen_fair_value_model(
             nominal_10y_yield=round(curr_10y, 2),
             two_year_yield=round(dgs2_val, 2),
             core_pce_yoy=round(cpi_yoy * 0.88, 2),
-            real_gdp_yoy=2.40,
+            real_gdp_yoy=round(real_gdp_yoy, 2),
             fed_funds_rate=round(effr_val, 2),
         )
 
-        # Live MOVE & VIX
-        close_v, _ = fetch_ohlcv_Slot_with_failover(["^MOVE", "^VIX"], period="1y")
-        move_val = round(float(close_v["^MOVE"].dropna().iloc[-1]), 1) if "^MOVE" in close_v.columns and not close_v["^MOVE"].dropna().empty else 73.2
-        vix_val = round(float(close_v["^VIX"].dropna().iloc[-1]), 1) if "^VIX" in close_v.columns and not close_v["^VIX"].dropna().empty else 16.5
+        # Live MOVE, VIX, SPY & HYG (single OHLCV call or prefetched)
+        if prefetched_ohlcv is not None and not prefetched_ohlcv.empty:
+            close_v = prefetched_ohlcv
+        else:
+            close_v, _ = fetch_ohlcv_Slot_with_failover(["^MOVE", "^VIX", "SPY", "HYG"], period="1y")
+        move_s = close_v["^MOVE"].dropna() if "^MOVE" in close_v.columns else pd.Series(dtype=float)
+        vix_s = close_v["^VIX"].dropna() if "^VIX" in close_v.columns else pd.Series(dtype=float)
+        spy_s = close_v["SPY"].dropna() if "SPY" in close_v.columns else pd.Series(dtype=float)
+        hyg_s = close_v["HYG"].dropna() if "HYG" in close_v.columns else pd.Series(dtype=float)
+
+        move_val = round(float(move_s.iloc[-1]), 1) if not move_s.empty else 73.2
+        vix_val = round(float(vix_s.iloc[-1]), 1) if not vix_s.empty else 16.5
         move_vix_ratio = round(move_val / max(1.0, vix_val), 2)
 
-        tbill_share = cls._fetch_live_tbill_share_pct()
+        # Live daily & weekly cross-asset risk-off index deltas (CARCI D/W)
+        carci_d_pct = 0.0
+        carci_w_pct = 0.0
+        try:
+            def _ro_score(idx_offset: int) -> float:
+                parts = []
+                if len(vix_s) > idx_offset + 20:
+                    v_cur = float(vix_s.iloc[-1 - idx_offset])
+                    parts.append(np.clip((v_cur - 12.0) / 18.0 * 100.0, 0.0, 100.0))
+                if len(move_s) > idx_offset + 20:
+                    m_cur = float(move_s.iloc[-1 - idx_offset])
+                    parts.append(np.clip((m_cur - 70.0) / 60.0 * 100.0, 0.0, 100.0))
+                if len(spy_s) > idx_offset + 22:
+                    s_ret = ((float(spy_s.iloc[-1 - idx_offset]) / float(spy_s.iloc[-22 - idx_offset])) - 1.0) * 100.0
+                    parts.append(np.clip(50.0 - s_ret * 6.0, 0.0, 100.0))
+                if len(hyg_s) > idx_offset + 22:
+                    h_ret = ((float(hyg_s.iloc[-1 - idx_offset]) / float(hyg_s.iloc[-22 - idx_offset])) - 1.0) * 100.0
+                    parts.append(np.clip(50.0 - h_ret * 12.0, 0.0, 100.0))
+                return float(np.mean(parts)) if parts else 50.0
+
+            sc_0 = _ro_score(0)
+            sc_1 = _ro_score(1)
+            sc_5 = _ro_score(5)
+            carci_d_pct = round(sc_0 - sc_1, 1)
+            carci_w_pct = round(sc_0 - sc_5, 1)
+        except Exception:
+            pass
+
+        # Live FiscalData MSPD T-Bill share + 1M/3M/6M ROCs
+        tbill_hist = prefetched_tbill if prefetched_tbill is not None else cls._fetch_live_tbill_share_history()
+        if tbill_hist:
+            tbill_share = round(tbill_hist[-1][1], 1)
+            tb_p4w = tbill_hist[-2][1] if len(tbill_hist) >= 2 else tbill_share
+            tb_p13w = tbill_hist[-4][1] if len(tbill_hist) >= 4 else tbill_hist[0][1]
+            tb_p26w = tbill_hist[-7][1] if len(tbill_hist) >= 7 else tbill_hist[0][1]
+            tbill_rocs = {
+                "roc_4w_pct": round(((tbill_share - tb_p4w) / max(1e-6, abs(tb_p4w))) * 100.0, 1),
+                "roc_13w_pct": round(((tbill_share - tb_p13w) / max(1e-6, abs(tb_p13w))) * 100.0, 1),
+                "roc_26w_pct": round(((tbill_share - tb_p26w) / max(1e-6, abs(tb_p26w))) * 100.0, 1),
+            }
+        else:
+            tbill_share = 22.4
+            tbill_rocs = {"roc_4w_pct": 0.0, "roc_13w_pct": 0.0, "roc_26w_pct": 0.0}
 
         # Daily and weekly rates of change
         def _daily_weekly(s_raw: pd.Series, fallback_d: float, fallback_w: float):
@@ -437,10 +843,10 @@ class LiquidityEngine:
             w_pct = round(((curr_v - prev_w) / max(1e-6, abs(prev_w))) * 100.0, 1)
             return {"d_chg": d_chg, "w_chg": w_chg, "d_pct": d_pct, "w_pct": w_pct}
 
-        def _daily_4w_13w_26w(s_raw: pd.Series, fallback_4w: float, fallback_13w: float, fallback_26w: float):
+        def _daily_4w_13w_26w(s_raw: pd.Series):
             s_val = s_raw.dropna()
             if len(s_val) < 2:
-                return {"roc_4w_pct": fallback_4w, "roc_13w_pct": fallback_13w, "roc_26w_pct": fallback_26w}
+                return {"roc_4w_pct": 0.0, "roc_13w_pct": 0.0, "roc_26w_pct": 0.0}
             curr_v = float(s_val.iloc[-1])
             p_4w = float(s_val.iloc[-21]) if len(s_val) >= 21 else float(s_val.iloc[0])
             p_13w = float(s_val.iloc[-64]) if len(s_val) >= 64 else float(s_val.iloc[0])
@@ -451,25 +857,61 @@ class LiquidityEngine:
                 "roc_26w_pct": round(((curr_v - p_26w) / max(1e-6, abs(p_26w))) * 100.0, 1),
             }
 
-        tips_dw = _daily_weekly(dfii10, 0.02, -0.06)
-        move_dw = _daily_weekly(close_v["^MOVE"] if "^MOVE" in close_v.columns else pd.Series(), -1.2, 3.5)
-        vix_dw = _daily_weekly(close_v["^VIX"] if "^VIX" in close_v.columns else pd.Series(), 0.6, -4.2)
+        tips_dw = _daily_weekly(dfii10, 0.0, 0.0)
+        move_dw = _daily_weekly(move_s, 0.0, 0.0)
+        vix_dw = _daily_weekly(vix_s, 0.0, 0.0)
 
-        bond_rocs = {
-            "nominal_10y": _daily_4w_13w_26w(dgs10, 1.2, 8.4, 15.2),
-            "real_10y_tips": _daily_4w_13w_26w(dfii10, 2.1, 9.8, 18.5),
-            "breakeven_10y": _daily_4w_13w_26w(t10yie, 0.5, 3.2, 6.1),
-            "two_year": _daily_4w_13w_26w(dgs2, -1.8, -4.2, -8.5),
-            "move_index": _daily_4w_13w_26w(close_v["^MOVE"] if "^MOVE" in close_v.columns else pd.Series(), -4.5, -8.2, -15.4),
-            "vix_index": _daily_4w_13w_26w(close_v["^VIX"] if "^VIX" in close_v.columns else pd.Series(), -2.1, -6.5, -12.8),
-            "accord_gauge": {"roc_4w_pct": 2.4, "roc_13w_pct": 6.8, "roc_26w_pct": 14.5},
-            "tbill_share": {"roc_4w_pct": 1.2, "roc_13w_pct": 3.4, "roc_26w_pct": 7.1},
+        def _accord_prob_at(off_days: int, tb_share_val: float) -> Tuple[float, float, float, float]:
+            d10 = dgs10.dropna()
+            r10 = dfii10.dropna()
+            hy = hy_oas.dropna()
+            if len(d10) > off_days + 10 and len(r10) > off_days + 10:
+                c10 = float(d10.iloc[-1 - off_days])
+                p10 = float(d10.iloc[-min(len(d10), 60 + off_days)])
+                creal = float(r10.iloc[-1 - off_days])
+                preal = float(r10.iloc[-min(len(r10), 60 + off_days)])
+                d_nom = (c10 - p10) * 100.0
+                d_re = (creal - preal) * 100.0
+                rr_share = float(np.clip((d_re / d_nom) * 100.0, 0.0, 100.0)) if abs(d_nom) > 3.0 else float(np.clip((creal / max(0.5, c10)) * 100.0, 20.0, 95.0))
+            else:
+                rr_share = real_rate_share_pct
+            if len(hy) > off_days + 10:
+                hy_c = float(hy.iloc[-1 - off_days])
+                hy_p = float(hy.iloc[-min(len(hy), 60 + off_days)])
+                hy_d_bps = (hy_c - hy_p) * 100.0
+            else:
+                hy_d_bps = hy_60d_change_bps
+
+            rr_sc = round(min(35.0, max(5.0, (rr_share / 100.0) * 35.0)), 1)
+            cr_sc = round(min(35.0, max(5.0, 10.0 + (hy_d_bps / 50.0) * 25.0)), 1)
+            tb_sc = round(min(30.0, max(5.0, ((tb_share_val - 15.0) / 10.0) * 25.0)), 1)
+            tot_p = round(min(95.0, max(15.0, rr_sc + cr_sc + tb_sc)), 1)
+            return tot_p, rr_sc, cr_sc, tb_sc
+
+        accord_prob, real_rate_score, credit_stress_score, tbill_score = _accord_prob_at(0, tbill_share)
+        tb_4w_v = tbill_hist[-2][1] if len(tbill_hist) >= 2 else tbill_share
+        tb_13w_v = tbill_hist[-4][1] if len(tbill_hist) >= 4 else tbill_share
+        tb_26w_v = tbill_hist[-7][1] if len(tbill_hist) >= 7 else tbill_share
+        acc_4w_v, _, _, _ = _accord_prob_at(21, tb_4w_v)
+        acc_13w_v, _, _, _ = _accord_prob_at(64, tb_13w_v)
+        acc_26w_v, _, _, _ = _accord_prob_at(127, tb_26w_v)
+
+        accord_rocs = {
+            "roc_4w_pct": round(((accord_prob - acc_4w_v) / max(1.0, acc_4w_v)) * 100.0, 1),
+            "roc_13w_pct": round(((accord_prob - acc_13w_v) / max(1.0, acc_13w_v)) * 100.0, 1),
+            "roc_26w_pct": round(((accord_prob - acc_26w_v) / max(1.0, acc_26w_v)) * 100.0, 1),
         }
 
-        real_rate_score = round(min(35.0, max(5.0, (real_rate_share_pct / 100.0) * 35.0)), 1)
-        credit_stress_score = round(min(35.0, max(5.0, 10.0 + (hy_60d_change_bps / 50.0) * 25.0)), 1)
-        tbill_score = round(min(30.0, max(5.0, ((tbill_share - 15.0) / 10.0) * 25.0)), 1)
-        accord_prob = round(min(95.0, max(15.0, real_rate_score + credit_stress_score + tbill_score)), 1)
+        bond_rocs = {
+            "nominal_10y": _daily_4w_13w_26w(dgs10),
+            "real_10y_tips": _daily_4w_13w_26w(dfii10),
+            "breakeven_10y": _daily_4w_13w_26w(t10yie),
+            "two_year": _daily_4w_13w_26w(dgs2),
+            "move_index": _daily_4w_13w_26w(move_s),
+            "vix_index": _daily_4w_13w_26w(vix_s),
+            "accord_gauge": accord_rocs,
+            "tbill_share": tbill_rocs,
+        }
 
         accord_status_str = (
             "ELEVATED ACCORD 2.0 PRESSURE (Real Rates Driving Yields)"
@@ -497,10 +939,11 @@ class LiquidityEngine:
             "hy_oas_pct": round(hy_curr, 2),
             "hy_oas_60d_change_bps": hy_60d_change_bps,
             "tbill_issuance_share_pct": tbill_share,
+            "tbill_share_history": tbill_hist[-12:] if tbill_hist else [],
             "move_index": move_val,
             "vix_index": vix_val,
-            "carci_d_pct": -0.4,
-            "carci_w_pct": 1.8,
+            "carci_d_pct": carci_d_pct,
+            "carci_w_pct": carci_w_pct,
             "real_10y_tips_d_chg": tips_dw["d_chg"],
             "real_10y_tips_w_chg": tips_dw["w_chg"],
             "real_10y_tips_d_pct": tips_dw["d_pct"],
@@ -565,9 +1008,79 @@ class LiquidityEngine:
                 except Exception:
                     pass
 
-        us_nl = cls.compute_us_net_liquidity_live()
-        glob_liq = cls.compute_global_liquidity_and_debt_ratios_live(us_nl)
-        bond_stress = cls.compute_bond_stress_and_accord_trigger_live()
+        # Concurrent prefetch of all 20 FRED series, Yahoo OHLCV batch, FiscalData MSPD, slow denominators & GDP nowcast
+        fred_specs = [
+            ("WALCL", 120), ("WTREGEN", 120), ("RRPONTSYD", 260), ("WRESBAL", 120),
+            ("M2SL", 24), ("GFDEBTN", 16), ("IIPUSNETIQ", 16), ("ECBASSETSW", 30),
+            ("JPNASSETS", 30), ("DEXUSEU", 10), ("DEXJPUS", 10), ("DEXCHUS", 10), ("DEXUSAL", 10),
+            ("DGS10", 180), ("DFII10", 180), ("T10YIE", 180), ("EFFR", 30),
+            ("DGS2", 180), ("BAMLH0A0HYM2", 180), ("CPIAUCSL", 15),
+        ]
+        prefetched_fred: Dict[str, pd.Series] = {}
+        prefetched_ohlcv: Optional[pd.DataFrame] = None
+        prefetched_tbill: Optional[List[Tuple[str, float]]] = None
+        prefetched_slow: Optional[Dict[str, Any]] = None
+        prefetched_real_gdp: Optional[float] = None
+
+        def _fetch_fred_one(spec: Tuple[str, int]) -> Tuple[str, pd.Series]:
+            sid, lim = spec
+            try:
+                return sid, fetch_fred_series_live(sid, limit=lim)
+            except Exception:
+                return sid, pd.Series(dtype=float)
+
+        def _fetch_gdp() -> Optional[float]:
+            try:
+                try:
+                    from app.quant_engine.macro_nowcast import compute_growth_nowcast
+                except ImportError:
+                    from backend.app.quant_engine.macro_nowcast import compute_growth_nowcast
+                g_now = compute_growth_nowcast()
+                if g_now and g_now.get("real_gdp_yoy") is not None:
+                    return float(g_now["real_gdp_yoy"])
+            except Exception:
+                pass
+            return None
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            fred_futs = [pool.submit(_fetch_fred_one, sp) for sp in fred_specs]
+            ohlcv_fut = pool.submit(fetch_ohlcv_Slot_with_failover, ["SPY", "IBIT", "TLT", "^MOVE", "^VIX", "HYG"], "1y")
+            tbill_fut = pool.submit(cls._fetch_live_tbill_share_history)
+            slow_fut = pool.submit(cls._fetch_slow_global_macro_denominators, False)
+            gdp_fut = pool.submit(_fetch_gdp)
+
+            for fut in fred_futs:
+                sid, ser = fut.result()
+                prefetched_fred[sid] = ser
+            try:
+                prefetched_ohlcv, _ = ohlcv_fut.result()
+            except Exception:
+                prefetched_ohlcv = None
+            try:
+                prefetched_tbill = tbill_fut.result()
+            except Exception:
+                prefetched_tbill = []
+            try:
+                prefetched_slow = slow_fut.result()
+            except Exception:
+                prefetched_slow = None
+            prefetched_real_gdp = gdp_fut.result()
+
+        us_nl = cls.compute_us_net_liquidity_live(
+            prefetched_fred=prefetched_fred,
+            prefetched_ohlcv=prefetched_ohlcv,
+        )
+        glob_liq = cls.compute_global_liquidity_and_debt_ratios_live(
+            us_nl,
+            prefetched_fred=prefetched_fred,
+            prefetched_slow=prefetched_slow,
+        )
+        bond_stress = cls.compute_bond_stress_and_accord_trigger_live(
+            prefetched_fred=prefetched_fred,
+            prefetched_ohlcv=prefetched_ohlcv,
+            prefetched_tbill=prefetched_tbill,
+            prefetched_real_gdp=prefetched_real_gdp,
+        )
         res = {
             "status": "ok",
             "as_of_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
@@ -629,13 +1142,14 @@ def compute_bond_stress_and_accord_trigger(*args, **kwargs) -> Dict[str, Any]:
 def compute_accord2_gauge(*args, **kwargs) -> Dict[str, Any]:
     """Helper that evaluates Fed-Treasury Accord 2.0 probability and stress state."""
     res = LiquidityEngine.compute_bond_stress_and_accord_trigger_live()
-    prob = res.get("accord_probability_pct", 35.0)
+    prob = float(res.get("accord_2_0_probability_pct", 35.0))
+    rr_share = float(res.get("real_rate_share_of_yield_change_pct", 0.0))
     return {
-        "accord2_active": prob >= 50.0,
+        "accord2_active": prob >= 55.0,
         "probability_pct": prob,
-        "state": res.get("accord_state", "ELEVATED_WATCH"),
-        "severity": res.get("accord_severity", "MEDIUM"),
-        "real_rate_rule_triggered": res.get("real_rate_rule_active", False),
+        "state": res.get("accord_status", "ELEVATED_WATCH"),
+        "severity": "HIGH" if prob >= 65.0 else ("MEDIUM" if prob >= 45.0 else "LOW"),
+        "real_rate_rule_triggered": rr_share >= 75.0,
         "details": res,
     }
 

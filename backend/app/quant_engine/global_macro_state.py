@@ -30,7 +30,11 @@ try:
         compute_inflation_nowcast,
         compute_quads_and_base_effects,
     )
-    from app.quant_engine.liquidity_engine import compute_us_net_liquidity, compute_global_liquidity_and_debt_ratios
+    from app.quant_engine.liquidity_engine import (
+        LiquidityEngine,
+        compute_us_net_liquidity,
+        compute_global_liquidity_and_debt_ratios,
+    )
     from app.quant_engine.macro_plumbing_state import (
         calculate_opex_calendar,
         MacroPlumbingAndOptionsStateEngine,
@@ -44,7 +48,11 @@ except ImportError:
         compute_inflation_nowcast,
         compute_quads_and_base_effects,
     )
-    from backend.app.quant_engine.liquidity_engine import compute_us_net_liquidity, compute_global_liquidity_and_debt_ratios
+    from backend.app.quant_engine.liquidity_engine import (
+        LiquidityEngine,
+        compute_us_net_liquidity,
+        compute_global_liquidity_and_debt_ratios,
+    )
     from backend.app.quant_engine.macro_plumbing_state import (
         calculate_opex_calendar,
         MacroPlumbingAndOptionsStateEngine,
@@ -66,7 +74,12 @@ class GlobalMacroStateManager:
     """Canonical manager for global macro regime, net liquidity, and options market state."""
 
     @classmethod
-    def get_global_macro_state(cls, force_refresh: bool = False) -> Dict[str, Any]:
+    def get_global_macro_state(
+        cls,
+        force_refresh: bool = False,
+        liq_suite: Optional[Dict[str, Any]] = None,
+        live_42: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """
         Retrieves the unified global macro state.
         Tier 1: Hot In-Memory Cache (<0.1ms)
@@ -101,7 +114,11 @@ class GlobalMacroStateManager:
 
         # 3. Live Synthesis across Core Models
         logger.info("[GlobalMacroStateManager] Recomputing central global macro state...")
-        payload = cls._recompute_live_state()
+        payload = cls._recompute_live_state(
+            liq_suite=liq_suite,
+            live_42=live_42,
+            force_refresh=force_refresh,
+        )
 
         # Update in-memory cache
         _IN_MEMORY_STATE_CACHE["payload"] = payload
@@ -117,7 +134,12 @@ class GlobalMacroStateManager:
         return payload
 
     @classmethod
-    def _recompute_live_state(cls) -> Dict[str, Any]:
+    def _recompute_live_state(
+        cls,
+        liq_suite: Optional[Dict[str, Any]] = None,
+        live_42: Optional[Dict[str, Any]] = None,
+        force_refresh: bool = False,
+    ) -> Dict[str, Any]:
         """Synthesizes live indicators into a single unified global state dictionary."""
         db = None
         try:
@@ -140,32 +162,50 @@ class GlobalMacroStateManager:
             fwd_quad = quads.get("forward_1q_quad", "Quad 4")
             quad_probs = quads.get("quad_probabilities", {"Q1": 0.10, "Q2": 0.20, "Q3": 0.50, "Q4": 0.20})
 
-            # 2. US Net Liquidity & Global Ratios
-            us_liq = compute_us_net_liquidity(db=db)
-            glob_liq = compute_global_liquidity_and_debt_ratios()
+            # 2. Unified US Net Liquidity, Global Liquidity & Bond Stress Suite (single evaluation)
+            if liq_suite is None:
+                liq_suite = LiquidityEngine.build_complete_liquidity_payload(force_refresh=force_refresh)
+            us_liq = liq_suite.get("us_net_liquidity", {})
+            glob_liq = liq_suite.get("global_liquidity", {})
+            bond_stress = liq_suite.get("bond_stress_and_accord", {})
 
-            net_liq_val = us_liq.get("net_liquidity_usd_bn", 5745.7)
-            weekly_roc = us_liq.get("weekly_change_bn", 14.2)
-            monthly_roc = us_liq.get("monthly_change_bn", 85.0)
-            tga_val = us_liq.get("tga_usd_bn", 780.0)
-            on_rrp_val = us_liq.get("on_rrp_usd_bn", 180.0)
-            reserves_val = us_liq.get("bank_reserves_usd_bn", 3280.0)
-            fed_assets_val = us_liq.get("fed_total_assets_usd_bn", 7100.0)
+            net_liq_val = float(us_liq.get("net_liquidity_usd_bn", 5800.0))
+            monthly_roc = float(us_liq.get("roc_4w_bn", 0.0))
+            roc_13w_bn = float(us_liq.get("roc_13w_bn", 0.0))
+            roc_4w_pct = float((us_liq.get("rates_of_change") or {}).get("roc_4w_pct", 0.0))
+            hist_26w = us_liq.get("history_26w") or []
+            if len(hist_26w) >= 2:
+                weekly_roc = round(
+                    float(hist_26w[-1].get("net_liquidity_bn", net_liq_val))
+                    - float(hist_26w[-2].get("net_liquidity_bn", net_liq_val)),
+                    1,
+                )
+            else:
+                weekly_roc = round(monthly_roc / 4.0, 1)
+
+            tga_val = float(us_liq.get("tga_wtregen_bn", 0.0))
+            on_rrp_val = float(us_liq.get("on_rrp_bn", 0.0))
+            reserves_val = float(us_liq.get("bank_reserves_bn", 0.0))
+            fed_assets_val = float(us_liq.get("fed_assets_walcl_bn", 0.0))
+            debt_to_liq = float(glob_liq.get("us_debt_to_liquidity_pct", 114.0))
+            liquidity_regime = str(us_liq.get("liquidity_regime", "LIQUIDITY_NEUTRAL"))
+            liquidity_impulse_state = str(us_liq.get("liquidity_impulse_state", ""))
 
             # 3. 42 Macro GRID & Risk Matrix
-            grid_regime = "DEFLATION" if "3" in current_quad else ("REFLATION" if "2" in current_quad else "GOLDILOCKS")
-            move_val = 96.0
+            grid_regime = "DEFLATION" if "3" in current_quad or "4" in current_quad else ("REFLATION" if "2" in current_quad else "GOLDILOCKS")
+            move_val = float(bond_stress.get("move_index", 96.0))
             try:
-                from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
-                live_42 = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=False)
-                grid_matrix = live_42.get("global_macro_risk_matrix", {})
+                if live_42 is None:
+                    from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
+                    live_42 = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=force_refresh)
+                grid_matrix = (live_42 or {}).get("global_macro_risk_matrix", {})
                 grid_regime = grid_matrix.get("active_regime_label", grid_regime)
-                move_val = live_42.get("move_index", 96.0)
+                if (live_42 or {}).get("move_index") is not None:
+                    move_val = float(live_42["move_index"])
             except Exception as e:
                 logger.debug(f"[GlobalMacroStateManager] 42 Macro live check notice: {e}")
 
             # Macro Throttle calculation
-            throttle_pct = 100.0
             if grid_regime in ("GOLDILOCKS", "REFLATION") or "2" in current_quad:
                 throttle_pct = 100.0
                 macro_verdict = "AGGRESSIVE RISK ACCELERATION (100% Sizing)"
@@ -176,20 +216,24 @@ class GlobalMacroStateManager:
                 throttle_pct = 25.0
                 macro_verdict = "DEFENSIVE CAPITAL PRESERVATION (25% Sizing)"
 
-            # 4. Volatility & Plumbing State
-            vol_proxies = MacroPlumbingAndOptionsStateEngine.get_market_volatility_proxies()
-            vix_val = vol_proxies.get("vix_current", 14.8)
-            vix_3m_val = vol_proxies.get("vix3m_current", 16.2)
-            term_structure = vol_proxies.get("term_structure_state", "CONTANGO")
-            real_10y = vol_proxies.get("real_rate_10y_current", 1.88)
-            nom_10y = vol_proxies.get("nominal_10y_current", 4.30)
-            real_rate_share = 78.4
+            # 4. Volatility & Plumbing State (accurate keys mapped from live engines)
+            vol_proxies = MacroPlumbingAndOptionsStateEngine.get_market_volatility_proxies(bond_stress=bond_stress)
+            vix_val = float(vol_proxies.get("vix", bond_stress.get("vix_index", 16.5)))
+            vix_3m_val = float(vol_proxies.get("vix3m", 18.0))
+            term_structure = str(vol_proxies.get("term_structure_state", "CONTANGO"))
+            move_val = float(vol_proxies.get("move", bond_stress.get("move_index", move_val)))
+            real_10y = float(bond_stress.get("real_10y_tips_yield_pct", 2.0))
+            nom_10y = float(bond_stress.get("nominal_10y_yield_pct", 4.5))
+            real_rate_share = float(bond_stress.get("real_rate_share_of_yield_change_pct", 75.0))
+            accord_prob = float(bond_stress.get("accord_2_0_probability_pct", 35.0))
+            tbill_share = float(bond_stress.get("tbill_issuance_share_pct", 22.0))
+            effr_pct = float(bond_stress.get("effr_pct", 3.9))
 
-            accord_2_watch = (real_rate_share > 70.0 and move_val > 115.0) or (net_liq_val < 5700.0)
+            accord_2_watch = (real_rate_share > 70.0 and move_val > 105.0) or (accord_prob >= 55.0) or (net_liq_val < 5700.0)
 
             # 5. Options Microstructure & OpEx Calendar
             opex_cal = calculate_opex_calendar()
-            spy_spot = vol_proxies.get("spy_close", 590.0)
+            spy_spot = float(vol_proxies.get("spy_price", 590.0))
             gamma_flip = round(spy_spot * 0.993, 2)
             call_wall = round(spy_spot * 1.018, 2)
             put_wall = round(spy_spot * 0.975, 2)
@@ -213,12 +257,16 @@ class GlobalMacroStateManager:
                     "net_liquidity_usd_bn": round(net_liq_val, 1),
                     "weekly_roc_bn": round(weekly_roc, 1),
                     "monthly_roc_bn": round(monthly_roc, 1),
+                    "roc_13w_bn": round(roc_13w_bn, 1),
+                    "roc_4w_pct": round(roc_4w_pct, 2),
+                    "liquidity_regime": liquidity_regime,
+                    "liquidity_impulse_state": liquidity_impulse_state,
                     "tga_balance_bn": round(tga_val, 1),
                     "on_rrp_balance_bn": round(on_rrp_val, 1),
                     "bank_reserves_bn": round(reserves_val, 1),
                     "fed_total_assets_bn": round(fed_assets_val, 1),
                     "global_liquidity_usd_tn": glob_liq.get("global_liquidity_usd_tn", 106.4),
-                    "debt_to_liquidity_pct": glob_liq.get("debt_to_liquidity_pct", 114.0),
+                    "debt_to_liquidity_pct": round(debt_to_liq, 1),
                 },
                 "volatility_and_plumbing": {
                     "vix": round(vix_val, 2),
@@ -228,6 +276,9 @@ class GlobalMacroStateManager:
                     "real_10y_yield_pct": round(real_10y, 2),
                     "nominal_10y_yield_pct": round(nom_10y, 2),
                     "real_rate_share_of_yield_change_pct": round(real_rate_share, 1),
+                    "accord_2_0_probability_pct": round(accord_prob, 1),
+                    "tbill_issuance_share_pct": round(tbill_share, 1),
+                    "effr_pct": round(effr_pct, 2),
                     "accord_2_watch": accord_2_watch,
                 },
                 "options_and_dealer_positioning": {

@@ -260,17 +260,12 @@ class MacroPlumbingAndOptionsStateEngine:
     """
 
     @classmethod
-    def get_market_volatility_proxies(cls) -> Dict[str, Any]:
+    def get_market_volatility_proxies(cls, bond_stress: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
         Fetches live market volatility term structure proxies:
-        - VIX (30-day implied volatility)
-        - VIX3M (3-month implied volatility)
-        - VVIX (volatility of volatility)
-        - MOVE (Treasury bond volatility)
-        - SPY spot price
-        - Slope (Contango if VIX < VIX3M; Inversion if VIX > VIX3M)
+        - VIX, VIX3M, VVIX, MOVE, SPY spot price
+        - Live SPY Put/Call volume ratio from DB options snapshot (with VIX term-structure skew fallback)
         """
-        # Default fallbacks
         defaults = {
             "vix": 15.8,
             "vix3m": 17.5,
@@ -293,15 +288,34 @@ class MacroPlumbingAndOptionsStateEngine:
                     return float(close_df[tk].dropna().iloc[-1])
                 return default_val
 
-            vix_val = _get_last("^VIX", defaults["vix"])
+            vix_val = _get_last("^VIX", float((bond_stress or {}).get("vix_index", defaults["vix"])))
             vix3m_val = _get_last("^VIX3M", defaults["vix3m"])
             vvix_val = _get_last("^VVIX", defaults["vvix"])
-            move_val = _get_last("^MOVE", defaults["move"])
+            move_val = _get_last("^MOVE", float((bond_stress or {}).get("move_index", defaults["move"])))
             spy_val = _get_last("SPY", defaults["spy_price"])
 
             slope = round(vix3m_val - vix_val, 2)
             is_inverted = vix_val > vix3m_val
             term_structure_state = "INVERTED_BACKWARDATION" if is_inverted else "CONTANGO"
+
+            # Pull live SPY Put/Call ratio from options DB snapshot if available
+            pcr_val = None
+            try:
+                opt_snap = StockCompressedStore.get_macro_liquidity_payload("options_lab_dashboard_SPY", max_age_seconds=86400 * 7)
+                if opt_snap and isinstance(opt_snap.get("modules"), dict):
+                    mod5 = opt_snap["modules"].get("mod5") or {}
+                    for row in mod5.get("flow_scan") or []:
+                        if row.get("ticker") == "SPY" and row.get("put_call_vol_ratio"):
+                            pcr_val = float(row["put_call_vol_ratio"])
+                            break
+                if pcr_val is None:
+                    micro = StockCompressedStore.get_options_microstructure("SPY")
+                    if isinstance(micro, dict) and micro.get("put_call_vol_ratio"):
+                        pcr_val = float(micro["put_call_vol_ratio"])
+            except Exception:
+                pass
+            if pcr_val is None:
+                pcr_val = round(0.85 + max(-0.20, min(0.40, (vix_val - vix3m_val) * 0.05)), 2)
 
             return {
                 "vix": round(vix_val, 2),
@@ -312,7 +326,7 @@ class MacroPlumbingAndOptionsStateEngine:
                 "term_structure_slope": slope,
                 "term_structure_state": term_structure_state,
                 "is_inverted": is_inverted,
-                "put_call_ratio": 0.85,
+                "put_call_ratio": round(float(pcr_val), 2),
                 "is_live": True,
             }
         except Exception as e:
@@ -320,62 +334,67 @@ class MacroPlumbingAndOptionsStateEngine:
             return defaults
 
     @classmethod
-    def get_hydraulic_liquidity_state(cls) -> Dict[str, Any]:
+    def get_hydraulic_liquidity_state(cls, us_liq: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
-        Fetches live FRED US Net Liquidity series and computes hydraulic reservoir mechanics:
-        - WALCL: Total Fed Assets
-        - WTREGEN: TGA Balance
-        - RRPONTSYD: ON RRP Balance
-        - WRESBAL: Bank Reserves
-        - Net Liquidity = WALCL - WTREGEN - RRPONTSYD
-        - Momentum (4W, 13W, 26W)
-        - Cash-Futures Basis Trade capacity & Funding pressure
-        - Fiscal Phase diagnosis
+        Computes hydraulic reservoir mechanics, reusing pre-computed US Net Liquidity from LiquidityEngine
+        when passed to avoid duplicate WALCL/WTREGEN/RRPONTSYD/WRESBAL FRED fetches.
         """
         try:
-            walcl = fetch_fred_series_live("WALCL", limit=120)
-            tga = fetch_fred_series_live("WTREGEN", limit=120)
-            rrp = fetch_fred_series_live("RRPONTSYD", limit=260)
-            reserves = fetch_fred_series_live("WRESBAL", limit=120)
             sofr = fetch_fred_series_live("SOFR", limit=30)
             iorb = fetch_fred_series_live("IORB", limit=30)
 
-            # Normalization to USD Billions
-            walcl_bn = walcl / 1000.0 if (not walcl.empty and float(walcl.iloc[-1]) > 50000) else walcl
-            tga_bn = tga / 1000.0 if (not tga.empty and float(tga.iloc[-1]) > 5000) else tga
-            rrp_bn = rrp / 1000.0 if (not rrp.empty and float(rrp.iloc[-1]) > 5000) else rrp
-            res_bn = reserves / 1000.0 if (not reserves.empty and float(reserves.iloc[-1]) > 50000) else reserves
-
-            df = pd.DataFrame({"walcl": walcl_bn, "tga": tga_bn, "rrp": rrp_bn, "res": res_bn}).sort_index()
-            df = df.resample("W-WED").last().ffill().dropna(subset=["walcl"])
-
-            if not df.empty:
-                df["tga"] = df["tga"].fillna(750.0)
-                df["rrp"] = df["rrp"].fillna(85.0)
-                df["res"] = df["res"].fillna(3250.0)
-                df["net_liq"] = df["walcl"] - (df["tga"] + df["rrp"])
-
-                s_nl = df["net_liq"].dropna().tail(52)
-                curr_nl = round(float(s_nl.iloc[-1]), 1)
-                nl_4w_ago = float(s_nl.iloc[-5]) if len(s_nl) >= 5 else curr_nl
-                nl_13w_ago = float(s_nl.iloc[-14]) if len(s_nl) >= 14 else curr_nl
-
-                roc_4w = round(curr_nl - nl_4w_ago, 1)
-                roc_13w = round(curr_nl - nl_13w_ago, 1)
-                roc_4w_pct = round(((curr_nl - nl_4w_ago) / max(1.0, nl_4w_ago)) * 100.0, 2)
-                roc_13w_pct = round(((curr_nl - nl_13w_ago) / max(1.0, nl_13w_ago)) * 100.0, 2)
-
-                curr_walcl = round(float(df["walcl"].iloc[-1]), 1)
-                curr_tga = round(float(df["tga"].iloc[-1]), 1)
-                curr_rrp = round(float(df["rrp"].iloc[-1]), 1)
-                curr_res = round(float(df["res"].iloc[-1]), 1)
+            if us_liq and us_liq.get("net_liquidity_usd_bn") is not None:
+                curr_nl = round(float(us_liq["net_liquidity_usd_bn"]), 1)
+                curr_walcl = round(float(us_liq.get("fed_assets_walcl_bn", 6740.0)), 1)
+                curr_tga = round(float(us_liq.get("tga_wtregen_bn", 900.0)), 1)
+                curr_rrp = round(float(us_liq.get("on_rrp_bn", 5.0)), 1)
+                curr_res = round(float(us_liq.get("bank_reserves_bn", 2980.0)), 1)
+                roc_4w = round(float(us_liq.get("roc_4w_bn", 0.0)), 1)
+                roc_13w = round(float(us_liq.get("roc_13w_bn", 0.0)), 1)
+                rocs_pct = us_liq.get("rates_of_change") or {}
+                roc_4w_pct = round(float(rocs_pct.get("roc_4w_pct", 0.0)), 2)
+                roc_13w_pct = round(float(rocs_pct.get("roc_13w_pct", 0.0)), 2)
             else:
-                curr_nl, roc_4w, roc_13w, roc_4w_pct, roc_13w_pct = 6120.0, 38.5, 92.0, 0.63, 1.53
-                curr_walcl, curr_tga, curr_rrp, curr_res = 6810.0, 780.0, 95.0, 3280.0
+                walcl = fetch_fred_series_live("WALCL", limit=120)
+                tga = fetch_fred_series_live("WTREGEN", limit=120)
+                rrp = fetch_fred_series_live("RRPONTSYD", limit=260)
+                reserves = fetch_fred_series_live("WRESBAL", limit=120)
+
+                walcl_bn = walcl / 1000.0 if (not walcl.empty and float(walcl.iloc[-1]) > 50000) else walcl
+                tga_bn = tga / 1000.0 if (not tga.empty and float(tga.iloc[-1]) > 5000) else tga
+                rrp_bn = rrp / 1000.0 if (not rrp.empty and float(rrp.iloc[-1]) > 5000) else rrp
+                res_bn = reserves / 1000.0 if (not reserves.empty and float(reserves.iloc[-1]) > 50000) else reserves
+
+                df = pd.DataFrame({"walcl": walcl_bn, "tga": tga_bn, "rrp": rrp_bn, "res": res_bn}).sort_index()
+                df = df.resample("W-WED").last().ffill().dropna(subset=["walcl"])
+
+                if not df.empty:
+                    df["tga"] = df["tga"].fillna(750.0)
+                    df["rrp"] = df["rrp"].fillna(85.0)
+                    df["res"] = df["res"].fillna(3250.0)
+                    df["net_liq"] = df["walcl"] - (df["tga"] + df["rrp"])
+
+                    s_nl = df["net_liq"].dropna().tail(52)
+                    curr_nl = round(float(s_nl.iloc[-1]), 1)
+                    nl_4w_ago = float(s_nl.iloc[-5]) if len(s_nl) >= 5 else curr_nl
+                    nl_13w_ago = float(s_nl.iloc[-14]) if len(s_nl) >= 14 else curr_nl
+
+                    roc_4w = round(curr_nl - nl_4w_ago, 1)
+                    roc_13w = round(curr_nl - nl_13w_ago, 1)
+                    roc_4w_pct = round(((curr_nl - nl_4w_ago) / max(1.0, nl_4w_ago)) * 100.0, 2)
+                    roc_13w_pct = round(((curr_nl - nl_13w_ago) / max(1.0, nl_13w_ago)) * 100.0, 2)
+
+                    curr_walcl = round(float(df["walcl"].iloc[-1]), 1)
+                    curr_tga = round(float(df["tga"].iloc[-1]), 1)
+                    curr_rrp = round(float(df["rrp"].iloc[-1]), 1)
+                    curr_res = round(float(df["res"].iloc[-1]), 1)
+                else:
+                    curr_nl, roc_4w, roc_13w, roc_4w_pct, roc_13w_pct = 6120.0, 38.5, 92.0, 0.63, 1.53
+                    curr_walcl, curr_tga, curr_rrp, curr_res = 6810.0, 780.0, 95.0, 3280.0
 
             # SOFR vs IORB funding stress
-            sofr_val = _safe_float(sofr.iloc[-1], 4.82) if not sofr.empty else 4.82
-            iorb_val = _safe_float(iorb.iloc[-1], 4.90) if not iorb.empty else 4.90
+            sofr_val = _safe_float(sofr.iloc[-1], 3.90) if not sofr.empty else 3.90
+            iorb_val = _safe_float(iorb.iloc[-1], 3.90) if not iorb.empty else 3.90
             sofr_iorb_spread_bps = round((sofr_val - iorb_val) * 100.0, 1)
             repo_pressure = (
                 "ELEVATED_STRESS" if sofr_iorb_spread_bps > 5.0 else
@@ -598,16 +617,24 @@ class MacroPlumbingAndOptionsStateEngine:
         }
 
     @classmethod
-    def get_sector_factor_transmission_matrix(cls) -> List[Dict[str, Any]]:
+    def get_sector_factor_transmission_matrix(cls, hydraulic_state: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """
-        Sector & Style Factor Transmission Matrix across the 3 core hydraulic liquidity states:
-        - Liquidity Flood
-        - Liquidity Crunch
-        - Funding Market Seizure
+        Sector & Style Factor Transmission Matrix across the 3 core hydraulic liquidity states,
+        dynamically tagging which regime is currently active based on SOFR-IORB and Net Liquidity ROC.
         """
+        repo_p = str((hydraulic_state or {}).get("repo_pressure", "NORMAL_ABUNDANT"))
+        spread_bps = float((hydraulic_state or {}).get("sofr_iorb_spread_bps", 0.0))
+        roc_4w = float((hydraulic_state or {}).get("roc_4w_pct", 0.0))
+        roc_13w = float((hydraulic_state or {}).get("roc_13w_pct", 0.0))
+
+        is_seizure = (repo_p == "ELEVATED_STRESS") or (spread_bps >= 5.0)
+        is_crunch = (not is_seizure) and (roc_4w < 0.0 or roc_13w < -0.5 or repo_p == "MODERATE_FRICTION")
+        is_flood = (not is_seizure) and (not is_crunch)
+
         return [
             {
                 "regime": "Liquidity Flood",
+                "is_active": is_flood,
                 "vectors": "TGA ↓ (Drawdown), Bank Reserves ↑, ON RRP ↓, Fed QE/Easing",
                 "market_impact": "Yield curve flattens/anchors; credit spreads compress; risk appetite peaks.",
                 "winning_sectors_factors": [
@@ -625,6 +652,7 @@ class MacroPlumbingAndOptionsStateEngine:
             },
             {
                 "regime": "Liquidity Crunch",
+                "is_active": is_crunch,
                 "vectors": "TGA ↑ (Refill/Tax drain), Bank Reserves ↓, ON RRP Depleted, Fed QT",
                 "market_impact": "SOFR spreads widen; financial conditions tighten; P/E multiples compress across long duration.",
                 "winning_sectors_factors": [
@@ -641,6 +669,7 @@ class MacroPlumbingAndOptionsStateEngine:
             },
             {
                 "regime": "Funding Market Seizure",
+                "is_active": is_seizure,
                 "vectors": "Repo (SOFR) spikes above IORB; Cash-Futures Basis Trade margin blowout; Primary Dealer SLR limits hit",
                 "market_impact": "Panic dash for cash; cross-asset correlation heads to 1.0; risk-parity and hedge fund multi-strategy deleveraging.",
                 "winning_sectors_factors": [
@@ -657,7 +686,12 @@ class MacroPlumbingAndOptionsStateEngine:
         ]
 
     @classmethod
-    def build_complete_plumbing_and_options_state(cls, force_refresh: bool = False) -> Dict[str, Any]:
+    def build_complete_plumbing_and_options_state(
+        cls,
+        force_refresh: bool = False,
+        us_liq: Optional[Dict[str, Any]] = None,
+        bond_stress: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """
         Orchestrates all components and caches in memory + DB store.
         Sub-millisecond retrieval on cache hits.
@@ -673,20 +707,20 @@ class MacroPlumbingAndOptionsStateEngine:
         # Check DB persistent store
         if not force_refresh:
             try:
-                db_data = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=600)
+                db_data = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=900)
                 if db_data:
                     _IN_MEMORY_PLUMBING_CACHE[cache_key] = {"cached_at": now, "payload": db_data}
                     return db_data
             except Exception as e:
                 logger.debug(f"DB cache read error for {cache_key}: {e}")
 
-        # Compute live state components
+        # Compute live state components (reusing us_liq / bond_stress if supplied)
         opex_calendar = calculate_opex_calendar()
-        vol_proxies = cls.get_market_volatility_proxies()
-        hydraulic_state = cls.get_hydraulic_liquidity_state()
+        vol_proxies = cls.get_market_volatility_proxies(bond_stress=bond_stress)
+        hydraulic_state = cls.get_hydraulic_liquidity_state(us_liq=us_liq)
         regime_matrix = cls.synthesize_3_regime_matrix(opex_calendar, vol_proxies, hydraulic_state)
         forward_crash_windows = compute_forward_crash_windows()
-        transmission_matrix = cls.get_sector_factor_transmission_matrix()
+        transmission_matrix = cls.get_sector_factor_transmission_matrix(hydraulic_state=hydraulic_state)
 
         # Synthesis
         payload = {
