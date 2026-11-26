@@ -1061,6 +1061,59 @@ class StockCompressedStore:
         return None
 
     @classmethod
+    def get_macro_liquidity_payloads_batch(cls, keys_max_age: Dict[str, int]) -> Dict[str, Dict[str, Any]]:
+        """Batch-fetches multiple macro_liquidity_cache keys in a single DB round-trip."""
+        if not keys_max_age:
+            return {}
+        db_url = cls.get_db_url()
+        now_dt = datetime.now(timezone.utc)
+        keys = list(keys_max_age.keys())
+        out: Dict[str, Dict[str, Any]] = {}
+
+        if "postgres" in db_url:
+            try:
+                dsn = _get_pg_dsn(db_url)
+                with _pg_connect(dsn) as conn:
+                    with conn.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT cache_key, payload_json, updated_at FROM macro_liquidity_cache WHERE cache_key = ANY(%s);",
+                            (keys,),
+                        )
+                        for k, payload_json, updated_at in cursor.fetchall():
+                            max_age = keys_max_age.get(k, 900)
+                            age_sec = (now_dt - updated_at).total_seconds()
+                            if age_sec < max_age:
+                                data = json.loads(payload_json)
+                                data["_cache_hit"] = True
+                                data["_cached_age_seconds"] = round(age_sec, 1)
+                                out[k] = data
+            except Exception as e:
+                logger.debug(f"[StockCompressedStore] Postgres batch cache read notice: {e}")
+        else:
+            db_path = db_url.replace("sqlite:///", "")
+            try:
+                placeholders = ",".join("?" for _ in keys)
+                with _sqlite_connect(db_path) as conn:
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        f"SELECT cache_key, payload_json, updated_at FROM macro_liquidity_cache WHERE cache_key IN ({placeholders});",
+                        tuple(keys),
+                    )
+                    for k, payload_json, updated_at_str in cursor.fetchall():
+                        max_age = keys_max_age.get(k, 900)
+                        upd_dt = datetime.fromisoformat(str(updated_at_str).replace("Z", "+00:00"))
+                        age_sec = (now_dt - upd_dt).total_seconds()
+                        if age_sec < max_age:
+                            data = json.loads(payload_json)
+                            data["_cache_hit"] = True
+                            data["_cached_age_seconds"] = round(age_sec, 1)
+                            out[k] = data
+            except Exception as e:
+                logger.debug(f"[StockCompressedStore] SQLite batch cache read notice: {e}")
+
+        return out
+
+    @classmethod
     def save_macro_liquidity_payload(cls, cache_key: str, payload: Dict[str, Any]) -> None:
         """Persists synthesized macro liquidity payload into database."""
         db_url = cls.get_db_url()

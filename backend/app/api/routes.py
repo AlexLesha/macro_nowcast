@@ -2070,7 +2070,9 @@ async def get_vp_stock_overlay(ticker: str):
 
 
 @api_router.post("/v1/vp-radar/refresh")
-async def trigger_vp_radar_refresh():
+async def trigger_vp_radar_refresh(
+    force_slow: bool = Query(False, description="Force rebuild of slow DB tiers (SEC EDGAR Capital Cycle, OECD CLI, BIS BCFI)")
+):
     """Starts non-blocking Variant Perception background computation in asyncio.to_thread."""
     import asyncio
     try:
@@ -2087,8 +2089,8 @@ async def trigger_vp_radar_refresh():
     if is_vp_refresh_running():
         return {"status": "already_running", "refreshing": True}
 
-    asyncio.create_task(refresh_vp_radar_async())
-    return {"status": "started", "refreshing": True}
+    asyncio.create_task(refresh_vp_radar_async(force_slow=force_slow))
+    return {"status": "started", "refreshing": True, "force_slow": force_slow}
 
 
 

@@ -850,6 +850,134 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "Gross Repurchases - Common Stock Issuance Proceeds",
     explanation: "Net corporate cash returned via share count reduction after offsetting share issuance and option exercises.",
   },
+  "VP MACRO RISK": {
+    formula: "Sigmoid(0.35×LEI Z + 0.25×Excess Liquidity Z + 0.20×BCFI Z + 0.20×Credit Calm Z)",
+    explanation: "Variant Perception's 0–100 cycle barometer. Readings ≥60 signal Risk-On tailwinds; 45–60 Neutral caution; <45 Risk-Off conditions favoring cash, Treasuries, and hedges.",
+  },
+  "PLUS LEI": {
+    formula: "3-Month Annualized Momentum smoothed by 3-Period EMA over Prompt, Long, Unrevised Series",
+    explanation: "Variant Perception's leading economic indicators designed to turn 3–6 months ahead of official GDP and CPI releases without noisy monthly revisions.",
+  },
+  "LEI DIFFUSION": {
+    formula: "% of Leading Indicators with Positive Smoothed 3M/3M Momentum",
+    explanation: "Measures how broadly the US economy is accelerating or slowing. Above 60% means most forward gauges are rising; below 40% flags recessionary breadth.",
+  },
+  "OECD CLI": {
+    formula: "OECD Amplitude-Adjusted Composite Leading Indicator (Trend = 100.0)",
+    explanation: "Tracks turning points across 10 major global economies (US, Germany, France, UK, Japan, Canada, Australia, China, Brazil, India). Above 100 and rising = global synchronized expansion.",
+  },
+  "MEHRLING MULTIPLIER": {
+    formula: "Mean Z-Score of 6 Monetary Layers (Reserves/Credit, Net Liq/Mkt, M1/M2, Deposits/Loans, -HY OAS, -^MOVE)",
+    explanation: "Named after Prof. Perry Mehrling's Hierarchy of Money. Positive scores mean bank reserves and dealer collateral are abundant; deeply negative readings warn of funding stress and forced deleveraging.",
+  },
+  "BCFI": {
+    formula: "Business Cycle Financing Index = (% of 9 Major Central Banks Cutting Policy Rates over 6M)",
+    explanation: "Tracks global central bank policy breadth via BIS data. Rising toward 100% signals synchronized global rate cuts supporting asset valuations; near 0% means tight policy worldwide.",
+  },
+  "EXCESS LIQUIDITY": {
+    formula: "YoY(Real M2 Money Supply) - YoY(Industrial Production) - 0.5×YoY(CPI)",
+    explanation: "Measures surplus money growth left over after funding the real economy. Positive excess liquidity flows into stocks, gold, and credit; negative liquidity starves valuation multiples.",
+  },
+  "NFCI": {
+    formula: "Chicago Fed National Financial Conditions Index (0 = Historical Average)",
+    explanation: "Weekly gauge of US money markets, debt, and equity conditions. Below 0 means loose/supportive credit conditions; rising above 0 signals tightening financial stress.",
+  },
+  "10Y-2Y": {
+    formula: "10-Year Treasury Yield Minus 2-Year Treasury Yield (%)",
+    explanation: "Classic yield curve slope measuring bank lending profitability and recession expectations. Negative (inverted) curves squeeze credit creation; steepening out of inversion often precedes cyclical shifts.",
+  },
+  "LPPL": {
+    formula: "ln p(t) = A + B(tc - t)^m + C(tc - t)^m cos(ω ln(tc - t) - φ)",
+    explanation: "Log-Periodic Power Law Singularity (Didier Sornette): Detects unsustainable parabolic rallies or panic crashes where price accelerates faster than exponential with faster oscillations ahead of a critical turning point.",
+  },
+  "T_C WINDOW": {
+    formula: "Projected Critical Time Horizon t_c ∈ [Today + 1d, Today + 45d]",
+    explanation: "Estimated calendar window when a parabolic bubble or crash regime loses stability and faces high reversal risk—not a guaranteed exact day, but the peak instability window.",
+  },
+  "M EXPONENT": {
+    formula: "Power-Law Exponent (0.1 ≤ m ≤ 0.9)",
+    explanation: "Controls how fast price accelerates toward the critical turning point t_c. Valid bubbles require m between 0.1 and 0.9 so price curves faster than linear.",
+  },
+  "OMEGA": {
+    formula: "Log-Periodic Angular Frequency (6.0 ≤ ω ≤ 13.0)",
+    explanation: "Measures the frequency of log-periodic oscillations narrowing ahead of a climax. Values inside 6–13 filter out random noise and false curve fits.",
+  },
+  "R2 FIT": {
+    formula: "Coefficient of Determination (R² ≥ 0.76 Qualifies)",
+    explanation: "How tightly the LPPL mathematical bubble/crash curve fits actual market prices over rolling 90D–180D windows.",
+  },
+  "BUBBLE CLIMAX": {
+    formula: "Valid LPPL Fit with B < 0 and +60D Trend > +2%",
+    explanation: "Flags an unsustainable upside mania where buyers may be exhausted into the t_c window. Conviction rises if VP Macro Risk is below 60.",
+  },
+  "CRASH CLIMAX": {
+    formula: "Valid LPPL Fit with B > 0 and 60D Trend < -2%",
+    explanation: "Flags an unsustainable panic selloff reaching mathematical exhaustion—often marking sharp contrarian capitulation bottoms.",
+  },
+  "RSP/SPY": {
+    formula: "Invesco S&P 500 Equal Weight ETF (RSP) / Cap-Weighted S&P 500 ETF (SPY)",
+    explanation: "Measures whether the average stock is keeping up with mega-cap index leaders. A falling ratio near index highs warns of fragile, narrow leadership.",
+  },
+  "50D / 200D SMA": {
+    formula: "% of S&P 100 Liquid Leaders Trading Above 50-Day & 200-Day Moving Averages",
+    explanation: "Participation breadth check. Healthy bull markets carry >60% participation; index highs with <50% above the 50D SMA trigger a Narrow Breadth Warning.",
+  },
+  "BREADTH DIVERGENCE": {
+    formula: "252D Z-Score of (SPY 60D Return - RSP 60D Return)",
+    explanation: "Quantifies how heavily mega-cap stocks are carrying the index compared to the average stock. High positive Z-scores indicate narrow concentration risk.",
+  },
+  "VP THRUST": {
+    formula: "252D Z-Score of 5-Day Sum of ((Up Dollar Vol - Down Dollar Vol) / Total Dollar Vol)",
+    explanation: "Measures institutional notional buying vs. selling pressure. Readings below -2.0σ signal forced margin liquidation that often precedes violent short-squeeze rebounds.",
+  },
+  "VP AUTOCORRELATION": {
+    formula: "5-Day Rolling Cross-Sectional Corr(1-Week Return, 1-Year Return)",
+    explanation: "Checks whether recent winners keep winning and losers keep crashing. Reading >0.45 during steep market selloffs (-10%+ median) flags indiscriminate capitulation bottoms.",
+  },
+  "EQUITY SUPPLY SURGE": {
+    formula: "SEC EDGAR Rolling 30D S-1 + 424B4 Filings vs. Prior 30D Window",
+    explanation: "Tracks IPOs and secondary share sales hitting the market. A >30% surge signals insiders and companies selling into strength, draining cash from secondary equities.",
+  },
+  "DTW": {
+    formula: "Dynamic Time Warping Sequence Alignment vs. 2000–Present SPY History",
+    explanation: "Compares the last 30 trading days' shape against 25+ years of daily market history (even if past patterns played out slightly faster or slower) to measure empirical base-rate odds.",
+  },
+  "BASE RATE RETURN": {
+    formula: "Median Historical Forward SPY Return (+2W, +1M, +3M) Across Top 3 DTW Analogs",
+    explanation: "Shows what the market actually did over the next 2 weeks, 1 month, and 3 months following the 3 closest historical tape matches.",
+  },
+  "CAPITAL CYCLE 3.0": {
+    formula: "SEC EDGAR XBRL Capital Discipline vs. Marginal Return on Invested Capital",
+    explanation: "Evaluates whether an industry or firm is starving supply (Capital Scarce -> rising pricing power & future returns) or over-spending into competition (Capital Abundant -> falling ROIC).",
+  },
+  "CAPEX+R&D/ASSETS": {
+    formula: "(Capex + R&D Expense) / Total Assets (%)",
+    explanation: "Measures total reinvestment aggression relative to asset base. Lower ratios signal capital discipline and constrained future supply.",
+  },
+  "D&A/ASSETS": {
+    formula: "Depreciation & Amortization / Total Assets (%)",
+    explanation: "Proxy for maintenance capital required just to replace aging equipment; comparing (Capex+R&D) to D&A reveals net capacity expansion.",
+  },
+  "MARGINAL ROIC": {
+    formula: "Δ(After-Tax Operating Income) / Δ(Invested Capital YoY) (%)",
+    explanation: "Return earned on the newest dollar of capital deployed. Rising Marginal ROIC confirms tight supply and pricing power; negative Marginal ROIC warns of value-destructive overinvestment.",
+  },
+  "CAPITAL SCARCITY": {
+    formula: "0.60 × Cross-Sectional Low-Capex Rank + 0.40 × Marginal ROIC Rank (0–100)",
+    explanation: "Higher scores highlight disciplined industries limiting capex while earning rising incremental returns—VP's preferred 2–3 year structural outperformers.",
+  },
+  "CROWDING SCORE": {
+    formula: "Composite Percentile of 6M/12M Momentum + Distance vs 200D SMA + Dollar-Volume Flow (+ Short Float)",
+    explanation: "0–100 measure of investor consensus & positioning. Above 80 (Crowded Fragile) implies muted upside and sharp air-pocket risk; 30–70 (Middle Way) offers the best asymmetric payoff.",
+  },
+  "MIDDLE WAY": {
+    formula: "Crowding Score Between 30 and 70 Paired with Capital Scarcity ≥ 55",
+    explanation: "Variant Perception's sweet spot: sectors or stocks with improving capital discipline and rising returns that are NOT yet overcrowded by momentum chasers.",
+  },
+  "VP ACCORD 2.0": {
+    formula: "Real-Rate Yield Dominance + Credit Stress + Treasury T-Bill Share Trigger",
+    explanation: "Probability that rising real yields or Treasury auction pressure force coordinated Fed/Treasury liquidity intervention.",
+  },
 };
 
 export interface MetricTipProps {

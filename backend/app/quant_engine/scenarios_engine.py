@@ -860,12 +860,24 @@ class ScenariosEngine:
         except Exception as e:
             logger.debug(f"Plumbing state link in scenarios: {e}")
 
+        # Shared 7-day DB-cached official BIS Policy Rates & BCFI breadth
+        global_cb_bcfi = {}
+        try:
+            try:
+                from app.quant_engine.vp_engine import VPEngine
+            except ImportError:
+                from backend.app.quant_engine.vp_engine import VPEngine
+            global_cb_bcfi = VPEngine.get_global_cb_bcfi(force_refresh=False)
+        except Exception as e:
+            logger.debug(f"BIS BCFI link in scenarios: {e}")
+
         payload = {
             "title": "Institutional Macro Scenarios & Systematic Policy Playbook",
             "as_of_utc": now_iso,
             "scorecards": {
                 "central_bank_net_balance": sentiment_matrix.get("global_net_balance", -5.0),
                 "central_bank_net_label": sentiment_matrix.get("net_bias_label", "DIVERGENT ASYMMETRIC TILT"),
+                "global_bcfi_easing_pct": global_cb_bcfi.get("bcfi_easing_pct"),
                 "us_10y_real_rate_pct": real_rates_data.get("us_metrics", {}).get("live_10y_real_tips_pct", 2.05),
                 "us_r_minus_g_spread": round(real_rates_data.get("us_metrics", {}).get("live_10y_real_tips_pct", 2.05) - 2.10, 2),
                 "china_liquidity_stance": "TARGETED DOMESTIC FLOOR",
@@ -882,6 +894,7 @@ class ScenariosEngine:
             "macro_plumbing_state": plumbing_state,
             "trigger_telemetry": trigger_telemetry,
             "central_bank_sentiment": sentiment_matrix,
+            "global_cb_policy_rates_bcfi": global_cb_bcfi,
             "real_interest_rates": real_rates_data,
         }
 

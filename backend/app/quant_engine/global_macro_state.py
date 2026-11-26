@@ -295,6 +295,7 @@ class GlobalMacroStateManager:
                     "is_window_of_weakness": opex_cal.get("is_window_of_weakness", False),
                     "is_structural_pin": opex_cal.get("is_structural_pin", True),
                 },
+                "variant_perception": _vp_summary_safe(),
                 "_cache_tier": "live_computed",
                 "_cache_age_sec": 0.0,
             }
@@ -371,3 +372,15 @@ class GlobalMacroStateManager:
             logger.info("[GlobalMacroStateManager] Published fresh atomic macro state to DB.")
         except Exception as e:
             logger.warning(f"[GlobalMacroStateManager] Error writing atomic state: {e}")
+
+
+def _vp_summary_safe() -> Dict[str, Any]:
+    """Reads latest persisted Variant Perception snapshot from DB (<5ms, zero network calls)."""
+    try:
+        try:
+            from app.quant_engine.vp_engine import VPEngine
+        except ImportError:
+            from backend.app.quant_engine.vp_engine import VPEngine
+        return VPEngine.get_vp_summary_for_global_state()
+    except Exception:
+        return {}

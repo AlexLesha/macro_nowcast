@@ -389,12 +389,27 @@ class RefreshPipelineOrchestrator:
             try:
                 from app.quant_engine.portfolio_optimizer import PortfolioOptimizerEngine
                 from app.quant_engine.liquidity_allocation_service import LiquidityAllocationService
+                from app.quant_engine.vp_engine import VPEngine
                 kiss_exp = (live_42.get("kiss_and_drmo") or {}).get("kiss_portfolio", {}).get("actual_exposures_pct")
-                opt_res = PortfolioOptimizerEngine.optimize_portfolio(
-                    force_refresh=True,
-                    macro_state=gms,
-                    kiss_weights_live=kiss_exp,
-                )
+
+                with ThreadPoolExecutor(max_workers=2) as g3_pool:
+                    opt_fut_g3 = g3_pool.submit(
+                        PortfolioOptimizerEngine.optimize_portfolio,
+                        True,
+                        gms,
+                        kiss_exp,
+                    )
+                    vp_fut_g3 = g3_pool.submit(
+                        VPEngine.compute_full_vp_payload,
+                        False,
+                        gms,
+                    )
+                    opt_res = opt_fut_g3.result()
+                    try:
+                        vp_fut_g3.result()
+                    except Exception as vp_err:
+                        logger.warning(f"[Pipeline] VPRadar refresh notice: {vp_err}")
+
                 LiquidityAllocationService.build_full_allocation_payload(
                     force_refresh=True,
                     precomputed_liq=liq_suite,

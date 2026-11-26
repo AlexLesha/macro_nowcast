@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
+import Link from "next/link";
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -23,16 +24,16 @@ import {
   Radar,
   RefreshCw,
   AlertTriangle,
-  TrendingUp,
-  TrendingDown,
   Activity,
   Layers,
   GitCompare,
   Compass,
   ShieldAlert,
-  Sparkles,
+  Database,
   ChevronDown,
   ChevronUp,
+  Info,
+  Globe,
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
@@ -61,6 +62,7 @@ export default function VPRadarPage() {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [selectedLpplTicker, setSelectedLpplTicker] = useState<string>("SPY");
   const [showMacroDetails, setShowMacroDetails] = useState<boolean>(false);
+  const [showDbTiers, setShowDbTiers] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fetchSnapshot = useCallback(async () => {
@@ -90,40 +92,52 @@ export default function VPRadarPage() {
     }
   }, []);
 
-  const triggerRefresh = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      await fetch(getApiUrl("/api/v1/vp-radar/refresh"), { method: "POST" });
-      setTimeout(() => fetchSnapshot(), 1500);
-    } catch {
-      setRefreshing(false);
-    }
-  }, [fetchSnapshot]);
+  const triggerRefresh = useCallback(
+    async (forceSlow: boolean = false) => {
+      setRefreshing(true);
+      try {
+        await fetch(getApiUrl(`/api/v1/vp-radar/refresh${forceSlow ? "?force_slow=true" : ""}`), {
+          method: "POST",
+        });
+        setTimeout(() => fetchSnapshot(), 1200);
+      } catch {
+        setRefreshing(false);
+      }
+    },
+    [fetchSnapshot]
+  );
 
   useEffect(() => {
     fetchSnapshot();
-    const handleGlobalRefresh = () => triggerRefresh();
+    // Global Refresh Data already runs VPEngine in Stage 2 — just re-read DB snapshot instead of spawning a duplicate run
+    const handleGlobalRefresh = () => {
+      setTimeout(() => fetchSnapshot(), 1500);
+    };
     window.addEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
     return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
-  }, [fetchSnapshot, triggerRefresh]);
+  }, [fetchSnapshot]);
 
   // Poll cleanly while backend thread computes initial snapshot or manual refresh
   useEffect(() => {
     if (!refreshing && status !== "warming") return;
     const id = setInterval(() => {
       fetchSnapshot();
-    }, 3500);
+    }, 3000);
     return () => clearInterval(id);
   }, [refreshing, status, fetchSnapshot]);
 
   const macroRisk = data?.macro_risk || {};
   const lei = data?.lei_diffusion || {};
+  const oecd = lei?.oecd_cli_g10 || {};
   const liq = data?.liquidity || {};
   const bcfi = liq?.bcfi || {};
   const lpplAlerts: any[] = data?.lppl_alerts || [];
   const ms = data?.breadth_squeeze || {};
   const dtw = data?.dtw_analogs || {};
   const sectors: any[] = data?.capital_cycle_vs_crowding || [];
+  const globalCtx = data?.global_macro_context || {};
+  const guides = data?.plain_english_guides || {};
+  const dbTiers = data?.db_cache_tiers || {};
 
   const selectedLppl = useMemo(() => {
     return lpplAlerts.find((a) => a.ticker === selectedLpplTicker) || lpplAlerts[0] || null;
@@ -139,13 +153,13 @@ export default function VPRadarPage() {
         <div>
           <div className="flex items-center gap-2 text-cyan-400 text-xs font-mono uppercase tracking-wider font-semibold">
             <Radar className="h-4 w-4" />
-            <span>VARIANT PERCEPTION (VP) ANALYTIC FRAMEWORK • CYCLE &amp; BUBBLE RADAR</span>
+            <span>VARIANT PERCEPTION (VP) ANALYTIC FRAMEWORK &bull; CYCLE &amp; BUBBLE RADAR</span>
           </div>
           <h1 className="text-xl font-bold font-mono text-slate-100 mt-0.5">
             Macro Risk Indicator, Hierarchy of Money, LPPL Climax, Market Structure, DTW &amp; Capital Cycle 3.0
           </h1>
           <p className="text-xs text-slate-400 font-mono mt-0.5">
-            Live dynamic quant computation from FRED, BIS Policy Rates, SEC EDGAR XBRL/EFTS, and multi-asset market history — zero static fallbacks.
+            Synchronized with Project-Global Macro State using 5-Tier DB persistence across FRED, OECD, BIS Policy Rates, SEC EDGAR &amp; Market OHLCV. Hover underlined terms for definitions.
           </p>
         </div>
 
@@ -158,12 +172,22 @@ export default function VPRadarPage() {
           )}
           <button
             type="button"
-            onClick={triggerRefresh}
+            onClick={() => triggerRefresh(false)}
             disabled={refreshing}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-60 text-white font-semibold shadow transition"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             <span>{refreshing ? "Computing VP Engines..." : "Refresh VP Radar"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => triggerRefresh(true)}
+            disabled={refreshing}
+            title="Re-fetch slow monthly/quarterly DB tiers (SEC EDGAR Capital Cycle, OECD G10 CLI, BIS BCFI)"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 transition disabled:opacity-50"
+          >
+            <Database className="h-3.5 w-3.5 text-amber-400" />
+            <span>Rebuild All Tiers</span>
           </button>
         </div>
       </div>
@@ -180,12 +204,52 @@ export default function VPRadarPage() {
           <RefreshCw className="h-6 w-6 text-cyan-400 animate-spin mx-auto" />
           <div className="text-sm text-cyan-300 font-bold">Warming Live Variant Perception Quantitative Engines...</div>
           <p className="text-xs text-slate-400">
-            Running PLUS LEIs, BIS BCFI, Filimonov-Sornette LPPL optimization, DTW historical scan &amp; SEC EDGAR Capital Cycle 3.0 in background thread.
+            Running PLUS LEIs, OECD G10 CLI, BIS BCFI, Filimonov-Sornette LPPL, DTW &amp; SEC EDGAR Capital Cycle 3.0 in background thread.
           </p>
         </div>
       )}
 
-      {/* 1. TOP REGIME STRIP */}
+      {/* 0. PROJECT-GLOBAL MACRO REGIME RECONCILIATION STRIP */}
+      {data && globalCtx?.active_regime_label && (
+        <section className="p-4 rounded-2xl bg-[#0b1322] border border-cyan-800/50 shadow-lg space-y-2 font-mono text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Compass className="h-4 w-4 text-cyan-400" />
+              <span className="text-cyan-400 font-bold uppercase">Project-Global Macro Alignment:</span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-white font-bold">
+                {globalCtx.active_regime_label} ({globalCtx.hedgeye_monthly_quad_label})
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                Fwd 1Q: <strong className="text-cyan-300">{globalCtx.forward_1q_quad}</strong>
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                <MetricTip term="MACRO THROTTLE">Throttle</MetricTip>: <strong className="text-amber-300">{globalCtx.macro_throttle_pct}%</strong>
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                US Net Liq: <strong className="text-emerald-300">${Number(globalCtx.us_net_liquidity_usd_bn || 0).toLocaleString()}B</strong>
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                <MetricTip term="VP ACCORD 2.0">Accord 2.0</MetricTip>: <strong className="text-rose-300">{globalCtx.accord_2_0_probability_pct}%</strong>
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded border font-bold ${
+                  globalCtx.alignment_status === "ALIGNED"
+                    ? "bg-emerald-950/70 border-emerald-700 text-emerald-300"
+                    : "bg-amber-950/70 border-amber-700 text-amber-300"
+                }`}
+              >
+                {globalCtx.alignment_status} WITH VP RADAR
+              </span>
+            </div>
+            <Link href="/liquidity-allocation" className="text-cyan-400 hover:text-cyan-300 font-semibold">
+              Open Liquidity &amp; Allocation &rarr;
+            </Link>
+          </div>
+          <p className="text-slate-300 font-sans text-xs leading-relaxed">{globalCtx.reconciliation_summary}</p>
+        </section>
+      )}
+
+      {/* 1. TOP REGIME STRIP & SCORECARDS WITH PLAIN-ENGLISH SUMMARIES */}
       {data && (
         <section className="p-5 rounded-2xl bg-[#0c121e] border border-slate-800 shadow-xl space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
@@ -193,12 +257,7 @@ export default function VPRadarPage() {
             <div className="lg:col-span-4 p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col justify-between space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-mono text-cyan-400 font-bold uppercase">
-                  <MetricTip
-                    term="VP MACRO RISK INDICATOR"
-                    explanation="Logistic composite of PLUS Growth LEI Z (35%), Excess Liquidity Z (25%), BIS BCFI Policy Breadth (20%), and inverted NFCI/Credit Stress Z (20%). <45 Risk-Off, 45-60 Neutral, >=60 Risk-On."
-                  >
-                    1. VP MACRO RISK (0–100)
-                  </MetricTip>
+                  <MetricTip term="VP MACRO RISK">1. VP MACRO RISK (0–100)</MetricTip>
                 </span>
                 <span className={`px-2 py-0.5 rounded border text-xs font-mono font-bold ${REGIME_COLORS[riskRegime] || REGIME_COLORS.NEUTRAL}`}>
                   {riskRegime.replace("_", " ")}
@@ -228,101 +287,132 @@ export default function VPRadarPage() {
                   <span>100</span>
                 </div>
               </div>
+
+              <p className="text-[11px] font-sans text-slate-300 leading-snug pt-1 border-t border-slate-800/70">
+                {guides.macro_risk}
+              </p>
             </div>
 
-            {/* Hierarchy of Money + LEI Cards */}
-            <div className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono">
-              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
-                <div className="text-[11px] text-slate-400 uppercase">
-                  <MetricTip
-                    term="MEHRLING MULTIPLIER"
-                    explanation="VP 6-layer monetary safety Z-score combining Fed Reserves/Bank Credit, Net Liquidity/Market, M1/M2 preference, Deposits/Loans, HY OAS, and Yield Curve."
-                  >
-                    Mehrling Multiplier
-                  </MetricTip>
+            {/* Hierarchy of Money + US/Global LEI Cards */}
+            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 font-mono">
+              {/* Card A: Mehrling Multiplier */}
+              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between space-y-2">
+                <div>
+                  <div className="text-[11px] text-slate-400 uppercase">
+                    <MetricTip term="MEHRLING MULTIPLIER">Mehrling Multiplier</MetricTip>
+                  </div>
+                  <div className={`text-xl font-black mt-0.5 ${Number(liq.mehrling_multiplier) >= 0 ? "text-emerald-400" : "text-amber-400"}`}>
+                    {fmtSigned(liq.mehrling_multiplier, 2, "σ")}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    6-Layer Safety &bull; ^MOVE: <strong className="text-slate-300">{liq.move_latest ?? "—"}</strong>
+                  </div>
                 </div>
-                <div className={`text-xl font-black ${Number(liq.mehrling_multiplier) >= 0 ? "text-emerald-400" : "text-amber-400"}`}>
-                  {fmtSigned(liq.mehrling_multiplier, 2, "σ")}
-                </div>
-                <div className="text-[11px] text-slate-500">6-Layer Monetary Safety</div>
+                <p className="text-[11px] font-sans text-slate-300 leading-snug">{guides.mehrling_multiplier}</p>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
-                <div className="text-[11px] text-slate-400 uppercase">
-                  <MetricTip
-                    term="BIS BCFI EASING %"
-                    explanation="Business Cycle Financing Index: % of 9 major central banks (Fed, ECB, BoE, BoJ, BoC, RBA, PBoC, BCB, RBI) easing over trailing 6 months."
-                  >
-                    BCFI Policy Easing
-                  </MetricTip>
+              {/* Card B: BCFI */}
+              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between space-y-2">
+                <div>
+                  <div className="text-[11px] text-slate-400 uppercase">
+                    <MetricTip term="BCFI">BCFI Policy Easing</MetricTip>
+                  </div>
+                  <div className="text-xl font-black text-cyan-300 mt-0.5">
+                    {Number(bcfi.bcfi_easing_pct ?? 50).toFixed(0)}%
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {bcfi.easing_count ?? 0}/{bcfi.total_banks ?? 9} CBs Easing (BIS 6M)
+                  </div>
                 </div>
-                <div className="text-xl font-black text-cyan-300">
-                  {Number(bcfi.bcfi_easing_pct ?? 50).toFixed(0)}%
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  {bcfi.easing_count ?? 0}/{bcfi.total_banks ?? 9} CBs Easing
-                </div>
+                <p className="text-[11px] font-sans text-slate-300 leading-snug">{guides.bcfi}</p>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
-                <div className="text-[11px] text-slate-400 uppercase">
-                  <MetricTip
-                    term="EXCESS LIQUIDITY Z"
-                    explanation="YoY(Real M2) minus YoY(Industrial Production) minus CPI drag, standardized as a 5-year rolling Z-score."
-                  >
-                    Excess Liquidity Z
-                  </MetricTip>
+              {/* Card C: Global Excess Liquidity */}
+              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between space-y-2">
+                <div>
+                  <div className="text-[11px] text-slate-400 uppercase">
+                    <MetricTip term="EXCESS LIQUIDITY">Excess Liquidity Z</MetricTip>
+                  </div>
+                  <div className={`text-xl font-black mt-0.5 ${Number(liq.excess_liquidity_z) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                    {fmtSigned(liq.excess_liquidity_z, 2, "σ")}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Real M2 vs Output: {fmtSigned(liq.excess_liquidity_yoy_pct, 1, "%")}
+                  </div>
                 </div>
-                <div className={`text-xl font-black ${Number(liq.excess_liquidity_z) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                  {fmtSigned(liq.excess_liquidity_z, 2, "σ")}
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  Spread: {fmtSigned(liq.excess_liquidity_yoy_pct, 1, "%")}
-                </div>
+                <p className="text-[11px] font-sans text-slate-300 leading-snug">{guides.excess_liquidity}</p>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
-                <div className="text-[11px] text-slate-400 uppercase">PLUS LEI Diffusion</div>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-lg font-black text-emerald-400">{Number(lei.growth_diffusion_pct ?? 0).toFixed(0)}%G</span>
-                  <span className="text-xs text-slate-500">/</span>
-                  <span className="text-lg font-black text-amber-400">{Number(lei.inflation_diffusion_pct ?? 0).toFixed(0)}%I</span>
+              {/* Card D: US PLUS LEI */}
+              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between space-y-2">
+                <div>
+                  <div className="text-[11px] text-slate-400 uppercase">
+                    <MetricTip term="LEI DIFFUSION">US PLUS LEI Diffusion</MetricTip>
+                  </div>
+                  <div className="flex items-baseline gap-2 mt-0.5">
+                    <span className="text-lg font-black text-emerald-400">{Number(lei.growth_diffusion_pct ?? 0).toFixed(0)}%G</span>
+                    <span className="text-xs text-slate-500">/</span>
+                    <span className="text-lg font-black text-amber-400">{Number(lei.inflation_diffusion_pct ?? 0).toFixed(0)}%I</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Z: {fmtSigned(lei.growth_lei_z, 2, "σ")} / {fmtSigned(lei.inflation_lei_z, 2, "σ")}
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-500">
-                  Z: {fmtSigned(lei.growth_lei_z, 2, "σ")} / {fmtSigned(lei.inflation_lei_z, 2, "σ")}
+                <p className="text-[11px] font-sans text-slate-300 leading-snug">{guides.lei_diffusion}</p>
+              </div>
+
+              {/* Card E: OECD G10 CLI */}
+              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between space-y-2 sm:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] text-slate-400 uppercase flex items-center gap-1.5">
+                      <Globe className="h-3.5 w-3.5 text-cyan-400" />
+                      <MetricTip term="OECD CLI">Global G10+ OECD CLI Diffusion</MetricTip>
+                    </div>
+                    <div className="flex items-baseline gap-3 mt-0.5">
+                      <span className={`text-xl font-black ${Number(oecd.global_cli_diffusion_pct) >= 50 ? "text-emerald-400" : "text-amber-300"}`}>
+                        {Number(oecd.global_cli_diffusion_pct ?? 50).toFixed(0)}% Rising (3M)
+                      </span>
+                      <span className="text-xs text-slate-400">
+                        {oecd.rising_count ?? 0}/{oecd.total_economies ?? 10} accelerating &bull; {Number(oecd.pct_expanding_above_100 ?? 50).toFixed(0)}% above 100
+                      </span>
+                    </div>
+                  </div>
                 </div>
+                <p className="text-[11px] font-sans text-slate-300 leading-snug">{guides.oecd_cli}</p>
               </div>
             </div>
           </div>
 
-          {/* Toggle Detailed LEI, BIS & Mehrling Breakdown */}
-          <div className="flex items-center justify-between pt-1 border-t border-slate-800/70">
+          {/* Toggle Detailed LEI, BIS, OECD & Mehrling Breakdown */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/70">
             <div className="flex flex-wrap gap-2 text-xs font-mono text-slate-400">
-              <span>NFCI: <strong className="text-slate-200">{liq.nfci_latest}</strong></span>
+              <span><MetricTip term="NFCI">NFCI</MetricTip>: <strong className="text-slate-200">{liq.nfci_latest}</strong></span>
               <span>&bull;</span>
-              <span>10Y-2Y: <strong className="text-slate-200">{fmtSigned(liq.t10y2y_latest, 2, "%")}</strong></span>
+              <span><MetricTip term="10Y-2Y">10Y-2Y</MetricTip>: <strong className="text-slate-200">{fmtSigned(liq.t10y2y_latest, 2, "%")}</strong></span>
               <span>&bull;</span>
-              <span>BCFI Source: <strong className="text-cyan-300">{bcfi.source}</strong></span>
+              <span>BCFI: <strong className="text-cyan-300">{bcfi.source}</strong></span>
+              <span>&bull;</span>
+              <span>CLI: <strong className="text-cyan-300">{oecd.source}</strong></span>
             </div>
             <button
               type="button"
               onClick={() => setShowMacroDetails((v) => !v)}
               className="flex items-center gap-1 text-xs font-mono text-cyan-400 hover:text-cyan-300"
             >
-              <span>{showMacroDetails ? "Hide" : "Inspect"} LEI Inputs, Mehrling Layers &amp; BIS Banks</span>
+              <span>{showMacroDetails ? "Hide" : "Inspect"} LEIs, Mehrling Layers, BIS Banks &amp; OECD G10</span>
               {showMacroDetails ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
           </div>
 
           {showMacroDetails && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-2 border-t border-slate-800/80 text-xs font-mono">
-              {/* PLUS LEI History & Inputs */}
+            <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 pt-2 border-t border-slate-800/80 text-xs font-mono">
               <div className="space-y-2">
-                <div className="text-cyan-300 font-bold uppercase">PLUS Growth &amp; Inflation LEIs</div>
+                <div className="text-cyan-300 font-bold uppercase"><MetricTip term="PLUS LEI">PLUS US LEI Inputs</MetricTip></div>
                 <div className="space-y-1">
                   {[...(lei.growth_inputs || []), ...(lei.inflation_inputs || [])].map((item: any) => (
                     <div key={item.series_id} className="flex items-center justify-between px-2 py-1 rounded bg-slate-900/60 border border-slate-800/70">
-                      <span className="text-slate-300 truncate max-w-[190px]">{item.label}</span>
+                      <span className="text-slate-300 truncate max-w-[160px]">{item.label}</span>
                       <span className={item.positive_momentum ? "text-emerald-400" : "text-rose-400"}>
                         {fmtSigned(item.z_score, 2, "σ")}
                       </span>
@@ -331,13 +421,12 @@ export default function VPRadarPage() {
                 </div>
               </div>
 
-              {/* 6-Layer Mehrling Multiplier */}
               <div className="space-y-2">
-                <div className="text-cyan-300 font-bold uppercase">VP Mehrling 6-Layer Safety</div>
+                <div className="text-cyan-300 font-bold uppercase"><MetricTip term="MEHRLING MULTIPLIER">Mehrling 6-Layer Safety</MetricTip></div>
                 <div className="space-y-1">
                   {(liq.mehrling_layers || []).map((lyr: any) => (
                     <div key={lyr.layer} className="flex items-center justify-between px-2 py-1 rounded bg-slate-900/60 border border-slate-800/70">
-                      <span className="text-slate-300 truncate max-w-[180px]">{lyr.layer}</span>
+                      <span className="text-slate-300 truncate max-w-[150px]">{lyr.layer}</span>
                       <span className="text-slate-200">
                         {lyr.latest_value}{" "}
                         <strong className={lyr.z_score >= 0 ? "text-emerald-400" : "text-rose-400"}>
@@ -349,17 +438,16 @@ export default function VPRadarPage() {
                 </div>
               </div>
 
-              {/* BIS Central Banks */}
               <div className="space-y-2">
-                <div className="text-cyan-300 font-bold uppercase">BIS G20 Policy Rate Breadth (6M Chg)</div>
+                <div className="text-cyan-300 font-bold uppercase"><MetricTip term="BCFI">BIS G20 Policy Breadth</MetricTip></div>
                 <div className="space-y-1">
                   {(bcfi.banks || []).map((b: any) => (
                     <div key={b.code} className="flex items-center justify-between px-2 py-1 rounded bg-slate-900/60 border border-slate-800/70">
-                      <span className="text-slate-300">{b.central_bank}</span>
-                      <span className="flex items-center gap-2">
+                      <span className="text-slate-300 truncate max-w-[115px]">{b.central_bank}</span>
+                      <span className="flex items-center gap-1.5">
                         <span className="text-slate-200">{b.policy_rate_pct}%</span>
                         <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          className={`px-1 py-0.5 rounded text-[10px] font-bold ${
                             b.stance === "EASING"
                               ? "bg-emerald-950 text-emerald-300"
                               : b.stance === "TIGHTENING"
@@ -367,7 +455,24 @@ export default function VPRadarPage() {
                                 : "bg-slate-800 text-slate-400"
                           }`}
                         >
-                          {b.stance} ({b.change_6m_bps > 0 ? "+" : ""}{b.change_6m_bps}bps)
+                          {b.change_6m_bps > 0 ? "+" : ""}{b.change_6m_bps}bp
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-cyan-300 font-bold uppercase"><MetricTip term="OECD CLI">OECD G10+ CLI Levels</MetricTip></div>
+                <div className="space-y-1">
+                  {(oecd.countries || []).map((c: any) => (
+                    <div key={c.iso3} className="flex items-center justify-between px-2 py-1 rounded bg-slate-900/60 border border-slate-800/70">
+                      <span className="text-slate-300">{c.country}</span>
+                      <span className="flex items-center gap-1.5">
+                        <span className="text-slate-200">{c.cli_level}</span>
+                        <span className={`text-[10px] font-bold ${c.rising_3m ? "text-emerald-400" : "text-rose-400"}`}>
+                          ({fmtSigned(c.chg_3m, 2, "")})
                         </span>
                       </span>
                     </div>
@@ -386,13 +491,14 @@ export default function VPRadarPage() {
             <div>
               <h2 className="text-base font-mono font-bold text-slate-100 flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4 text-rose-400" />
-                2. REAL-TIME LPPL BUBBLE &amp; CRASH CLIMAX SCANNER (FILIMONOV-SORNETTE)
+                <span>2. REAL-TIME <MetricTip term="LPPL">LPPL</MetricTip> BUBBLE &amp; CRASH CLIMAX SCANNER</span>
               </h2>
-              <p className="text-xs text-slate-400 font-mono">
-                Rolling 90D/120D/150D/180D Log-Periodic Power Law fits (0.1&le;m&le;0.9, 6&le;&omega;&le;13) surfacing super-exponential climax windows t_c.
+              <p className="text-xs text-slate-300 font-sans mt-1 flex items-center gap-1.5">
+                <Info className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                <span>{guides.lppl}</span>
               </p>
             </div>
-            <span className="text-xs font-mono text-slate-400">Click any row to inspect LPPL fit</span>
+            <span className="text-xs font-mono text-slate-400 shrink-0">Click any row to inspect fit</span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -403,15 +509,16 @@ export default function VPRadarPage() {
                     <th className="py-2 px-3">Asset</th>
                     <th className="py-2 px-3">Spot</th>
                     <th className="py-2 px-3">60D</th>
-                    <th className="py-2 px-3">Signal</th>
+                    <th className="py-2 px-3"><MetricTip term="BUBBLE CLIMAX">Signal</MetricTip></th>
                     <th className="py-2 px-3">Conf %</th>
-                    <th className="py-2 px-3">t_c Window</th>
-                    <th className="py-2 px-3">R&sup2; / m</th>
+                    <th className="py-2 px-3"><MetricTip term="T_C WINDOW">t_c Window</MetricTip></th>
+                    <th className="py-2 px-3"><MetricTip term="R2 FIT">R&sup2;</MetricTip> / <MetricTip term="M EXPONENT">m</MetricTip></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70 bg-slate-950/60">
                   {lpplAlerts.map((row: any) => {
                     const isSel = row.ticker === selectedLppl?.ticker;
+                    const hasActiveTc = row.signal !== "NONE" && row.tc_min_days != null;
                     return (
                       <tr
                         key={row.ticker}
@@ -434,7 +541,7 @@ export default function VPRadarPage() {
                           {row.confidence_pct}% ({row.valid_windows}/{row.total_windows})
                         </td>
                         <td className="py-2 px-3 text-slate-300">
-                          {row.tc_min_days}–{row.tc_max_days}d
+                          {hasActiveTc ? `${row.tc_min_days}–${row.tc_max_days}d` : "—"}
                         </td>
                         <td className="py-2 px-3 text-slate-400">
                           {row.best_r2} / {row.m_exponent}
@@ -446,7 +553,6 @@ export default function VPRadarPage() {
               </table>
             </div>
 
-            {/* Selected Ticker LPPL Fitted Curve */}
             <div className="lg:col-span-5 p-4 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col justify-between space-y-2">
               {selectedLppl ? (
                 <>
@@ -454,11 +560,11 @@ export default function VPRadarPage() {
                     <div>
                       <span className="font-bold text-white text-sm">${selectedLppl.ticker} LPPL Trajectory</span>
                       <div className="text-slate-400 text-[11px]">
-                        Reversal Horizon: {selectedLppl.tc_window_dates} ({selectedLppl.conviction})
+                        Horizon: {selectedLppl.tc_window_dates} ({selectedLppl.conviction})
                       </div>
                     </div>
                     <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-300">
-                      &omega;={selectedLppl.omega} • m={selectedLppl.m_exponent}
+                      <MetricTip term="OMEGA">&omega;={selectedLppl.omega}</MetricTip> &bull; <MetricTip term="M EXPONENT">m={selectedLppl.m_exponent}</MetricTip>
                     </span>
                   </div>
                   <div className="h-[260px] w-full">
@@ -470,7 +576,7 @@ export default function VPRadarPage() {
                         <Tooltip contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", fontSize: 11 }} />
                         <Legend wrapperStyle={{ fontSize: 11 }} />
                         <Line type="monotone" dataKey="actual" name="Actual Price" stroke="#22d3ee" dot={false} strokeWidth={2} />
-                        <Line type="monotone" dataKey="fitted" name="LPPL Singularity Fit" stroke="#f43f5e" dot={false} strokeDasharray="4 4" strokeWidth={2} />
+                        <Line type="monotone" dataKey="fitted" name="LPPL Fit" stroke="#f43f5e" dot={false} strokeDasharray="4 4" strokeWidth={2} />
                       </ComposedChart>
                     </ResponsiveContainer>
                   </div>
@@ -492,48 +598,52 @@ export default function VPRadarPage() {
                 <Activity className="h-4 w-4 text-emerald-400" />
                 3. MARKET STRUCTURE, NARROW BREADTH, VP THRUST &amp; AUTOCORRELATION
               </h2>
-              <p className="text-xs text-slate-400 font-mono">
-                Cross-sectional S&amp;P breadth ({ms.universe_size || 66} liquid leaders), RSP/SPY divergence, notional flow Thrust Z, 1W vs 1Y Autocorrelation &amp; SEC S-1/424B4 supply.
+              <p className="text-xs text-slate-300 font-sans mt-1 flex items-center gap-1.5">
+                <Info className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                <span>{guides.breadth_squeeze}</span>
               </p>
             </div>
-            <div className="flex flex-wrap gap-2 font-mono text-xs">
+            <div className="flex flex-wrap gap-2 font-mono text-xs shrink-0">
               {ms.narrow_breadth_warning && (
                 <span className="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-600 text-amber-300 font-bold">
                   NARROW BREADTH WARNING
                 </span>
               )}
               <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
-                SEC 30D S-1/424B4: <strong>{ms.equity_supply?.filings_30d ?? 0}</strong> ({fmtSigned(ms.equity_supply?.change_pct, 1, "%")} vs prior 30D • {ms.equity_supply?.status})
+                <MetricTip term="EQUITY SUPPLY SURGE">SEC 30D S-1/424B4</MetricTip>: <strong>{ms.equity_supply?.filings_30d ?? 0}</strong> ({fmtSigned(ms.equity_supply?.change_pct, 1, "%")} &bull; {ms.equity_supply?.status})
               </span>
             </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 font-mono text-xs">
             <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
-              <div className="text-slate-400">% &gt; 50D / 200D SMA</div>
+              <div className="text-slate-400"><MetricTip term="50D / 200D SMA">% &gt; 50D / 200D SMA</MetricTip></div>
               <div className="text-base font-bold text-white mt-0.5">
                 {ms.pct_above_50d_sma}% / {ms.pct_above_200d_sma}%
               </div>
+              <div className="text-[10px] text-slate-500">Higher = broad bull rally</div>
             </div>
             <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
-              <div className="text-slate-400">RSP / SPY 60D RoC</div>
+              <div className="text-slate-400"><MetricTip term="RSP/SPY">RSP / SPY 60D RoC</MetricTip></div>
               <div className={`text-base font-bold mt-0.5 ${ms.rsp_spy_60d_roc_pct >= 0 ? "text-emerald-400" : "text-amber-300"}`}>
                 {fmtSigned(ms.rsp_spy_60d_roc_pct, 2, "%")}
               </div>
+              <div className="text-[10px] text-slate-500">Falling = mega-cap narrow tape</div>
             </div>
             <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
-              <div className="text-slate-400">Breadth Divergence Z</div>
+              <div className="text-slate-400"><MetricTip term="BREADTH DIVERGENCE">Breadth Divergence Z</MetricTip></div>
               <div className="text-base font-bold text-cyan-300 mt-0.5">{fmtSigned(ms.breadth_divergence_z, 2, "σ")}</div>
+              <div className="text-[10px] text-slate-500">Cap vs equal-weight gap</div>
             </div>
             <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
-              <div className="text-slate-400">VP Thrust Z (Trigger &lt;-2.0)</div>
+              <div className="text-slate-400"><MetricTip term="VP THRUST">VP Thrust Z (&lt;-2.0)</MetricTip></div>
               <div className={`text-base font-bold mt-0.5 ${ms.vp_thrust_z < -2.0 ? "text-emerald-400" : "text-white"}`}>
                 {fmtSigned(ms.vp_thrust_z, 2, "σ")}
               </div>
               <div className="text-[10px] text-slate-500">{ms.vp_thrust_alert}</div>
             </div>
             <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
-              <div className="text-slate-400">VP Autocorr (&gt;0.45 Capit.)</div>
+              <div className="text-slate-400"><MetricTip term="VP AUTOCORRELATION">VP Autocorr (&gt;0.45)</MetricTip></div>
               <div className={`text-base font-bold mt-0.5 ${ms.vp_autocorrelation > 0.45 ? "text-amber-300" : "text-white"}`}>
                 {Number(ms.vp_autocorrelation ?? 0).toFixed(3)}
               </div>
@@ -591,14 +701,15 @@ export default function VPRadarPage() {
             <div>
               <h2 className="text-base font-mono font-bold text-slate-100 flex items-center gap-2">
                 <GitCompare className="h-4 w-4 text-indigo-400" />
-                4. VP ANALOG: DYNAMIC TIME WARPING (2000–PRESENT HISTORICAL REGIME MATCHING)
+                <span>4. VP ANALOG: <MetricTip term="DTW">DYNAMIC TIME WARPING (DTW)</MetricTip> (2000–PRESENT)</span>
               </h2>
-              <p className="text-xs text-slate-400 font-mono">
-                Banded DTW sequence alignment of trailing 30D SPY trajectory ({dtw.today_start_date} to {dtw.today_end_date}) vs 2000–Present history.
+              <p className="text-xs text-slate-300 font-sans mt-1 flex items-center gap-1.5">
+                <Info className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                <span>{guides.dtw_analogs}</span>
               </p>
             </div>
-            <span className="text-xs font-mono px-2.5 py-1 rounded bg-indigo-950/70 border border-indigo-700 text-indigo-300">
-              Median +1M Fwd Return: <strong>{fmtSigned(dtw.base_rate_summary?.median_fwd_1m_pct, 2, "%")}</strong> ({dtw.base_rate_summary?.bias})
+            <span className="text-xs font-mono px-2.5 py-1 rounded bg-indigo-950/70 border border-indigo-700 text-indigo-300 shrink-0">
+              <MetricTip term="BASE RATE RETURN">Median +1M Return</MetricTip>: <strong>{fmtSigned(dtw.base_rate_summary?.median_fwd_1m_pct, 2, "%")}</strong> ({dtw.base_rate_summary?.bias})
             </span>
           </div>
 
@@ -612,7 +723,7 @@ export default function VPRadarPage() {
                   <Tooltip contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", fontSize: 11 }} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
                   <ReferenceLine y={0} stroke="#334155" />
-                  <Line type="monotone" dataKey="today_pct" name="Today (SPY 30D)" stroke="#22d3ee" dot={false} strokeWidth={3} />
+                  <Line type="monotone" dataKey="today_pct" name={`Today (${dtw.today_start_date}..)`} stroke="#22d3ee" dot={false} strokeWidth={3} />
                   <Line type="monotone" dataKey="analog_1_pct" name="Analog #1" stroke="#10b981" dot={false} strokeDasharray="4 4" strokeWidth={1.8} />
                   <Line type="monotone" dataKey="analog_2_pct" name="Analog #2" stroke="#f59e0b" dot={false} strokeDasharray="4 4" strokeWidth={1.8} />
                   <Line type="monotone" dataKey="analog_3_pct" name="Analog #3" stroke="#a855f7" dot={false} strokeDasharray="4 4" strokeWidth={1.8} />
@@ -672,14 +783,15 @@ export default function VPRadarPage() {
             <div>
               <h2 className="text-base font-mono font-bold text-slate-100 flex items-center gap-2">
                 <Layers className="h-4 w-4 text-amber-400" />
-                5. CAPITAL CYCLE 3.0 VS. CROWDING SCORE (11 GICS SECTORS — SEC EDGAR XBRL)
+                <span>5. <MetricTip term="CAPITAL CYCLE 3.0">CAPITAL CYCLE 3.0</MetricTip> VS. <MetricTip term="CROWDING SCORE">CROWDING SCORE</MetricTip> (11 GICS SECTORS)</span>
               </h2>
-              <p className="text-xs text-slate-400 font-mono">
-                High Capital Scarcity (low (Capex+R&amp;D)/Assets + positive Marginal ROIC) paired with Middle-Way Crowding (30–70) defines VP&apos;s asymmetric sweet spot.
+              <p className="text-xs text-slate-300 font-sans mt-1 flex items-center gap-1.5">
+                <Info className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                <span>{guides.capital_cycle}</span>
               </p>
             </div>
-            <span className="px-2.5 py-1 rounded bg-emerald-950/70 border border-emerald-700 text-emerald-300 font-mono text-xs">
-              Sweet Spot Highlighted: Scarcity &ge;55 &amp; Crowding 30–70
+            <span className="px-2.5 py-1 rounded bg-emerald-950/70 border border-emerald-700 text-emerald-300 font-mono text-xs shrink-0">
+              <MetricTip term="MIDDLE WAY">Sweet Spot: Scarcity &ge;55 &amp; Crowding 30–70</MetricTip>
             </span>
           </div>
 
@@ -748,11 +860,11 @@ export default function VPRadarPage() {
                 <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
                   <tr>
                     <th className="py-2 px-3">Sector (ETF)</th>
-                    <th className="py-2 px-3">(Capex+R&amp;D)/Ast</th>
-                    <th className="py-2 px-3">D&amp;A/Ast</th>
-                    <th className="py-2 px-3">Marg. ROIC</th>
-                    <th className="py-2 px-3">Scarcity</th>
-                    <th className="py-2 px-3">Crowding</th>
+                    <th className="py-2 px-3"><MetricTip term="CAPEX+R&D/ASSETS">(Capex+R&amp;D)/Ast</MetricTip></th>
+                    <th className="py-2 px-3"><MetricTip term="D&A/ASSETS">D&amp;A/Ast</MetricTip></th>
+                    <th className="py-2 px-3"><MetricTip term="MARGINAL ROIC">Marg. ROIC</MetricTip></th>
+                    <th className="py-2 px-3"><MetricTip term="CAPITAL SCARCITY">Scarcity</MetricTip></th>
+                    <th className="py-2 px-3"><MetricTip term="CROWDING SCORE">Crowding</MetricTip></th>
                     <th className="py-2 px-3">VP Setup</th>
                   </tr>
                 </thead>
@@ -795,6 +907,36 @@ export default function VPRadarPage() {
               </table>
             </div>
           </div>
+        </section>
+      )}
+
+      {/* 6. 5-TIER DB PERSISTENCE TELEMETRY FOOTER */}
+      {data && (
+        <section className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800/80 font-mono text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-slate-400">
+              <Database className="h-3.5 w-3.5 text-cyan-400" />
+              <span>5-Tier Postgres Cache Architecture (Immutable 2000–2025 SPY Archive, Seasonal SEC EDGAR 14–30d, BIS/OECD 7–14d, FRED Tiered)</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowDbTiers((v) => !v)}
+              className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1"
+            >
+              <span>{showDbTiers ? "Hide" : "Show"} Tier Telemetry</span>
+              {showDbTiers ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
+          </div>
+          {showDbTiers && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-3 mt-2 border-t border-slate-800/70">
+              {Object.entries(dbTiers).map(([k, v]) => (
+                <div key={k} className="p-2 rounded bg-slate-900/70 border border-slate-800">
+                  <div className="text-[10px] text-slate-500 uppercase">{k}</div>
+                  <div className="text-cyan-300 font-semibold mt-0.5">{String(v)}</div>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
     </div>

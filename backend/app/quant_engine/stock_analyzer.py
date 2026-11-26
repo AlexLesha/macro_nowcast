@@ -15,6 +15,7 @@ import re
 import json
 import time
 import logging
+import threading
 from datetime import datetime, timezone
 import httpx
 import numpy as np
@@ -236,10 +237,11 @@ class SingleStockXRayEngine:
     """Evaluates any stock ticker across Sector-Aware Accounting, Live EPS Revisions, Cash Conversion & Alpha/Beta OLS."""
 
     _CIK_MAP_CACHE: Dict[str, str] = {}
+    _CIK_RESOLVE_LOCK = threading.Lock()
 
     @classmethod
     def resolve_cik(cls, ticker: str) -> Optional[str]:
-        """Resolves ticker to 10-digit zero-padded CIK string with DB persistence & memory caching (OPT-3)."""
+        """Resolves ticker to 10-digit zero-padded CIK string with DB persistence & thread-safe memory caching (OPT-3)."""
         clean_t = ticker.strip().upper()
         if clean_t in cls._CIK_MAP_CACHE:
             return cls._CIK_MAP_CACHE[clean_t]
@@ -254,26 +256,29 @@ class SingleStockXRayEngine:
         except Exception:
             pass
 
-        # 2. Query SEC EDGAR company_tickers.json on cold miss
-        try:
-            with httpx.Client(headers=SEC_EDGAR_HEADERS, timeout=8.0) as client:
-                r_map = client.get("https://www.sec.gov/files/company_tickers.json")
-                if r_map.status_code == 200:
-                    for _, item in r_map.json().items():
-                        t_sym = str(item.get("ticker", "")).upper()
-                        cik_str = str(item.get("cik_str", "")).zfill(10)
-                        if t_sym:
-                            cls._CIK_MAP_CACHE[t_sym] = cik_str
-                    # Persist resolved CIK into DB
-                    if clean_t in cls._CIK_MAP_CACHE:
-                        resolved_cik = cls._CIK_MAP_CACHE[clean_t]
-                        try:
-                            from app.db.stock_compressed_store import StockCompressedStore
-                            StockCompressedStore.save_sec_metadata(clean_t, resolved_cik, "")
-                        except Exception:
-                            pass
-        except Exception as e:
-            logger.warning(f"Error resolving CIK for {clean_t}: {e}")
+        # 2. Thread-safe double-checked query to SEC EDGAR company_tickers.json on cold miss
+        with cls._CIK_RESOLVE_LOCK:
+            if clean_t in cls._CIK_MAP_CACHE:
+                return cls._CIK_MAP_CACHE[clean_t]
+            try:
+                with httpx.Client(headers=SEC_EDGAR_HEADERS, timeout=8.0) as client:
+                    r_map = client.get("https://www.sec.gov/files/company_tickers.json")
+                    if r_map.status_code == 200:
+                        for _, item in r_map.json().items():
+                            t_sym = str(item.get("ticker", "")).upper()
+                            cik_str = str(item.get("cik_str", "")).zfill(10)
+                            if t_sym:
+                                cls._CIK_MAP_CACHE[t_sym] = cik_str
+                        # Persist resolved CIK into DB
+                        if clean_t in cls._CIK_MAP_CACHE:
+                            resolved_cik = cls._CIK_MAP_CACHE[clean_t]
+                            try:
+                                from app.db.stock_compressed_store import StockCompressedStore
+                                StockCompressedStore.save_sec_metadata(clean_t, resolved_cik, "")
+                            except Exception:
+                                pass
+            except Exception as e:
+                logger.warning(f"Error resolving CIK for {clean_t}: {e}")
         return cls._CIK_MAP_CACHE.get(clean_t)
 
     @classmethod
