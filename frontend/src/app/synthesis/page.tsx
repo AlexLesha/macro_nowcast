@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   Scale,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   Activity,
   Layers,
   Sparkles,
+  Radar,
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 
@@ -138,17 +140,25 @@ export default function FrameworkSynthesisPage() {
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [lastUpdated, setLastUpdated] = useState<string>("");
+  const [vpData, setVpData] = useState<any>(null);
 
   const fetchSynthesisData = async (force: boolean = false) => {
     setIsLoading(true);
     try {
-      const res = await fetch(getApiUrl(`/api/v1/synthesis/dashboard${force ? "?force=true" : ""}`), { cache: "no-store" });
-      if (res.ok) {
-        const json = await res.json();
+      const [res, vpRes] = await Promise.allSettled([
+        fetch(getApiUrl(`/api/v1/synthesis/dashboard${force ? "?force=true" : ""}`), { cache: "no-store" }),
+        fetch(getApiUrl("/api/v1/vp-radar/snapshot"), { cache: "no-store" }),
+      ]);
+      if (res.status === "fulfilled" && res.value.ok) {
+        const json = await res.value.json();
         setData(json);
         setLastUpdated(new Date().toLocaleTimeString());
       } else {
         console.warn("Synthesis endpoint returned non-200. Retaining current view.");
+      }
+      if (vpRes.status === "fulfilled" && vpRes.value.ok) {
+        const vpJson = await vpRes.value.json();
+        if (vpJson?.macro_risk) setVpData(vpJson);
       }
     } catch (err) {
       console.warn("Synthesis live fetch error:", err);
@@ -208,6 +218,47 @@ export default function FrameworkSynthesisPage() {
           </button>
         </div>
       </div>
+
+      {/* VP MACRO RISK CROSS-CHECK CARD */}
+      {vpData?.macro_risk && (() => {
+        const vpScore = Number(vpData.macro_risk.score ?? 50);
+        const vpRegime = String(vpData.macro_risk.regime || "NEUTRAL");
+        const activeRegimeStr = String(
+          frameworks.find((f: any) => f.id === "dd")?.statedRegime ||
+          frameworks[0]?.statedRegime ||
+          "MACRO"
+        ).toUpperCase();
+        const isBullFramework = activeRegimeStr.includes("GOLDILOCKS") || activeRegimeStr.includes("REFLATION") || activeRegimeStr.includes("QUAD 1") || activeRegimeStr.includes("QUAD 2");
+        const isBearFramework = activeRegimeStr.includes("DEFLATION") || activeRegimeStr.includes("INFLATION") || activeRegimeStr.includes("STAGFLATION") || activeRegimeStr.includes("QUAD 3") || activeRegimeStr.includes("QUAD 4");
+        const diverged = (isBullFramework && vpScore < 60) || (isBearFramework && vpScore >= 60);
+        return (
+          <div className="p-4 rounded-2xl bg-[#0c121e] border border-cyan-800/50 flex flex-col md:flex-row md:items-center justify-between gap-3 font-mono text-xs shadow-lg">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Radar className="h-4 w-4 text-cyan-400" />
+                <span className="text-cyan-400 font-bold uppercase">VP Macro Risk Cross-Check:</span>
+                <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-white font-bold">
+                  {vpScore.toFixed(1)} / 100 ({vpRegime.replace("_", " ")})
+                </span>
+                <span className={`px-2 py-0.5 rounded border font-bold ${diverged ? "bg-amber-950/70 border-amber-700 text-amber-300" : "bg-emerald-950/70 border-emerald-700 text-emerald-300"}`}>
+                  {diverged ? "DIVERGENCE DETECTED" : "CROSS-FRAMEWORK ALIGNED"}
+                </span>
+              </div>
+              <p className="text-slate-400">
+                42Macro / Hedgeye shows <strong className="text-slate-200">{activeRegimeStr}</strong> • VP Macro Risk sits at <strong className="text-cyan-300">{vpScore.toFixed(1)}</strong>{" "}
+                (Growth LEI Diffusion: {vpData.lei_diffusion?.growth_diffusion_pct}% • BCFI Easing: {vpData.liquidity?.bcfi?.bcfi_easing_pct}%
+                {vpData.breadth_squeeze?.narrow_breadth_warning ? " • Narrow Breadth Warning Active" : ""}).
+              </p>
+            </div>
+            <Link
+              href="/vp-radar"
+              className="shrink-0 px-3 py-1.5 rounded-lg bg-cyan-950/80 border border-cyan-700 text-cyan-300 hover:border-cyan-500 transition font-semibold"
+            >
+              Open VP Radar &rarr;
+            </Link>
+          </div>
+        );
+      })()}
 
       {/* 4-COLUMN COMPARISON MATRIX */}
       {isLoading && !data ? (

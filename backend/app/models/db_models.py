@@ -566,3 +566,47 @@ class BuybackSyncState(Base):
             "source": self.source,
         }
 
+
+class VPRadarSnapshot(Base):
+    """Variant Perception (VP) macro regime, liquidity, LPPL bubble/crash, DTW & capital cycle snapshots."""
+    __tablename__ = "vp_radar_snapshots"
+
+    id = Column(String(32), primary_key=True)  # "LATEST" or "YYYY-MM-DD"
+    as_of_date = Column(Date, index=True, nullable=False)
+    macro_risk_score = Column(Float, nullable=False)       # 0-100
+    macro_risk_regime = Column(String(32), nullable=False) # "RISK_ON" | "NEUTRAL" | "RISK_OFF"
+    lei_growth_diffusion = Column(Float, nullable=False)   # 0-100%
+    lei_inflation_diffusion = Column(Float, nullable=False)# 0-100%
+    excess_liquidity_z = Column(Float, nullable=False)
+    bcfi_easing_pct = Column(Float, nullable=False)        # 0-100% G20 central banks easing
+    mehrling_multiplier = Column(Float, nullable=False)    # Monetary margin of safety Z-score
+    breadth_divergence_z = Column(Float, nullable=False)   # RSP/SPY & A/D divergence
+    vp_thrust_z = Column(Float, nullable=False)            # Notional up/down volume thrust
+    vp_autocorrelation = Column(Float, nullable=False)     # 5D rolling corr(1W_ret, 1Y_ret)
+    payload_json = Column(Text, nullable=False)            # Full dynamic JSON (LPPL, DTW, Sectors, Crowd)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    def to_dict(self) -> Dict[str, Any]:
+        import json as _json
+        payload = {}
+        try:
+            payload = _json.loads(self.payload_json) if self.payload_json else {}
+        except Exception:
+            payload = {}
+        return {
+            "id": self.id,
+            "as_of_date": self.as_of_date.isoformat() if self.as_of_date else None,
+            "macro_risk_score": self.macro_risk_score,
+            "macro_risk_regime": self.macro_risk_regime,
+            "lei_growth_diffusion": self.lei_growth_diffusion,
+            "lei_inflation_diffusion": self.lei_inflation_diffusion,
+            "excess_liquidity_z": self.excess_liquidity_z,
+            "bcfi_easing_pct": self.bcfi_easing_pct,
+            "mehrling_multiplier": self.mehrling_multiplier,
+            "breadth_divergence_z": self.breadth_divergence_z,
+            "vp_thrust_z": self.vp_thrust_z,
+            "vp_autocorrelation": self.vp_autocorrelation,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "payload": payload,
+        }
+

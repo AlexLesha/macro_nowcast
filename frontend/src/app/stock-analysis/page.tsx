@@ -37,6 +37,7 @@ export default function SingleStockAnalysisPage() {
   const [activeRegimeName, setActiveRegimeName] = useState<string>("STAGFLATION");
   const [simShiftPct, setSimShiftPct] = useState<number>(0);
   const [dossierMode, setDossierMode] = useState<1 | 2>(1);
+  const [vpOverlay, setVpOverlay] = useState<any>(null);
 
   useEffect(() => {
     fetch(getApiUrl("/api/v1/executive-summary"), { cache: "no-store" })
@@ -58,6 +59,14 @@ export default function SingleStockAnalysisPage() {
     const cleanSym = symbol.trim().toUpperCase();
     if (!cleanSym) return;
     setErrorDetails(null);
+    setVpOverlay(null);
+
+    fetch(getApiUrl(`/api/v1/vp-radar/stock-overlay/${cleanSym}`), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((ov) => {
+        if (ov && ov.ticker === cleanSym) setVpOverlay(ov);
+      })
+      .catch(() => { });
 
     if (!data || forceFresh) {
       setLoading(true);
@@ -505,6 +514,46 @@ export default function SingleStockAnalysisPage() {
                   </span>
                 </div>
               </div>
+
+              {/* Line 4: Variant Perception Capital Cycle 3.0 & Crowding Overlay */}
+              {vpOverlay && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-1.5 text-slate-300">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="px-2 py-0.5 rounded bg-cyan-950/60 border border-cyan-700/60 text-cyan-300 font-bold">
+                      VP CAPITAL CYCLE: {String(vpOverlay.capital_cycle_regime || "BALANCED").replace("_", " ")}
+                    </span>
+                    <span>
+                      (Capex+R&amp;D)/Assets: <strong className="text-white">{vpOverlay.capex_rd_to_assets_pct}%</strong>
+                    </span>
+                    <span>&bull;</span>
+                    <span>
+                      D&amp;A/Assets: <strong className="text-slate-200">{vpOverlay.da_to_assets_pct}%</strong>
+                    </span>
+                    <span>&bull;</span>
+                    <span>
+                      Marginal ROIC: <strong className={Number(vpOverlay.marginal_roic_pct) >= 0 ? "text-emerald-400" : "text-rose-400"}>{vpOverlay.marginal_roic_pct}%</strong>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded border font-bold ${
+                        Number(vpOverlay.crowding_score) > 80
+                          ? "bg-rose-950/60 border-rose-600 text-rose-300"
+                          : Number(vpOverlay.crowding_score) >= 30
+                            ? "bg-emerald-950/60 border-emerald-600 text-emerald-300"
+                            : "bg-amber-950/60 border-amber-600 text-amber-300"
+                      }`}
+                    >
+                      VP CROWDING: {vpOverlay.crowding_score}/100 ({String(vpOverlay.crowding_label || "").replace("_", " ")})
+                    </span>
+                    {vpOverlay.lppl_signal && vpOverlay.lppl_signal !== "NONE" && (
+                      <span className="px-2 py-0.5 rounded bg-rose-950/70 border border-rose-600 text-rose-300 font-bold">
+                        LPPL: {vpOverlay.lppl_signal} ({vpOverlay.lppl_tc_days}d)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </section>

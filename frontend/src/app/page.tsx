@@ -20,6 +20,7 @@ import {
   ChevronRight,
   BarChart3,
   Scale,
+  Radar,
 } from "lucide-react";
 import { IntelligenceFeed } from "@/components/IntelligenceFeed";
 import { MacroNowcastCard } from "@/components/MacroNowcastCard";
@@ -32,6 +33,7 @@ export default function UnifiedNowcastDashboard() {
   const [liquidity, setLiquidity] = useState<any>(null);
   const [deltas, setDeltas] = useState<any[]>([]);
   const [execData, setExecData] = useState<any>(null);
+  const [vpRadar, setVpRadar] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isSyncingHoldings, setIsSyncingHoldings] = useState(false);
 
@@ -53,12 +55,13 @@ export default function UnifiedNowcastDashboard() {
 
   const fetchDashboardData = async (force: boolean = false) => {
     try {
-      const [regimeRes, quantRes, liqRes, deltasRes, execRes] = await Promise.allSettled([
+      const [regimeRes, quantRes, liqRes, deltasRes, execRes, vpRes] = await Promise.allSettled([
         fetch(getApiUrl("/api/regime/current")),
         fetch(getApiUrl("/api/quant/signals?ticker=SPY")),
         fetch(getApiUrl("/api/liquidity/us-net")),
         fetch(getApiUrl("/api/intelligence/deltas")),
         fetch(getApiUrl(`/api/v1/executive-summary${force ? "?force=true" : ""}`)),
+        fetch(getApiUrl("/api/v1/vp-radar/snapshot")),
       ]);
 
       if (regimeRes.status === "fulfilled" && regimeRes.value.ok) {
@@ -75,6 +78,10 @@ export default function UnifiedNowcastDashboard() {
       }
       if (execRes.status === "fulfilled" && execRes.value.ok) {
         setExecData(await execRes.value.json());
+      }
+      if (vpRes.status === "fulfilled" && vpRes.value.ok) {
+        const vpJson = await vpRes.value.json();
+        if (vpJson?.macro_risk) setVpRadar(vpJson);
       }
     } catch (err) {
       console.error("Dashboard fetch error:", err);
@@ -311,6 +318,37 @@ export default function UnifiedNowcastDashboard() {
             </div>
           </div>
         </div>
+
+        {/* VP MACRO RISK CROSS-CHECK PILL STRIP */}
+        {vpRadar?.macro_risk && (
+          <div className="relative z-10 mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+            <div className="flex flex-wrap items-center gap-2.5 text-slate-300">
+              <span className="flex items-center gap-1.5 text-cyan-400 font-bold">
+                <Radar className="h-3.5 w-3.5" />
+                VP REGIME CROSS-CHECK:
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-bold text-white">
+                Macro Risk {Number(vpRadar.macro_risk.score).toFixed(1)}/100 ({String(vpRadar.macro_risk.regime).replace("_", " ")})
+              </span>
+              <span>
+                Mehrling: <strong className="text-cyan-300">{vpRadar.liquidity?.mehrling_multiplier}σ</strong>
+              </span>
+              <span>&bull;</span>
+              <span>
+                BIS BCFI: <strong className="text-emerald-300">{vpRadar.liquidity?.bcfi?.bcfi_easing_pct}% Easing</strong>
+              </span>
+              {vpRadar.breadth_squeeze?.narrow_breadth_warning && (
+                <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-700 text-amber-300 font-bold">
+                  NARROW BREADTH ALERT
+                </span>
+              )}
+            </div>
+            <Link href="/vp-radar" className="text-cyan-400 hover:text-cyan-300 font-semibold flex items-center gap-1">
+              <span>Inspect VP Radar</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        )}
       </div>
 
       {/* 2. LIVE ALLOCATION SHOWDOWN (KISS vs. 3FOURTEEN RAA vs. KSPY OPTION OVERLAY) */}

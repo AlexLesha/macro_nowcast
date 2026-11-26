@@ -2020,6 +2020,77 @@ async def trigger_buybacks_refresh(
     })
 
 
+# ------------------------------------------------------------------
+# Variant Perception (VP) Analytic Framework (/vp-radar)
+# ------------------------------------------------------------------
+@api_router.get("/v1/vp-radar/snapshot")
+async def get_vp_radar_snapshot():
+    """
+    Returns cached VPRadarSnapshot (<50ms). If DB snapshot is empty,
+    triggers non-blocking background computation and returns status='warming'.
+    """
+    import asyncio
+    try:
+        from app.quant_engine.vp_engine import (
+            VPEngine,
+            refresh_vp_radar_async,
+            is_vp_refresh_running,
+        )
+    except ImportError:
+        from backend.app.quant_engine.vp_engine import (
+            VPEngine,
+            refresh_vp_radar_async,
+            is_vp_refresh_running,
+        )
+
+    snap = await asyncio.to_thread(VPEngine.get_cached_snapshot)
+    if snap:
+        return _sanitize_floats(snap)
+
+    if not is_vp_refresh_running():
+        asyncio.create_task(refresh_vp_radar_async())
+    return {
+        "status": "warming",
+        "refreshing": True,
+        "message": "Computing live Variant Perception framework (PLUS LEIs, LPPL, DTW & Capital Cycle 3.0)...",
+    }
+
+
+@api_router.get("/v1/vp-radar/stock-overlay/{ticker}")
+async def get_vp_stock_overlay(ticker: str):
+    """Returns live Capital Cycle 3.0, Crowding Score (0-100), and LPPL signal for a single stock."""
+    import asyncio
+    try:
+        from app.quant_engine.vp_engine import VPEngine
+    except ImportError:
+        from backend.app.quant_engine.vp_engine import VPEngine
+
+    res = await asyncio.to_thread(VPEngine.compute_stock_overlay, ticker)
+    return _sanitize_floats(res)
+
+
+@api_router.post("/v1/vp-radar/refresh")
+async def trigger_vp_radar_refresh():
+    """Starts non-blocking Variant Perception background computation in asyncio.to_thread."""
+    import asyncio
+    try:
+        from app.quant_engine.vp_engine import (
+            refresh_vp_radar_async,
+            is_vp_refresh_running,
+        )
+    except ImportError:
+        from backend.app.quant_engine.vp_engine import (
+            refresh_vp_radar_async,
+            is_vp_refresh_running,
+        )
+
+    if is_vp_refresh_running():
+        return {"status": "already_running", "refreshing": True}
+
+    asyncio.create_task(refresh_vp_radar_async())
+    return {"status": "started", "refreshing": True}
+
+
 
 
 
