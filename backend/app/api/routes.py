@@ -2093,6 +2093,55 @@ async def trigger_vp_radar_refresh(
     return {"status": "started", "refreshing": True, "force_slow": force_slow}
 
 
+# ------------------------------------------------------------------
+# Granular Labor Cycle Waterfall & 75/25 Service-Weighted PMI
+# ------------------------------------------------------------------
+@api_router.get("/v1/macro/labor-pmi")
+@api_router.get("/macro/labor-pmi")
+async def get_macro_labor_pmi(
+    force: bool = Query(False, description="Force rebuild bypassing DB master TTL")
+):
+    """Returns 3-Stage Labor Cycle Waterfall & 75/25 Service-Weighted PMI payload."""
+    import asyncio
+    try:
+        from app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
+    except ImportError:
+        from backend.app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
+
+    if not force:
+        cached = await asyncio.to_thread(LaborAndPMIEngine.get_cached_payload)
+        if cached:
+            return _sanitize_floats(cached)
+
+    payload = await asyncio.to_thread(LaborAndPMIEngine.build_labor_pmi_payload, force)
+    return _sanitize_floats(payload)
+
+
+@api_router.post("/v1/macro/labor-pmi/refresh")
+@api_router.post("/macro/labor-pmi/refresh")
+async def trigger_macro_labor_pmi_refresh(
+    force: bool = Query(True, description="Force live FRED reload of monthly/weekly Labor & PMI tiers")
+):
+    """Triggers non-blocking Labor & PMI rebuild inside asyncio.to_thread."""
+    import asyncio
+    try:
+        from app.quant_engine.labor_pmi_engine import (
+            refresh_labor_pmi_async,
+            is_labor_pmi_refresh_running,
+        )
+    except ImportError:
+        from backend.app.quant_engine.labor_pmi_engine import (
+            refresh_labor_pmi_async,
+            is_labor_pmi_refresh_running,
+        )
+
+    if is_labor_pmi_refresh_running():
+        return {"status": "already_running", "refreshing": True}
+
+    asyncio.create_task(refresh_labor_pmi_async(force=force))
+    return {"status": "started", "refreshing": True, "force": force}
+
+
 
 
 

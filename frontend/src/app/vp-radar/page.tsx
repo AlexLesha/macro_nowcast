@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { LaborPmiScorecard } from "@/components/LaborPmiScorecard";
 
 const REGIME_COLORS: Record<string, string> = {
   RISK_ON: "text-emerald-400 bg-emerald-950/70 border-emerald-700",
@@ -483,6 +484,9 @@ export default function VPRadarPage() {
           )}
         </section>
       )}
+
+      {/* 1B. GRANULAR LABOR CYCLE WATERFALL & 75/25 SERVICE-WEIGHTED PMI */}
+      <LaborPmiScorecard titlePrefix="1B." />
 
       {/* 2. REAL-TIME LPPL BUBBLE & CRASH CLIMAX SCANNER */}
       {data && (

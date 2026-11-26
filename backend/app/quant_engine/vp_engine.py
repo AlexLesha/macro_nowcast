@@ -2001,6 +2001,15 @@ class VPEngine:
             "tier_4_market_ohlcv_15m": ohlcv_tier,
         }
 
+        try:
+            try:
+                from app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
+            except ImportError:
+                from backend.app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
+            labor_pmi_summary = LaborAndPMIEngine.get_summary_for_global_state()
+        except Exception:
+            labor_pmi_summary = {}
+
         elapsed_sec = round(time.perf_counter() - t0, 2)
         payload = _sanitize_floats({
             "status": "ok",
@@ -2008,6 +2017,7 @@ class VPEngine:
             "as_of_utc": datetime.now(timezone.utc).isoformat(),
             "compute_time_sec": elapsed_sec,
             "global_macro_context": global_context,
+            "labor_and_pmi": labor_pmi_summary,
             "plain_english_guides": plain_guides,
             "db_cache_tiers": db_cache_tiers,
             "macro_risk": macro_and_liq["macro_risk"],

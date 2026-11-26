@@ -296,6 +296,7 @@ class GlobalMacroStateManager:
                     "is_structural_pin": opex_cal.get("is_structural_pin", True),
                 },
                 "variant_perception": _vp_summary_safe(),
+                "labor_and_pmi": _labor_pmi_summary_safe(),
                 "_cache_tier": "live_computed",
                 "_cache_age_sec": 0.0,
             }
@@ -382,5 +383,17 @@ def _vp_summary_safe() -> Dict[str, Any]:
         except ImportError:
             from backend.app.quant_engine.vp_engine import VPEngine
         return VPEngine.get_vp_summary_for_global_state()
+    except Exception:
+        return {}
+
+
+def _labor_pmi_summary_safe() -> Dict[str, Any]:
+    """Reads latest persisted Labor Cycle Waterfall & 75/25 PMI snapshot from DB (<5ms)."""
+    try:
+        try:
+            from app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
+        except ImportError:
+            from backend.app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
+        return LaborAndPMIEngine.get_summary_for_global_state()
     except Exception:
         return {}

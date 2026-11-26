@@ -12,6 +12,18 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+
+def _get_labor_pmi_cached_summary() -> Dict[str, Any]:
+    """DB-only (<5ms) lookup of cached Labor Waterfall & 75/25 PMI summary."""
+    try:
+        try:
+            from app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
+        except ImportError:
+            from backend.app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
+        return LaborAndPMIEngine.get_summary_for_global_state() or {}
+    except Exception:
+        return {}
+
 # ==============================================================================
 # 1. GROWTH NOWCAST ENGINE
 # ==============================================================================
@@ -154,6 +166,24 @@ def compute_growth_nowcast(
     drawdown_pct = round(((current_level - peak_level) / peak_level) * 100.0, 2)
     housing_alert_active = drawdown_pct <= -5.0
 
+    lp = _get_labor_pmi_cached_summary()
+    forward_pmi_labor_lead = None
+    if lp:
+        forward_pmi_labor_lead = {
+            "composite_pmi_equiv": lp.get("composite_pmi_equiv"),
+            "services_pmi_equiv": lp.get("services_pmi_equiv"),
+            "mfg_pmi_equiv": lp.get("mfg_pmi_equiv"),
+            "pmi_regime": lp.get("pmi_regime"),
+            "mfg_orders_minus_inventories": lp.get("mfg_orders_minus_inventories"),
+            "core_capex_orders_yoy_pct": lp.get("core_capex_orders_yoy_pct"),
+            "labor_leading_score": lp.get("labor_leading_score"),
+            "labor_cycle_regime": lp.get("labor_cycle_regime"),
+            "beveridge_vu_ratio": lp.get("beveridge_vu_ratio"),
+            "ccsa_icsa_ratio": lp.get("ccsa_icsa_ratio"),
+            "sahm_rule": lp.get("sahm_rule"),
+            "unrate_pct": lp.get("unrate_pct"),
+        }
+
     return {
         "real_gdp_nowcast_annualized": real_gdp_nowcast,
         "gdp_nowcast_qoq_saar": real_gdp_nowcast,
@@ -203,6 +233,7 @@ def compute_growth_nowcast(
             "threshold_pct": -5.0,
             "status": "ALERT_TRIGGERED (HOUSING RECESSION)" if housing_alert_active else "NORMAL (HOUSING RESILIENT)",
         },
+        "forward_pmi_labor_lead": forward_pmi_labor_lead,
     }
 
 
@@ -336,6 +367,30 @@ def compute_inflation_nowcast(
             "sticky_services_pressure": supercore_labor_pressure,
             "goods_energy_pressure": round(oil_roc, 2),
         },
+        "forward_prices_paid_lead": _build_forward_prices_lead(),
+    }
+
+
+def _build_forward_prices_lead() -> Optional[Dict[str, Any]]:
+    lp = _get_labor_pmi_cached_summary()
+    if not lp:
+        return None
+    svc_pp = lp.get("services_prices_paid_raw")
+    svc_chg = lp.get("services_prices_paid_3m_chg") or 0.0
+    if svc_pp is not None and svc_pp >= 48.0 and svc_chg > 2.0:
+        sig = "RE_ACCELERATING"
+    elif svc_pp is not None and svc_pp >= 40.0:
+        sig = "ELEVATED_STICKY"
+    else:
+        sig = "COOLING"
+    return {
+        "services_prices_paid_raw": svc_pp,
+        "services_prices_paid_pmi": lp.get("services_prices_paid_pmi"),
+        "services_prices_paid_3m_chg": svc_chg,
+        "mfg_prices_paid_raw": lp.get("mfg_prices_paid_raw"),
+        "core_services_cpi_yoy_pct": lp.get("core_services_cpi_yoy_pct"),
+        "ahe_yoy_pct": lp.get("ahe_yoy_pct"),
+        "pipeline_pressure_signal": sig,
     }
 
 

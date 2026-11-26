@@ -978,6 +978,62 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "Real-Rate Yield Dominance + Credit Stress + Treasury T-Bill Share Trigger",
     explanation: "Probability that rising real yields or Treasury auction pressure force coordinated Fed/Treasury liquidity intervention.",
   },
+  "LABOR WATERFALL": {
+    formula: "0.50 × Stage 1 Leading (6–9M) + 0.35 × Stage 2 Turning Point (2–4M) + 0.15 × Stage 3 Lagging",
+    explanation: "Stratifies labor into leading flows (Quits, V/U, Hours, Temp Help), weekly turning points (Claims), and lagging confirmation (UNRATE, Sahm) so you catch inflection points 6 months early.",
+  },
+  "BEVERIDGE V/U": {
+    formula: "JOLTS Job Openings (JTSJOL) ÷ Total Unemployed Persons (UNEMPLOY)",
+    explanation: "Measures labor market tightness per job seeker. Above 1.0x = excess job openings; dropping below ~0.85x shifts cooling from fewer openings to rising layoffs.",
+  },
+  "JOLTS QUITS": {
+    formula: "Voluntary Quits as % of Total Employment (JTSQUR)",
+    explanation: "The purest worker-confidence gauge—people quit voluntarily when outside offers and wage growth are abundant. Leads wage inflation and payrolls by 6–9 months.",
+  },
+  "CCSA/ICSA": {
+    formula: "Continued Claims 4W MA (CCSA) ÷ Initial Claims 4W MA (ICSA)",
+    explanation: "Hiring-Freeze Duration Ratio. Low Initial Claims + rising CCSA/ICSA (>8.8x) exposes a 'No Hire, No Fire' bottleneck where laid-off workers struggle to find new roles.",
+  },
+  "TEMP HELP": {
+    formula: "Temporary Help Services Payrolls YoY % (TEMPHELPS)",
+    explanation: "Corporations cut flexible temp staffing 6–9 months before laying off full-time employees.",
+  },
+  "SAHM RULE": {
+    formula: "3M Moving Avg of U-3 Unemployment minus 12M Low of 3M Avg (SAHMREALTIME)",
+    explanation: "Historical recession trigger at ≥ +0.50 percentage points. Because it relies on U-3, it is a lagging confirmation signal—recessions are usually underway once it fires.",
+  },
+  "UNRATE LAGGING": {
+    formula: "Headline Civilian Unemployment Rate U-3 (UNRATE)",
+    explanation: "Explicitly a lagging economic indicator. Firms cut hours, temp staff, and job postings months before firing core staff and pushing U-3 higher.",
+  },
+  "PRIME-AGE EPOP": {
+    formula: "Employed Ages 25–54 ÷ Civilian Population Ages 25–54 (LNS12300060)",
+    explanation: "Best structural labor demand check because it strips out Baby Boomer retirement demographics and student noise.",
+  },
+  "U6-U3 SPREAD": {
+    formula: "Broad Underemployment Rate (U6RATE) − Headline Unemployment Rate (UNRATE)",
+    explanation: "Captures hidden margin slack—workers forced into part-time hours or discouraged from searching—before headline U-3 moves.",
+  },
+  "SERVICES PMI": {
+    formula: "75% Regional Fed Services Diffusion Surveys (Philly + NY + Dallas) + 25% Hard Real Services PCE Anchor",
+    explanation: "Weights Services at 75% (vs. 25% Manufacturing) to mirror ~86% US service-sector employment and avoid false recession calls from factory slumps alone.",
+  },
+  "ORDERS-INVENTORIES": {
+    formula: "Avg(Philly & NY Mfg New Orders Diffusion − Inventories Diffusion)",
+    explanation: "Leading cyclical earnings canary (3–6M). Positive spreads (> +3) force factories to restock inventory; deep negatives (< -3) warn of destocking and industrial EPS cuts.",
+  },
+  "SERVICES PRICES PAID": {
+    formula: "NY Fed Business Leaders Services Prices Paid Diffusion Index (PPCDINA066MNFRBNY)",
+    explanation: "Direct 3–6 month lead on Core Services ex-Housing (Supercore) CPI. Readings above 50 warn of sticky non-housing inflation keeping the Fed hawkish.",
+  },
+  "CORE CAPEX ORDERS": {
+    formula: "Census Nondefense Capital Goods Orders ex-Aircraft YoY % (NEWORDER)",
+    explanation: "Hard dollar proxy for corporate equipment spending intentions—filters out volatile Boeing aircraft orders to track genuine business investment.",
+  },
+  "REAL SERVICES PCE": {
+    formula: "BEA Real Personal Consumption Expenditures: Services YoY % (PCESC96)",
+    explanation: "Hard inflation-adjusted consumer spending on services; anchors soft regional surveys against survey-bias head-fakes.",
+  },
 };
 
 export interface MetricTipProps {

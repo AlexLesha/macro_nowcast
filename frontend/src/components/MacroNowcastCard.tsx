@@ -61,6 +61,8 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
 
   const housingAlert = growth?.housing_recession_alert;
   const profitImpulse = growth?.kalecki_levy_profit_impulse;
+  const forwardLaborLead = growth?.forward_pmi_labor_lead;
+  const forwardPricesLead = inflation?.forward_prices_paid_lead;
   const promDecomp = inflation?.prometheus_decomposition;
   const primaryAnalog = sim?.primary_analog;
   const expectedReturns = sim?.similarity_weighted_expected_returns;
@@ -161,6 +163,18 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
               <p className="text-xs text-slate-400">{housingAlert.status}</p>
             </div>
           </div>
+
+          {forwardLaborLead && (
+            <div className="mt-3 p-2.5 rounded border border-cyan-900/60 bg-[#091220] text-xs font-mono flex flex-wrap items-center justify-between gap-2">
+              <span className="text-cyan-300 font-bold">FORWARD PMI &amp; LABOR LEAD</span>
+              <span className="text-slate-300">
+                Svc PMI: <strong className="text-emerald-400">{forwardLaborLead.services_pmi_equiv}</strong> &bull;{" "}
+                Orders−Inv: <strong className="text-amber-300">{forwardLaborLead.mfg_orders_minus_inventories > 0 ? "+" : ""}{forwardLaborLead.mfg_orders_minus_inventories}</strong> &bull;{" "}
+                Labor Lead: <strong className="text-cyan-300">{forwardLaborLead.labor_leading_score}/100</strong> &bull;{" "}
+                CCSA/ICSA: <strong className="text-slate-100">{forwardLaborLead.ccsa_icsa_ratio}x</strong>
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Inflation Card */}
@@ -241,6 +255,17 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
               <div style={{ width: "35%" }} className="bg-amber-500" title="Supply 35%" />
             </div>
           </div>
+
+          {forwardPricesLead && (
+            <div className="mt-3 p-2.5 rounded border border-rose-900/50 bg-[#120d1a] text-xs font-mono flex flex-wrap items-center justify-between gap-2">
+              <span className="text-rose-300 font-bold">SERVICES PRICES PAID LEAD (3–6M)</span>
+              <span className="text-slate-300">
+                NY Svc PP: <strong className="text-amber-300">{forwardPricesLead.services_prices_paid_raw}</strong>{" "}
+                ({forwardPricesLead.services_prices_paid_3m_chg > 0 ? "+" : ""}{forwardPricesLead.services_prices_paid_3m_chg} 3M) &bull;{" "}
+                Pipeline: <strong className="text-rose-300">{forwardPricesLead.pipeline_pressure_signal}</strong>
+              </span>
+            </div>
+          )}
         </div>
       </div>
 

@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { IntelligenceFeed } from "@/components/IntelligenceFeed";
 import { MacroNowcastCard } from "@/components/MacroNowcastCard";
+import { LaborPmiScorecard } from "@/components/LaborPmiScorecard";
 import { FcteHoldingsTable } from "@/components/FcteHoldingsTable";
 import { getApiUrl } from "@/lib/api";
 
@@ -531,6 +532,9 @@ export default function UnifiedNowcastDashboard() {
 
       {/* 3. CORE NOWCASTING & MODEL INTELLIGENCE */}
       <MacroNowcastCard />
+
+      {/* 3B. GRANULAR LABOR WATERFALL & SERVICE-WEIGHTED PMI */}
+      <LaborPmiScorecard />
 
       {/* 4. LATEST VERIFIED INTELLIGENCE FEED */}
       <div className="space-y-4">

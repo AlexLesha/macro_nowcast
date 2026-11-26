@@ -305,7 +305,15 @@ class RefreshPipelineOrchestrator:
                     logger.warning(f"ScenariosEngine refresh notice: {e}")
                     return None
 
-            with ThreadPoolExecutor(max_workers=4) as pool:
+            def _run_labor_pmi():
+                try:
+                    from app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
+                    return LaborAndPMIEngine.build_labor_pmi_payload(force_refresh=False)
+                except Exception as e:
+                    logger.warning(f"LaborAndPMIEngine refresh notice: {e}")
+                    return None
+
+            with ThreadPoolExecutor(max_workers=5) as pool:
                 gi_fut = pool.submit(_run_growth_inflation)
                 liq_fut = pool.submit(LiquidityEngine.build_complete_liquidity_payload, True)
                 ftm_fut = pool.submit(_run_42macro)
@@ -313,6 +321,7 @@ class RefreshPipelineOrchestrator:
                 opt_fut = pool.submit(_run_options)
                 grid_fut = pool.submit(_run_global_grid)
                 scen_fut = pool.submit(_run_scenarios)
+                lp_fut = pool.submit(_run_labor_pmi)
 
                 growth, inflation, quads = gi_fut.result()
                 liq_suite = liq_fut.result()
@@ -321,6 +330,7 @@ class RefreshPipelineOrchestrator:
                 opt_fut.result()
                 grid_fut.result()
                 scenarios_data = scen_fut.result()
+                lp_fut.result()
 
             current_quad = quads.get("current_quad", "Quad 3")
             us_liq = liq_suite.get("us_net_liquidity", {})
