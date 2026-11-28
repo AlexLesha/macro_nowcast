@@ -438,6 +438,12 @@ class RefreshPipelineOrchestrator:
             except Exception as alloc_err:
                 logger.warning(f"[Pipeline] LiquidityAllocationService sync notice: {alloc_err}")
 
+            try:
+                from app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+                CrossAssetAlphaEngine.build_payload(force_refresh=False, precomputed_gms=gms)
+            except Exception as ca_err:
+                logger.warning(f"[Pipeline] CrossAssetAlphaEngine sync notice: {ca_err}")
+
             return {
                 "us_monthly_quad": current_quad,
                 "grid_regime": grid_regime,

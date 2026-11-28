@@ -22,7 +22,7 @@ import httpx
 import yfinance as yf
 
 try:
-    from backend.app.config import fetch_fred_series_live, fetch_ohlcv_Slot_with_failover
+    from backend.app.config import settings, fetch_fred_series_live, fetch_ohlcv_Slot_with_failover
     from backend.app.db.stock_compressed_store import StockCompressedStore
 except ImportError:
     from app.config import settings, fetch_fred_series_live, fetch_ohlcv_Slot_with_failover
@@ -33,7 +33,10 @@ logger = logging.getLogger("macropulse.commodities_engine")
 # High-speed in-memory cache to guarantee sub-millisecond repeat hits
 _IN_MEMORY_COMMODITIES_CACHE: Optional[Dict[str, Any]] = None
 _LAST_CACHED_TS: float = 0.0
-MEMORY_CACHE_TTL: float = 300.0  # 5 minutes in-memory TTL
+MEMORY_CACHE_TTL: float = 600.0  # 10 minutes in-memory TTL
+_SLOW_COMMODITIES_CACHE_KEY = "commodities_slow_cftc_eia_v1"
+_SLOW_COMMODITIES_TTL_SEC = 7 * 86400  # 7 days for weekly CFTC COT & EIA inventory feeds
+_DASHBOARD_COMMODITIES_TTL_SEC = 7200  # 2 hours for fast master DB cache
 
 
 def _calc_flow_z_3m(close_s: pd.Series, vol_s: pd.Series) -> float:
@@ -376,58 +379,99 @@ def compute_global_liquidity_betas(net_liq_4w_roc_bn: float = -120.0) -> Dict[st
     }
 
 
+def _build_yf_metric_entry(
+    s: pd.Series,
+    o_s: Optional[pd.Series] = None,
+    s_v: Optional[pd.Series] = None,
+) -> Optional[Dict[str, Any]]:
+    s = s.dropna()
+    if len(s) < 20:
+        return None
+    curr_p = float(s.iloc[-1])
+    high_52 = float(s.max())
+    low_52 = float(s.min())
+    r52 = round(((curr_p - low_52) / max(1e-6, high_52 - low_52)) * 100.0, 1)
+    delta = s.diff()
+    gain = delta.clip(lower=0).rolling(14).mean()
+    loss = (-delta.clip(upper=0)).rolling(14).mean()
+    rs = gain / loss.replace(0, np.nan)
+    rsi_s = 100.0 - (100.0 / (1.0 + rs))
+    rsi = round(float(rsi_s.iloc[-1]), 1) if not rsi_s.dropna().empty else 50.0
+    sma_155 = round(float(s.tail(min(len(s), 155)).mean()), 2)
+    ema_21 = float(s.ewm(span=21, adjust=False).mean().iloc[-1])
+    ema_63 = float(s.ewm(span=63, adjust=False).mean().iloc[-1])
+    vams = 1 if (curr_p > ema_21 and ema_21 >= ema_63) else (-1 if (curr_p < ema_21 and ema_21 < ema_63) else 0)
+    o_clean = o_s.dropna() if o_s is not None else pd.Series(dtype=float)
+    v_clean = s_v.dropna() if s_v is not None else pd.Series(dtype=float)
+    fz = _calc_flow_z_3m(s, v_clean) if not v_clean.empty else 0.0
+    return {
+        "price": round(curr_p, 2),
+        "rsi_14d": rsi,
+        "range_52w_pct": r52,
+        "sma_155d": sma_155,
+        "vams_state": vams,
+        "flow_z_3m": fz,
+        "close_series": s,
+        "open_series": o_clean,
+        "volume_series": v_clean,
+    }
+
+
 class CommoditiesAndAlternativesEngine:
-    """Computes Structures #1, #2, and #3 using live institutional feeds with <15ms DB caching."""
+    """Computes Structures #1, #2, and #3 using live institutional feeds + multi-tier Postgres caching."""
 
     @staticmethod
     def _fetch_live_yf_metrics(tickers: List[str]) -> Dict[str, Dict[str, Any]]:
-        """Downloads daily bars from yfinance and computes live price, 14D RSI, 155D SMA, 52W Range %, Open/Close series, and 3M Flow Z."""
+        """Reuses BenchmarkETFCacheManager for overlapping ETFs and downloads only remaining tickers."""
         out: Dict[str, Dict[str, Any]] = {}
+        # Tickers needing Open/Volume (GLD session split & IBIT VWAP) still download directly; pure Close tickers hydrate from DB benchmark cache
+        open_vol_required = {"GLD", "IBIT"}
+        remaining_tickers: List[str] = []
         try:
-            raw = yf.download(tickers, period="1y", interval="1d", progress=False, auto_adjust=True)
+            try:
+                from app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
+            except ImportError:
+                from backend.app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
+            bench_closes = BenchmarkETFCacheManager.get_benchmark_closes()
+            if bench_closes is not None and not bench_closes.empty:
+                for tk in tickers:
+                    if tk not in open_vol_required and tk in bench_closes.columns:
+                        entry = _build_yf_metric_entry(bench_closes[tk].tail(252))
+                        if entry is not None:
+                            out[tk] = entry
+                            continue
+                    remaining_tickers.append(tk)
+            else:
+                remaining_tickers = list(tickers)
+        except Exception:
+            remaining_tickers = list(tickers)
+
+        if not remaining_tickers:
+            return out
+
+        try:
+            raw = yf.download(remaining_tickers, period="1y", interval="1d", progress=False, auto_adjust=True)
             if isinstance(raw.columns, pd.MultiIndex):
                 close_df = raw.get("Close", pd.DataFrame())
                 open_df = raw.get("Open", pd.DataFrame())
                 vol_df = raw.get("Volume", pd.DataFrame())
+            elif len(remaining_tickers) == 1:
+                tk0 = remaining_tickers[0]
+                close_df = pd.DataFrame({tk0: raw["Close"]}) if "Close" in raw else pd.DataFrame()
+                open_df = pd.DataFrame({tk0: raw["Open"]}) if "Open" in raw else pd.DataFrame()
+                vol_df = pd.DataFrame({tk0: raw["Volume"]}) if "Volume" in raw else pd.DataFrame()
             else:
                 close_df = raw.get("Close", raw)
                 open_df = raw.get("Open", raw)
                 vol_df = raw.get("Volume", pd.DataFrame())
 
-            for tk in tickers:
+            for tk in remaining_tickers:
                 if isinstance(close_df, pd.DataFrame) and tk in close_df.columns:
-                    s = close_df[tk].dropna()
-                    o_s = open_df[tk].dropna() if isinstance(open_df, pd.DataFrame) and tk in open_df.columns else pd.Series(dtype=float)
-                    if len(s) >= 20:
-                        curr_p = float(s.iloc[-1])
-                        high_52 = float(s.max())
-                        low_52 = float(s.min())
-                        r52 = round(((curr_p - low_52) / max(1e-6, high_52 - low_52)) * 100.0, 1)
-                        delta = s.diff()
-                        gain = delta.clip(lower=0).rolling(14).mean()
-                        loss = (-delta.clip(upper=0)).rolling(14).mean()
-                        rs = gain / loss.replace(0, np.nan)
-                        rsi_s = 100.0 - (100.0 / (1.0 + rs))
-                        rsi = round(float(rsi_s.iloc[-1]), 1) if not rsi_s.dropna().empty else 50.0
-                        sma_155 = round(float(s.tail(min(len(s), 155)).mean()), 2)
-                        ema_21 = float(s.ewm(span=21, adjust=False).mean().iloc[-1])
-                        ema_63 = float(s.ewm(span=63, adjust=False).mean().iloc[-1])
-                        vams = 1 if (curr_p > ema_21 and ema_21 >= ema_63) else (-1 if (curr_p < ema_21 and ema_21 < ema_63) else 0)
-
-                        s_v = vol_df[tk].dropna() if isinstance(vol_df, pd.DataFrame) and tk in vol_df.columns else pd.Series(dtype=float)
-                        fz = _calc_flow_z_3m(s, s_v) if not s_v.empty else 0.0
-
-                        out[tk] = {
-                            "price": round(curr_p, 2),
-                            "rsi_14d": rsi,
-                            "range_52w_pct": r52,
-                            "sma_155d": sma_155,
-                            "vams_state": vams,
-                            "flow_z_3m": fz,
-                            "close_series": s,
-                            "open_series": o_s,
-                            "volume_series": s_v,
-                        }
+                    o_s = open_df[tk] if isinstance(open_df, pd.DataFrame) and tk in open_df.columns else None
+                    s_v = vol_df[tk] if isinstance(vol_df, pd.DataFrame) and tk in vol_df.columns else None
+                    entry = _build_yf_metric_entry(close_df[tk], o_s=o_s, s_v=s_v)
+                    if entry is not None:
+                        out[tk] = entry
         except Exception as e:
             logger.warning(f"Error fetching live yfinance commodity metrics: {e}")
         return out
@@ -987,7 +1031,11 @@ class CommoditiesAndAlternativesEngine:
     async def build_dashboard_payload(cls, force: bool = False) -> Dict[str, Any]:
         """
         Builds the complete institutional Commodities & Alternatives dashboard.
-        Leverages <1ms In-Memory and <15ms DB cache lookup from `macro_liquidity_cache`.
+        Uses 3-tier caching:
+        - Tier 0: Hot RAM (10 min)
+        - Tier 1: Master Dashboard Postgres DB (`live_commodities_alternatives`, 2h TTL)
+        - Tier 2: Weekly Slow Feeds Postgres DB (`commodities_slow_cftc_eia_v1`, 7d TTL)
+        Wired directly to Project-Global `GlobalMacroStateManager`.
         """
         global _IN_MEMORY_COMMODITIES_CACHE, _LAST_CACHED_TS
         t0 = time.perf_counter()
@@ -1000,54 +1048,72 @@ class CommoditiesAndAlternativesEngine:
             cached_mem["_cached_age_seconds"] = round(now_ts - _LAST_CACHED_TS, 1)
             return cached_mem
 
-        # 1. Database Fast-Path (<15ms)
+        # 1. Batch Database Fast-Path (<15ms for both master & 7d slow tier)
+        slow_cache: Optional[Dict[str, Any]] = None
         if not force:
             try:
-                cached = StockCompressedStore.get_macro_liquidity_payload("live_commodities_alternatives", max_age_seconds=900)
-                if cached:
+                batch = StockCompressedStore.get_macro_liquidity_payloads_batch([
+                    ("live_commodities_alternatives", _DASHBOARD_COMMODITIES_TTL_SEC),
+                    (_SLOW_COMMODITIES_CACHE_KEY, _SLOW_COMMODITIES_TTL_SEC),
+                ])
+                cached = batch.get("live_commodities_alternatives")
+                if cached and cached.get("macro_regime", {}).get("plain_english_verdict"):
                     logger.info("[CommoditiesEngine] Fast-path DB cache hit (<15ms).")
+                    cached["_cache_hit"] = "database"
                     _IN_MEMORY_COMMODITIES_CACHE = cached
                     _LAST_CACHED_TS = now_ts
                     return cached
+                slow_cache = batch.get(_SLOW_COMMODITIES_CACHE_KEY)
             except Exception as e:
                 logger.debug(f"[CommoditiesEngine] Cache read exception: {e}")
 
-        logger.info("[CommoditiesEngine] Cache miss or force refresh: executing concurrent live ingestion...")
+        logger.info("[CommoditiesEngine] Cache miss or force refresh: executing unified live ingestion...")
 
-        # 2. Fetch Project-Global Macro Context
-        active_regime = "DEFLATION"
-        risk_on_pct = 70.0
+        # 2. Fetch Unified Project-Global Macro State (single source of truth)
+        gms: Dict[str, Any] = {}
         try:
             try:
-                from backend.app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
+                from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
             except ImportError:
-                from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
-            ftm = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard()
-            active_regime = ftm.get("global_macro_risk_matrix", {}).get("active_regime_label", "DEFLATION")
-            risk_on_pct = float(ftm.get("global_macro_risk_matrix", {}).get("probability_risk_on_pct", 70.0))
-        except Exception:
-            pass
+                from app.quant_engine.global_macro_state import GlobalMacroStateManager
+            gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=False) or {}
+        except Exception as gms_err:
+            logger.debug(f"[CommoditiesEngine] GlobalMacroState fallback notice: {gms_err}")
 
-        net_liq_val = 5745.7
-        net_liq_4w = -120.0
-        try:
-            try:
-                from backend.app.quant_engine.liquidity_engine import LiquidityEngine
-            except ImportError:
-                from app.quant_engine.liquidity_engine import LiquidityEngine
-            liq_data = LiquidityEngine.build_complete_liquidity_payload()
-            net_liq_val = float(liq_data.get("liquidity", {}).get("fed_net_liquidity_usd_bn", 5745.7))
-            net_liq_4w = float(liq_data.get("liquidity", {}).get("net_liquidity_4w_roc_bn", -120.0))
-        except Exception:
-            pass
+        reg_block = gms.get("regime") or {}
+        liq_block = gms.get("liquidity") or {}
+        vol_block = gms.get("volatility_and_plumbing") or {}
+        labor_pmi_block = gms.get("labor_and_pmi") or {}
+        vp_block = gms.get("variant_perception") or {}
 
-        # 3. Pull SOFR and IORB from FRED (single call)
+        active_regime = str(reg_block.get("active_regime_label") or "REFLATION")
+        hedgeye_quad = str(reg_block.get("hedgeye_monthly_quad") or "QUAD_2")
+        hedgeye_fwd_1q = str(reg_block.get("hedgeye_forward_1q") or "QUAD_4")
+        macro_throttle = float(reg_block.get("macro_throttle_pct", 60.0))
+        net_liq_val = float(liq_block.get("net_liquidity_usd_bn", 6000.0))
+        net_liq_4w = float(liq_block.get("monthly_roc_bn", 0.0))
+        accord_prob = float(vol_block.get("accord_2_0_probability_pct", 35.0))
+        move_gms = float(vol_block.get("move_index", 95.0))
+
+        # Dynamic risk-on probability derived from Global Throttle, Net Liquidity impulse & VP Macro Risk
+        vp_score = float(vp_block.get("macro_risk_score", 50.0) or 50.0)
+        liq_boost = float(np.clip(net_liq_4w / 10.0, -15.0, 15.0))
+        risk_on_pct = round(float(np.clip(0.50 * macro_throttle + 0.50 * vp_score + liq_boost, 15.0, 92.0)), 1)
+
+        pmi_state = labor_pmi_block.get("composite_pmi_state", "")
+        synthesis_consensus = (
+            f"{active_regime} ({hedgeye_quad} -> {hedgeye_fwd_1q}) • "
+            f"Net Liq 4W {net_liq_4w:+.1f}B • VP Risk {vp_score:.0f}/100"
+            + (f" • PMI {pmi_state}" if pmi_state else "")
+        )
+
+        # 3. Pull SOFR and IORB from FRED (small 5-pt series)
         sofr_s = fetch_fred_series_live("SOFR", limit=5)
         iorb_s = fetch_fred_series_live("IORB", limit=5)
-        sofr_val = round(float(sofr_s.iloc[-1]), 2) if not sofr_s.empty else 3.62
-        iorb_val = round(float(iorb_s.iloc[-1]), 2) if not iorb_s.empty else 3.65
+        sofr_val = round(float(sofr_s.iloc[-1]), 2) if not sofr_s.empty else round(float(vol_block.get("effr_pct", 3.65)), 2)
+        iorb_val = round(float(iorb_s.iloc[-1]), 2) if not iorb_s.empty else round(sofr_val + 0.03, 2)
 
-        # 4. Concurrent Live Ingestion (yfinance in thread + async APIs)
+        # 4. Concurrent Ingestion: Reuse BenchmarkETFCache + 7d DB cache for slow EIA/CFTC weekly series
         tickers = [
             "CL=F", "HG=F", "GC=F", "NG=F", "SRUUF", "DBA", "BTC-USD", "^MOVE",
             "USO", "USL", "UNG", "DBB", "GLDM", "GLD", "UUP", "IBIT", "ARKK", "QQQ",
@@ -1055,13 +1121,28 @@ class CommoditiesAndAlternativesEngine:
         ]
 
         yf_task = asyncio.to_thread(cls._fetch_live_yf_metrics, tickers)
-        eia_task = cls.fetch_eia_physical_inventories_live()
         cg_task = cls.fetch_coingecko_and_onchain_live()
-        cftc_task = fetch_live_cftc_cot_commodities()
+        if not force and slow_cache and slow_cache.get("eia_live") and slow_cache.get("cftc_map"):
+            eia_live = slow_cache["eia_live"]
+            cftc_map = slow_cache["cftc_map"]
+            yf_live, live_cg = await asyncio.gather(yf_task, cg_task, return_exceptions=False)
+        else:
+            eia_task = cls.fetch_eia_physical_inventories_live()
+            cftc_task = fetch_live_cftc_cot_commodities()
+            yf_live, eia_live, live_cg, cftc_map = await asyncio.gather(
+                yf_task, eia_task, cg_task, cftc_task, return_exceptions=False
+            )
+            try:
+                StockCompressedStore.save_macro_liquidity_payload(
+                    _SLOW_COMMODITIES_CACHE_KEY,
+                    {"eia_live": eia_live, "cftc_map": cftc_map, "saved_at_utc": datetime.now(timezone.utc).isoformat()},
+                )
+            except Exception as slow_err:
+                logger.debug(f"[CommoditiesEngine] Slow 7d DB cache write note: {slow_err}")
 
-        yf_live, eia_live, live_cg, cftc_map = await asyncio.gather(
-            yf_task, eia_task, cg_task, cftc_task, return_exceptions=False
-        )
+        # Inject MOVE fallback from GlobalMacroState if Yahoo ^MOVE absent
+        if "^MOVE" not in yf_live:
+            yf_live["^MOVE"] = {"price": move_gms}
 
         # 5. Compute Structures
         s1 = await cls.compute_structure_1_term_structure(
@@ -1082,6 +1163,29 @@ class CommoditiesAndAlternativesEngine:
             net_liq_4w=net_liq_4w
         )
 
+        # Build dynamic Plain-English Verdict & Next Trade Advisor
+        backw_names = [r["commodity"].split("(")[0].strip() for r in s1.get("term_structure_matrix", []) if r.get("curve_state") == "BACKWARDATION"]
+        cu_au = s3.get("copper_gold_barometer", {})
+        au_oil = s3.get("gold_to_oil_ratio_comps", {})
+        ratio_go = au_oil.get("gold_oil_ratio", 35.0)
+        cu_trend = cu_au.get("trend_state", "PRO-GROWTH EXPANSION")
+        sofr_iorb_bps = (s2.get("module_2c_cayman_basis_trade") or {}).get("sofr_minus_iorb_bps", 0.0)
+
+        plain_verdict = (
+            f"Under the {active_regime} ({hedgeye_quad}) macro regime with Net Liquidity 4W at {net_liq_4w:+.1f}B, "
+            f"backwardated physical scarcity favors {', '.join(backw_names) if backw_names else 'hard-asset producers'}, "
+            f"while Copper/Gold signals '{cu_trend}' and Gold/Oil at {ratio_go}x highlights deep secular energy undervaluation."
+        )
+        next_trade_advisor = {
+            "look_next": f"SOFR-IORB spread ({sofr_iorb_bps:+.1f} bps vs +5 bps alarm) and Copper/Gold vs 200D SMA ({cu_au.get('copper_gold_ratio')} vs {cu_au.get('ratio_200d_sma')}).",
+            "correlated_confirmation": "Watch 10Y Breakevens + $XLE / $COPX relative strength against $TLT to confirm real-asset reflation.",
+            "causation_channel": "Positive convenience yield (+roll above SOFR) tightens physical spot while rising Copper/Gold leads 10Y Treasury yields by ~75 days.",
+            "actionable_setup": (
+                f"Hold backwardated futures ($USO / $DBA) + cash-flowing producers ($TPL, $CCJ, $WPM); avoid negative-roll ETFs ($UNG). "
+                + ("Raise $USFR if SOFR-IORB > +5 bps." if sofr_iorb_bps >= 3.0 else "Repo plumbing calm — stay constructive on real assets.")
+            ),
+        }
+
         elapsed = round(time.perf_counter() - t0, 2)
         payload = {
             "status": "ok",
@@ -1089,13 +1193,18 @@ class CommoditiesAndAlternativesEngine:
             "elapsed_seconds": elapsed,
             "macro_regime": {
                 "active_regime_label": active_regime,
-                "hedgeye_quad": "QUAD_3",
-                "net_liquidity_usd_bn": net_liq_val,
-                "net_liquidity_4w_roc_bn": net_liq_4w,
+                "hedgeye_quad": hedgeye_quad,
+                "hedgeye_forward_1q": hedgeye_fwd_1q,
+                "net_liquidity_usd_bn": round(net_liq_val, 1),
+                "net_liquidity_4w_roc_bn": round(net_liq_4w, 1),
                 "probability_risk_on_pct": risk_on_pct,
-                "accord_2_0_prob": 72.0,
-                "synthesis_consensus": "3 of 4 Authors Cautious / Reflationary Overhang",
+                "accord_2_0_prob": round(accord_prob, 1),
+                "synthesis_consensus": synthesis_consensus,
+                "plain_english_verdict": plain_verdict,
+                "next_trade_advisor": next_trade_advisor,
             },
+            "plain_english_verdict": plain_verdict,
+            "next_trade_advisor": next_trade_advisor,
             "structure_1_term_structure": s1,
             "structure_2_shadow_plumbing": s2,
             "structure_3_feedback_loops": s3,

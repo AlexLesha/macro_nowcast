@@ -431,54 +431,64 @@ class ScenariosEngine:
         }
 
     @classmethod
-    def compute_live_trigger_telemetry(cls) -> Dict[str, Any]:
-        """Calculates dynamic live trigger distance telemetry from live FRED and market series."""
-        # 1. Fetch live FRED series
-        cpi_s = fetch_fred_series_live("CPIAUCSL", limit=16)     # Headline CPI
-        hy_oas_s = fetch_fred_series_live("BAMLH0A0HYM2", limit=80) # HY OAS
-        dgs10_s = fetch_fred_series_live("DGS10", limit=60)      # 10Y Nominal
-        dfii10_s = fetch_fred_series_live("DFII10", limit=60)    # 10Y TIPS Real Rate
-        walcl_s = fetch_fred_series_live("WALCL", limit=20)      # Fed Assets
-        tga_s = fetch_fred_series_live("WTREGEN", limit=20)      # TGA
-        rrp_s = fetch_fred_series_live("RRPONTSYD", limit=20)    # RRP
-        payroll_s = fetch_fred_series_live("CES2023610001", limit=36) # Residential Construction Payrolls
+    def compute_live_trigger_telemetry(cls, gms: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Calculates dynamic live trigger distance telemetry, reusing GlobalMacroState where available."""
+        gms_reg = (gms or {}).get("regime") or {}
+        gms_liq = (gms or {}).get("liquidity") or {}
+        gms_vol = (gms or {}).get("volatility_and_plumbing") or {}
 
-        # CPI YoY
-        cpi_yoy = 3.20
-        if len(cpi_s) >= 13:
-            cpi_yoy = round(((float(cpi_s.iloc[-1]) / float(cpi_s.iloc[-13])) - 1.0) * 100, 2)
+        # Fetch only needed FRED series (reuse GMS for CPI/10Y/TIPS/NetLiq/MOVE when provided)
+        cpi_yoy = float(gms_reg.get("headline_cpi_nowcast_yoy")) if gms_reg.get("headline_cpi_nowcast_yoy") is not None else None
+        if cpi_yoy is None:
+            cpi_s = fetch_fred_series_live("CPIAUCSL", limit=16)
+            cpi_yoy = round(((float(cpi_s.iloc[-1]) / float(cpi_s.iloc[-13])) - 1.0) * 100, 2) if len(cpi_s) >= 13 else 3.20
 
-        # HY OAS & 60-day Delta
+        hy_oas_s = fetch_fred_series_live("BAMLH0A0HYM2", limit=80)
         hy_oas = float(hy_oas_s.iloc[-1]) if not hy_oas_s.empty else 3.25
         hy_oas_delta_60d_bps = 0
         if len(hy_oas_s) >= 40:
             hy_oas_delta_60d_bps = int(round((hy_oas - float(hy_oas_s.iloc[-40])) * 100))
 
-        # 10Y Yield & TIPS
-        yield_10y = round(float(dgs10_s.iloc[-1]), 2) if not dgs10_s.empty else 4.41
-        real_10y = round(float(dfii10_s.iloc[-1]), 2) if not dfii10_s.empty else 2.05
+        yield_10y = gms_vol.get("nominal_10y_yield_pct")
+        if yield_10y is None:
+            dgs10_s = fetch_fred_series_live("DGS10", limit=60)
+            yield_10y = round(float(dgs10_s.iloc[-1]), 2) if not dgs10_s.empty else 4.41
+        yield_10y = float(yield_10y)
 
-        # Net Liquidity = WALCL - TGA - RRP ($Bn)
-        walcl_bn = (float(walcl_s.iloc[-1]) / 1000.0) if not walcl_s.empty else 6810.0
-        tga_bn = (float(tga_s.iloc[-1]) / 1000.0) if (not tga_s.empty and float(tga_s.iloc[-1]) > 50000) else (float(tga_s.iloc[-1]) if not tga_s.empty else 780.0)
-        rrp_bn = float(rrp_s.iloc[-1]) if not rrp_s.empty else 95.0
-        net_liquidity_bn = round(walcl_bn - tga_bn - rrp_bn, 1)
+        real_10y = gms_vol.get("real_10y_yield_pct")
+        if real_10y is None:
+            dfii10_s = fetch_fred_series_live("DFII10", limit=60)
+            real_10y = round(float(dfii10_s.iloc[-1]), 2) if not dfii10_s.empty else 2.05
+        real_10y = float(real_10y)
 
-        # Residential Construction Payrolls Drawdown from peak
+        net_liquidity_bn = gms_liq.get("net_liquidity_usd_bn")
+        if net_liquidity_bn is None:
+            walcl_s = fetch_fred_series_live("WALCL", limit=20)
+            tga_s = fetch_fred_series_live("WTREGEN", limit=20)
+            rrp_s = fetch_fred_series_live("RRPONTSYD", limit=20)
+            walcl_bn = (float(walcl_s.iloc[-1]) / 1000.0) if not walcl_s.empty else 6810.0
+            tga_bn = (float(tga_s.iloc[-1]) / 1000.0) if (not tga_s.empty and float(tga_s.iloc[-1]) > 50000) else (float(tga_s.iloc[-1]) if not tga_s.empty else 780.0)
+            rrp_bn = float(rrp_s.iloc[-1]) if not rrp_s.empty else 95.0
+            net_liquidity_bn = round(walcl_bn - tga_bn - rrp_bn, 1)
+        net_liquidity_bn = float(net_liquidity_bn)
+
+        payroll_s = fetch_fred_series_live("CES2023610001", limit=36)  # Residential Construction Payrolls
         housing_drawdown_pct = -0.78
         if not payroll_s.empty:
             peak_val = float(payroll_s.max())
             curr_val = float(payroll_s.iloc[-1])
             housing_drawdown_pct = round(((curr_val - peak_val) / max(1.0, peak_val)) * 100, 2)
 
-        # Dynamic MOVE Index (Bond Volatility) via multi-provider failover
-        move_index = 104.2
-        try:
-            close_v, _ = fetch_ohlcv_Slot_with_failover(["^MOVE"], period="5d")
-            if "^MOVE" in close_v.columns and not close_v["^MOVE"].dropna().empty:
-                move_index = round(float(close_v["^MOVE"].dropna().iloc[-1]), 1)
-        except Exception:
-            pass
+        move_index = gms_vol.get("move_index")
+        if move_index is None:
+            move_index = 104.2
+            try:
+                close_v, _ = fetch_ohlcv_Slot_with_failover(["^MOVE"], period="5d")
+                if "^MOVE" in close_v.columns and not close_v["^MOVE"].dropna().empty:
+                    move_index = round(float(close_v["^MOVE"].dropna().iloc[-1]), 1)
+            except Exception:
+                pass
+        move_index = float(move_index)
 
         # Evaluate Triggers
         triggers = [
@@ -559,7 +569,11 @@ class ScenariosEngine:
         }
 
     @classmethod
-    def build_dynamic_scenarios_playbook(cls) -> List[Dict[str, Any]]:
+    def build_dynamic_scenarios_playbook(
+        cls,
+        gms: Optional[Dict[str, Any]] = None,
+        trigger_telemetry: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
         """Generates dynamic 4-quarter forward scenario matrices linked to project-global macro regime."""
         fwd_quarters = generate_dynamic_forward_quarters(4)
         q0 = fwd_quarters[0] if len(fwd_quarters) > 0 else "Q4 2026"
@@ -567,7 +581,7 @@ class ScenariosEngine:
         q2 = fwd_quarters[2] if len(fwd_quarters) > 2 else "Q2 2027"
         q3 = fwd_quarters[3] if len(fwd_quarters) > 3 else "Q3 2027"
 
-        telemetry = cls.compute_live_trigger_telemetry()
+        telemetry = trigger_telemetry or cls.compute_live_trigger_telemetry(gms=gms)
         t_list = telemetry.get("triggers_list", [])
 
         # Live telemetry snippets
@@ -773,21 +787,54 @@ class ScenariosEngine:
         return scenarios
 
     @classmethod
-    def build_hydraulic_policy_scenarios(cls) -> List[Dict[str, Any]]:
+    def build_hydraulic_policy_scenarios(
+        cls,
+        gms: Optional[Dict[str, Any]] = None,
+        plumbing_state: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
         """
-        Builds the 4 Econo-Physics Hydraulic & Derivatives Policy Shock Scenarios:
-        1. MMF / ON RRP Buffer Absorption (T-Bills dominance)
-        2. Bank Reserve Vacuum Drain (Coupon dominance)
-        3. Cash-Futures Basis Trade Repo Margin Shock (SOFR blowout)
-        4. Left-Tail Negative Gamma Cascade (Collision Window Event)
+        Builds the 4 Econo-Physics Hydraulic & Derivatives Policy Shock Scenarios with
+        100% dynamic regime probabilities summing strictly to 100%.
         """
+        liq = (gms or {}).get("liquidity") or {}
+        vol = (gms or {}).get("volatility_and_plumbing") or {}
+        opt = (gms or {}).get("options_and_dealer_positioning") or {}
+        hyd = (plumbing_state or {}).get("hydraulic_liquidity_state") or {}
+
+        on_rrp_bn = float(liq.get("on_rrp_balance_bn", hyd.get("on_rrp_bn", 120.0)) or 0.0)
+        reserves_bn = float(liq.get("bank_reserves_bn", hyd.get("bank_reserves_bn", 3200.0)) or 3200.0)
+        move_val = float(vol.get("move_index", 95.0) or 95.0)
+        accord_prob = float(vol.get("accord_2_0_probability_pct", 35.0) or 35.0)
+        is_wow = bool(opt.get("is_window_of_weakness", False))
+        dealer_neg_gamma = "NEGATIVE" in str(opt.get("dealer_gamma_regime", "")).upper()
+
+        sofr_s = fetch_fred_series_live("SOFR", limit=3)
+        iorb_s = fetch_fred_series_live("IORB", limit=3)
+        sofr_iorb_bps = (float(sofr_s.iloc[-1]) - float(iorb_s.iloc[-1])) * 100.0 if (not sofr_s.empty and not iorb_s.empty) else 0.0
+
+        # Score each scenario weight dynamically from live plumbing & options conditions
+        w1 = max(12.0, min(65.0, 22.0 + (on_rrp_bn / 15.0) + (max(0.0, reserves_bn - 3000.0) / 18.0) - max(0.0, move_val - 100.0) * 0.4))
+        w2 = max(12.0, min(55.0, 22.0 + max(0.0, 250.0 - on_rrp_bn) * 0.07 + max(0.0, 3200.0 - reserves_bn) * 0.05 + (accord_prob - 30.0) * 0.25))
+        w3 = max(8.0, min(40.0, 10.0 + max(0.0, sofr_iorb_bps + 2.0) * 1.8 + max(0.0, move_val - 90.0) * 0.35))
+        w4 = max(8.0, min(45.0, 12.0 + (18.0 if is_wow else 0.0) + (14.0 if dealer_neg_gamma else 0.0) + max(0.0, move_val - 105.0) * 0.25))
+
+        raw_weights = [w1, w2, w3, w4]
+        total_w = sum(raw_weights) or 100.0
+        pcts = [int(round((w / total_w) * 100.0)) for w in raw_weights]
+        # Guarantee exact 100% sum
+        diff = 100 - sum(pcts)
+        if diff != 0:
+            max_idx = max(range(4), key=lambda i: pcts[i])
+            pcts[max_idx] += diff
+
         return [
             {
                 "id": "scenario_hydraulic_1",
                 "title": "Scenario 1: MMF / ON RRP Buffer Soft Landing (T-Bill Dominance)",
                 "catalyst": "Treasury issues front-end T-Bills yielding above the ON RRP rate; Money Market Funds absorb supply.",
-                "flow_mechanics": "Cash leaves the Fed ON RRP facility and lands in the TGA. Commercial Bank Reserves (WRESBAL) remain untouched.",
-                "probability": "55%",
+                "flow_mechanics": f"Cash leaves ON RRP (${on_rrp_bn:,.1f}B) into TGA while Bank Reserves (${reserves_bn:,.0f}B) remain cushioned.",
+                "probability": f"{pcts[0]}%",
+                "probability_num": pcts[0],
                 "status_badge": "SOFT_LANDING_BUFFER",
                 "badge_color": "emerald",
                 "market_impact": "Net market liquidity is cushioned; equities ignore debt issuance; volatility (VIX/MOVE) remains subdued.",
@@ -797,9 +844,10 @@ class ScenariosEngine:
             {
                 "id": "scenario_hydraulic_2",
                 "title": "Scenario 2: Bank Reserve Vacuum Drain (Coupon Duration Flood)",
-                "catalyst": "Treasury shifts issuance to 10Y/30Y Notes & Bonds after debt ceiling resolution; ON RRP is near baseline.",
-                "flow_mechanics": "MMFs cannot buy long duration. Commercial banks and institutional investors buy with bank cash, draining Bank Reserves dollar-for-dollar.",
-                "probability": "30%",
+                "catalyst": "Treasury shifts issuance to 10Y/30Y Notes & Bonds; ON RRP buffer nears depletion.",
+                "flow_mechanics": f"Commercial banks absorb duration with bank cash, pressing Bank Reserves (${reserves_bn:,.0f}B) toward $3.0T LCLoR.",
+                "probability": f"{pcts[1]}%",
+                "probability_num": pcts[1],
                 "status_badge": "LIQUIDITY_VACUUM",
                 "badge_color": "amber",
                 "market_impact": "Commercial interbank liquidity dries up; SOFR repo spreads widen; equity P/E multiples compress across long duration.",
@@ -809,9 +857,10 @@ class ScenariosEngine:
             {
                 "id": "scenario_hydraulic_3",
                 "title": "Scenario 3: Cash-Futures Basis Trade Repo Margin Shock",
-                "catalyst": "Overnight repo (SOFR) spikes above IORB or DTCC/clearinghouses raise margin haircuts on leveraged hedge funds.",
-                "flow_mechanics": "Hedge funds running 30x–60x leveraged Treasury basis trades face margin calls, triggering forced fire-sales of physical cash Treasuries.",
-                "probability": "15%",
+                "catalyst": "Overnight repo (SOFR) spikes above IORB or clearinghouses raise margin haircuts on leveraged basis funds.",
+                "flow_mechanics": f"Live SOFR-IORB at {sofr_iorb_bps:+.1f} bps & MOVE at {move_val:.1f}; funding spikes force Treasury basis unwinds.",
+                "probability": f"{pcts[2]}%",
+                "probability_num": pcts[2],
                 "status_badge": "FUNDING_SEIZURE_RISK",
                 "badge_color": "rose",
                 "market_impact": "Dash for cash; cross-asset correlation heads to 1.0; Treasury bond volatility (^MOVE) spikes > 120; risk-parity deleverages.",
@@ -821,9 +870,10 @@ class ScenariosEngine:
             {
                 "id": "scenario_hydraulic_4",
                 "title": "Scenario 4: Left-Tail Negative Gamma Cascade (Collision Window Event)",
-                "catalyst": "A major TGA tax drain ($250B-$400B April/Quarterly) collides with the Post-OpEx Window of Weakness (OpEx + 1 to +10 days).",
-                "flow_mechanics": "Options expire, extinguishing dealer Vanna/Charm bids. Equities break below the Gamma Flip level; dealers become aggressive momentum short sellers.",
-                "probability": "20%",
+                "catalyst": "A major TGA tax drain collides with the Post-OpEx Window of Weakness (OpEx + 1 to +10 days).",
+                "flow_mechanics": f"Window of Weakness active: {is_wow} | Dealer Regime: {opt.get('dealer_gamma_regime', 'POSITIVE_GAMMA')}. Spot below Gamma Flip turns dealers into momentum sellers.",
+                "probability": f"{pcts[3]}%",
+                "probability_num": pcts[3],
                 "status_badge": "CRISIS_CASCADE_COLLISION",
                 "badge_color": "rose",
                 "market_impact": "Cascading, non-linear market drop (fat left-tail Minsky moment); VIX term structure inverts (VIX > VIX3M); VVIX surges.",
@@ -834,31 +884,42 @@ class ScenariosEngine:
 
     @classmethod
     def build_scenarios_payload(cls, force: bool = False) -> Dict[str, Any]:
-        """Builds complete synthesized Scenarios & Policy Playbook payload with 24-hour cache."""
+        """Builds complete synthesized Scenarios & Policy Playbook payload with 2-hour DB cache."""
         cache_key = "scenarios_playbook_master"
         if not force:
-            cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=86400)
-            if cached:
+            cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=7200)
+            if cached and (cached.get("actionable_verdict") or {}).get("next_trade_advisor"):
                 return cached
+
+        gms: Dict[str, Any] = {}
+        try:
+            try:
+                from app.quant_engine.global_macro_state import GlobalMacroStateManager
+            except ImportError:
+                from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+            gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=False) or {}
+        except Exception as e:
+            logger.debug(f"GlobalMacroState link in scenarios: {e}")
 
         now_iso = datetime.now(timezone.utc).isoformat()
         sentiment_matrix = cls.get_central_bank_sentiment_ledger()
         real_rates_data = cls.compute_real_interest_rates_and_debt_squeeze()
-        trigger_telemetry = cls.compute_live_trigger_telemetry()
-        scenarios_list = cls.build_dynamic_scenarios_playbook()
-        hydraulic_scenarios = cls.build_hydraulic_policy_scenarios()
+        trigger_telemetry = cls.compute_live_trigger_telemetry(gms=gms)
+        scenarios_list = cls.build_dynamic_scenarios_playbook(gms=gms, trigger_telemetry=trigger_telemetry)
 
         # Connect to Central Macro Plumbing & Options State
         plumbing_state = {}
         forward_crash_windows = []
-        actionable_verdict = {}
+        actionable_verdict: Dict[str, Any] = {}
         try:
             from app.quant_engine.macro_plumbing_state import MacroPlumbingAndOptionsStateEngine
             plumbing_state = MacroPlumbingAndOptionsStateEngine.build_complete_plumbing_and_options_state(force_refresh=force)
             forward_crash_windows = plumbing_state.get("forward_crash_windows", [])
-            actionable_verdict = plumbing_state.get("signal_matrix", {})
+            actionable_verdict = dict(plumbing_state.get("signal_matrix", {}) or {})
         except Exception as e:
             logger.debug(f"Plumbing state link in scenarios: {e}")
+
+        hydraulic_scenarios = cls.build_hydraulic_policy_scenarios(gms=gms, plumbing_state=plumbing_state)
 
         # Shared 7-day DB-cached official BIS Policy Rates & BCFI breadth
         global_cb_bcfi = {}
@@ -871,6 +932,31 @@ class ScenariosEngine:
         except Exception as e:
             logger.debug(f"BIS BCFI link in scenarios: {e}")
 
+        gms_reg = gms.get("regime") or {}
+        real_gdp_yoy = float(gms_reg.get("real_gdp_nowcast_yoy", 2.1) or 2.1)
+        us_real_rate = float(real_rates_data.get("us_metrics", {}).get("live_10y_real_tips_pct", 2.05))
+        r_minus_g = round(us_real_rate - real_gdp_yoy, 2)
+
+        bcfi_pct = float(global_cb_bcfi.get("bcfi_easing_pct", 50.0) or 50.0)
+        if bcfi_pct >= 60.0:
+            china_stance = f"ACCOMMODATIVE ({bcfi_pct:.0f}% BCFI)"
+            china_note = "G20/EM Central Bank easing breadth expanding"
+        elif bcfi_pct >= 40.0:
+            china_stance = f"TARGETED FLOOR ({bcfi_pct:.0f}% BCFI)"
+            china_note = "Selective fiscal/PBOC stabilization"
+        else:
+            china_stance = f"RESTRICTIVE BIAS ({bcfi_pct:.0f}% BCFI)"
+            china_note = "Tighter global credit impulse"
+
+        # Dynamic Next Trade Advisor attached to Actionable Verdict
+        top_hyd = max(hydraulic_scenarios, key=lambda x: x.get("probability_num", 0)) if hydraulic_scenarios else {}
+        actionable_verdict["next_trade_advisor"] = {
+            "look_next": f"Lead Hydraulic Path: {top_hyd.get('title', 'Scenario 1')} ({top_hyd.get('probability', '45%')}) & US r-g spread ({r_minus_g:+.2f}%).",
+            "correlated_confirmation": "Watch 10Y Real Yield (DFII10), MOVE volatility, and HYG/IEF credit spread relative strength.",
+            "causation_channel": f"With US r-g at {r_minus_g:+.2f}%, Treasury issuance mix (Bills vs Coupons) directly controls commercial bank reserves and equity multiples.",
+            "actionable_setup": top_hyd.get("actionable_trade_idea", "Balance core risk assets with VRP-funded downside collars."),
+        }
+
         payload = {
             "title": "Institutional Macro Scenarios & Systematic Policy Playbook",
             "as_of_utc": now_iso,
@@ -878,9 +964,11 @@ class ScenariosEngine:
                 "central_bank_net_balance": sentiment_matrix.get("global_net_balance", -5.0),
                 "central_bank_net_label": sentiment_matrix.get("net_bias_label", "DIVERGENT ASYMMETRIC TILT"),
                 "global_bcfi_easing_pct": global_cb_bcfi.get("bcfi_easing_pct"),
-                "us_10y_real_rate_pct": real_rates_data.get("us_metrics", {}).get("live_10y_real_tips_pct", 2.05),
-                "us_r_minus_g_spread": round(real_rates_data.get("us_metrics", {}).get("live_10y_real_tips_pct", 2.05) - 2.10, 2),
-                "china_liquidity_stance": "TARGETED DOMESTIC FLOOR",
+                "us_10y_real_rate_pct": us_real_rate,
+                "us_real_gdp_nowcast_yoy": round(real_gdp_yoy, 2),
+                "us_r_minus_g_spread": r_minus_g,
+                "china_liquidity_stance": china_stance,
+                "china_liquidity_note": china_note,
                 "annual_debt_interest_usd_tn": real_rates_data.get("us_metrics", {}).get("annual_net_interest_expense_tn", 1.18),
                 "interest_to_gdp_pct": real_rates_data.get("us_metrics", {}).get("interest_to_gdp_pct", 3.92),
                 "active_triggers_count": trigger_telemetry.get("active_triggers_count", 2),

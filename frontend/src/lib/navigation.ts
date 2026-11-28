@@ -32,5 +32,6 @@ export const MAIN_NAV_ITEMS: NavItem[] = [
   { label: "Options & Vol Lab", href: "/options-lab" },
   { label: "Share Buybacks", href: "/buybacks" },
   { label: "VP Bubble & Cycle Radar", href: "/vp-radar" },
+  { label: "Cross-Asset Alpha", href: "/cross-asset-alpha" },
 ];
 

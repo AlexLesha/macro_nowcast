@@ -6,6 +6,8 @@ Production Technique 1 & 3:
 2. Database / In-Memory Pre-Warming on Backend Startup.
 """
 
+import asyncio
+import math
 import os
 import time
 import logging
@@ -13,6 +15,11 @@ from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 import pandas as pd
 import yfinance as yf
+
+try:
+    from app.db.stock_compressed_store import StockCompressedStore
+except ImportError:
+    from backend.app.db.stock_compressed_store import StockCompressedStore
 
 logger = logging.getLogger("macropulse.benchmark_cache")
 
@@ -49,26 +56,84 @@ BENCHMARK_ETF_REGISTRY: Dict[str, str] = {
     "GLD": "SPDR Gold Shares (Debasement Anchor)",
 }
 
+_BENCHMARK_DB_CACHE_KEY = "benchmark_etf_26_daily_v1"
+
 # In-memory storage for high-speed sub-millisecond lookups
 _IN_MEMORY_BENCHMARK_CLOSES: pd.DataFrame = pd.DataFrame()
 _LAST_WARMED_TIMESTAMP: float = 0.0
 CACHE_EXPIRY_SECONDS = 12 * 3600  # 12 Hours TTL
 
 
+def _serialize_closes_df(closes: pd.DataFrame) -> Dict[str, Any]:
+    dates = [
+        idx.strftime("%Y-%m-%d") if hasattr(idx, "strftime") else str(idx)[:10]
+        for idx in closes.index
+    ]
+    series: Dict[str, List[Optional[float]]] = {}
+    for col in closes.columns:
+        vals: List[Optional[float]] = []
+        for v in closes[col].tolist():
+            try:
+                fv = float(v)
+                vals.append(round(fv, 4) if not (math.isnan(fv) or math.isinf(fv)) else None)
+            except Exception:
+                vals.append(None)
+        series[str(col)] = vals
+    return {
+        "saved_at_ts": time.time(),
+        "dates": dates,
+        "series": series,
+    }
+
+
+def _deserialize_closes_df(payload: Dict[str, Any]) -> pd.DataFrame:
+    dates = payload.get("dates") or []
+    series = payload.get("series") or {}
+    if not dates or not series:
+        return pd.DataFrame()
+    df = pd.DataFrame(series, index=pd.to_datetime(dates))
+    df.sort_index(inplace=True)
+    return df
+
+
 class BenchmarkETFCacheManager:
-    """Manages pre-warmed benchmark ETF close prices to prevent yf.download delays."""
+    """Manages pre-warmed benchmark ETF close prices backed by RAM + Neon Postgres."""
 
     @classmethod
     async def warm_cache(cls) -> bool:
         """Fetches all 26 benchmark ETFs at application startup or on scheduled refresh."""
-        return cls.warm_cache_sync()
+        return await asyncio.to_thread(cls.warm_cache_sync)
 
     @classmethod
-    def warm_cache_sync(cls) -> bool:
-        """Synchronously downloads all 26 benchmark ETFs in a single bulk batch."""
+    def _try_hydrate_from_db(cls) -> bool:
+        """Hydrates the 26-ETF DataFrame from Neon Postgres (<15ms) if fresh (<12h)."""
         global _IN_MEMORY_BENCHMARK_CLOSES, _LAST_WARMED_TIMESTAMP
+        try:
+            db_payload = StockCompressedStore.get_macro_liquidity_payload(
+                _BENCHMARK_DB_CACHE_KEY, max_age_seconds=CACHE_EXPIRY_SECONDS
+            )
+            if isinstance(db_payload, dict) and db_payload.get("series"):
+                df = _deserialize_closes_df(db_payload)
+                if not df.empty:
+                    _IN_MEMORY_BENCHMARK_CLOSES = df
+                    _LAST_WARMED_TIMESTAMP = float(db_payload.get("saved_at_ts") or time.time())
+                    logger.info(
+                        f"[BenchmarkCache] Hydrated {df.shape[1]} benchmark ETFs ({len(df)} rows) from Postgres cache."
+                    )
+                    return True
+        except Exception as e:
+            logger.debug(f"[BenchmarkCache] DB hydration skipped: {e}")
+        return False
+
+    @classmethod
+    def warm_cache_sync(cls, force: bool = False) -> bool:
+        """Hydrates from Postgres when fresh, or downloads all 26 benchmark ETFs in one bulk batch."""
+        global _IN_MEMORY_BENCHMARK_CLOSES, _LAST_WARMED_TIMESTAMP
+        if not force and cls._try_hydrate_from_db():
+            return True
+
         t0 = time.perf_counter()
-        logger.info("[BenchmarkCache] Pre-warming 26 Benchmark ETFs daily price history...")
+        logger.info("[BenchmarkCache] Pre-warming 26 Benchmark ETFs daily price history from Yahoo Finance...")
 
         tickers = list(BENCHMARK_ETF_REGISTRY.keys())
         try:
@@ -90,8 +155,14 @@ class BenchmarkETFCacheManager:
             if not closes.empty:
                 _IN_MEMORY_BENCHMARK_CLOSES = closes.copy()
                 _LAST_WARMED_TIMESTAMP = time.time()
+                try:
+                    StockCompressedStore.save_macro_liquidity_payload(
+                        _BENCHMARK_DB_CACHE_KEY, _serialize_closes_df(closes)
+                    )
+                except Exception as db_err:
+                    logger.warning(f"[BenchmarkCache] Failed to persist 26 ETFs to Postgres: {db_err}")
                 elapsed = round(time.perf_counter() - t0, 2)
-                logger.info(f"[BenchmarkCache] Successfully pre-warmed 26 ETFs in {elapsed}s.")
+                logger.info(f"[BenchmarkCache] Successfully pre-warmed & persisted 26 ETFs in {elapsed}s.")
                 return True
         except Exception as e:
             logger.error(f"[BenchmarkCache] Error warming benchmark ETF cache: {e}")
@@ -100,13 +171,14 @@ class BenchmarkETFCacheManager:
 
     @classmethod
     def get_benchmark_closes(cls) -> pd.DataFrame:
-        """Returns pre-warmed ETF closes instantly (0ms latency)."""
+        """Returns pre-warmed ETF closes from RAM (<0.1ms) -> Postgres (<15ms) -> Yahoo."""
         global _IN_MEMORY_BENCHMARK_CLOSES
-        if not _IN_MEMORY_BENCHMARK_CLOSES.empty:
+        if not _IN_MEMORY_BENCHMARK_CLOSES.empty and not cls.is_stale():
             return _IN_MEMORY_BENCHMARK_CLOSES.copy()
-        # Fallback to sync download if not yet warmed
-        logger.info("[BenchmarkCache] Cache empty on request, executing on-demand warm...")
-        cls.warm_cache_sync()
+        if cls._try_hydrate_from_db():
+            return _IN_MEMORY_BENCHMARK_CLOSES.copy()
+        logger.info("[BenchmarkCache] Cache miss in RAM/DB, executing on-demand warm...")
+        cls.warm_cache_sync(force=True)
         if not _IN_MEMORY_BENCHMARK_CLOSES.empty:
             return _IN_MEMORY_BENCHMARK_CLOSES.copy()
         return pd.DataFrame()

@@ -2207,6 +2207,55 @@ async def trigger_options_vol_history_refresh(
     return {"status": "started", "force_full": force_full}
 
 
+# ------------------------------------------------------------------
+# Cross-Asset Leading Alpha, Transmission & Hedging Efficiency
+# ------------------------------------------------------------------
+@api_router.get("/v1/macro/cross-asset-alpha")
+@api_router.get("/macro/cross-asset-alpha")
+async def get_macro_cross_asset_alpha(
+    force: bool = Query(False, description="Force rebuild bypassing DB master TTL")
+):
+    """Returns 5-Scorecard Cross-Asset Leading Alpha, Transmission & Hedging payload."""
+    import asyncio
+    try:
+        from app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+    except ImportError:
+        from backend.app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+
+    if not force:
+        cached = await asyncio.to_thread(CrossAssetAlphaEngine.get_cached_payload)
+        if cached:
+            return _sanitize_floats(cached)
+
+    payload = await asyncio.to_thread(CrossAssetAlphaEngine.build_payload, force)
+    return _sanitize_floats(payload)
+
+
+@api_router.post("/v1/macro/cross-asset-alpha/refresh")
+@api_router.post("/macro/cross-asset-alpha/refresh")
+async def trigger_macro_cross_asset_alpha_refresh(
+    force: bool = Query(True, description="Force rebuild of Tier 2/3 Cross-Asset Alpha payloads")
+):
+    """Triggers non-blocking Cross-Asset Alpha rebuild inside asyncio.to_thread."""
+    import asyncio
+    try:
+        from app.quant_engine.cross_asset_alpha_engine import (
+            refresh_cross_asset_alpha_async,
+            is_cross_asset_alpha_refresh_running,
+        )
+    except ImportError:
+        from backend.app.quant_engine.cross_asset_alpha_engine import (
+            refresh_cross_asset_alpha_async,
+            is_cross_asset_alpha_refresh_running,
+        )
+
+    if is_cross_asset_alpha_refresh_running():
+        return {"status": "already_running", "refreshing": True}
+
+    asyncio.create_task(refresh_cross_asset_alpha_async(force=force))
+    return {"status": "started", "refreshing": True, "force": force}
+
+
 
 
 

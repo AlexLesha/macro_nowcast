@@ -180,6 +180,33 @@ export default function ScenariosPlaybookPage() {
             </ul>
           </div>
         </div>
+
+        {actionableVerdict.next_trade_advisor && (
+          <div className="mt-4 pt-3 border-t border-cyan-900/40 bg-[#080d18]/90 rounded-lg p-3">
+            <div className="text-xs font-mono font-bold uppercase text-amber-300 mb-1.5 flex items-center gap-1.5">
+              <Eye className="h-3.5 w-3.5" />
+              <span>Next Trade Advisor &bull; Transmission &amp; Execution</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5 text-xs">
+              <div>
+                <span className="text-slate-500 font-mono uppercase block">Look Next</span>
+                <span className="text-slate-200">{actionableVerdict.next_trade_advisor.look_next}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 font-mono uppercase block">Correlated Confirmation</span>
+                <span className="text-cyan-300">{actionableVerdict.next_trade_advisor.correlated_confirmation}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 font-mono uppercase block">Causation Channel</span>
+                <span className="text-slate-300">{actionableVerdict.next_trade_advisor.causation_channel}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 font-mono uppercase block">Actionable Setup</span>
+                <span className="text-emerald-300 font-semibold">{actionableVerdict.next_trade_advisor.actionable_setup}</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* DYNAMIC SCORECARDS ROW */}
@@ -213,9 +240,13 @@ export default function ScenariosPlaybookPage() {
 
         {/* Card 3: China Liquidity Stance */}
         <div className="p-3.5 rounded-xl bg-[#0c121e] border border-indigo-500/30 flex flex-col justify-between">
-          <span className="text-xs font-mono uppercase tracking-wider text-slate-400">China Liquidity Provider</span>
-          <div className="text-base font-mono font-bold text-indigo-400 mt-1">Targeted Floor</div>
-          <span className="text-xs font-mono text-slate-300 mt-1 truncate">No 2008 Bazooka Stimulus</span>
+          <span className="text-xs font-mono uppercase tracking-wider text-slate-400">Global &amp; China Liquidity</span>
+          <div className="text-base font-mono font-bold text-indigo-400 mt-1">
+            {scorecards.china_liquidity_stance || "Targeted Floor"}
+          </div>
+          <span className="text-xs font-mono text-slate-300 mt-1 truncate">
+            {scorecards.china_liquidity_note || "Selective Credit Impulse"}
+          </span>
         </div>
 
         {/* Card 4: US Debt Interest Outlays */}

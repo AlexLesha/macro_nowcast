@@ -1078,6 +1078,46 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "35% Dynamic 252d VRP Z-Score + 25% VIX/VIX3M Slope + 20% True 25Δ IV Skew + 20% Live Macro/VP DB Regime",
     explanation: "Targets the 3–4 month horizon where Variance Risk Premium & term structure empirically achieve peak predictive R² (Bollerslev, Tauchen & Zhou).",
   },
+  "STOCK_BOND_CORR": {
+    formula: "Rolling 63D Pearson Correlation of Daily Log Returns: Corr(Δln(SPY), Δln(TLT))",
+    explanation: "Negative values (<-0.20) mean Treasuries hedge equity crashes (classic 60/40). Positive values (>+0.20) warn that inflation/fiscal risk is sinking stocks and bonds together.",
+  },
+  "AUD_JPY_CARRY": {
+    formula: "21D/63D Rate of Change & 252D Z-Score of AUD/JPY FX Rate",
+    explanation: "Institutional global carry-trade canary pairing pro-cyclical commodity FX (AUD) with low-yield funding currency (JPY). Sharp drops signal wholesale leverage unwinds before equities crack.",
+  },
+  "HYG_IEF_CREDIT": {
+    formula: "Ratio of High-Yield Corporate Credit ($HYG) to 7–10Y US Treasuries ($IEF)",
+    explanation: "Captures real-time corporate credit spread appetite while stripping out risk-free duration moves. Historically turns lower 2–6 weeks before S&P 500 market tops.",
+  },
+  "SYNTHETIC_FCI": {
+    formula: "Weighted Impulse of DFII10 Real Yield, USD ($UUP), Fed Net Liquidity, ^MOVE, HYG/IEF, and SPY",
+    explanation: "Composite Financial Conditions Impulse (0–100). Because tighter or looser money hits corporate capex with a lag, FCI leads US Real GDP & S&P 500 EPS growth by 2–3 quarters.",
+  },
+  "CONVEXITY_HEDGE": {
+    formula: "Efficacy Score Combining VRP Z-Score, Dealer GEX Regime, 25Δ Skew & Corr(SPY, TLT)",
+    explanation: "Identifies where crash protection delivers maximum downside payoff per dollar spent—choosing Put Spreads when vol is cheap, Collars when VRP is rich, and Gold when bonds fail as ballast.",
+  },
+  "TRANSMISSION_CASCADE": {
+    formula: "Stage 1 Plumbing/Carry -> Stage 2 Credit/Vol -> Stage 3 Leading Economy (PMI/FCI) -> Stage 4 Tape",
+    explanation: "Causal macro transmission chain verifying whether upstream liquidity and credit validate current S&P 500 price action.",
+  },
+  "COPPER_GOLD": {
+    formula: "(HG=F Copper Futures / GC=F Gold Futures) × 1000",
+    explanation: "Classic Druckenmiller/Gundlach barometer comparing industrial growth demand against monetary safety demand. Leads 10Y Treasury yields by ~60–90 days.",
+  },
+  "RSP_SPY_BREADTH": {
+    formula: "Equal-Weight S&P 500 ($RSP) ÷ Cap-Weight S&P 500 ($SPY)",
+    explanation: "Rising ratio proves broad institutional accumulation across the average stock; falling ratio while SPY hits highs exposes fragile narrow mega-cap concentration.",
+  },
+  "BACKWARDATION": {
+    formula: "Front Futures Price > 3-Month Deferred Price (Annualized Roll Yield > 0%)",
+    explanation: "Indicates acute physical inventory scarcity today: buyers pay a premium for immediate delivery, creating positive roll carry for ETF/futures holders.",
+  },
+  "CONTANGO": {
+    formula: "Front Futures Price < 3-Month Deferred Price (Annualized Roll Yield < 0%)",
+    explanation: "Indicates ample near-term supply and storage cost; passive futures ETFs bleed performance on every roll, favoring physical producer equities instead.",
+  },
 };
 
 export interface MetricTipProps {

@@ -297,6 +297,7 @@ class GlobalMacroStateManager:
                 },
                 "variant_perception": _vp_summary_safe(),
                 "labor_and_pmi": _labor_pmi_summary_safe(),
+                "cross_asset_alpha": _cross_asset_alpha_summary_safe(),
                 "_cache_tier": "live_computed",
                 "_cache_age_sec": 0.0,
             }
@@ -395,5 +396,17 @@ def _labor_pmi_summary_safe() -> Dict[str, Any]:
         except ImportError:
             from backend.app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
         return LaborAndPMIEngine.get_summary_for_global_state()
+    except Exception:
+        return {}
+
+
+def _cross_asset_alpha_summary_safe() -> Dict[str, Any]:
+    """Reads latest persisted Cross-Asset Leading Alpha & Hedging snapshot from DB (<5ms)."""
+    try:
+        try:
+            from app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+        except ImportError:
+            from backend.app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+        return CrossAssetAlphaEngine.get_summary_for_global_state()
     except Exception:
         return {}
