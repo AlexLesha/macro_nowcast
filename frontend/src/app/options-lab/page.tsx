@@ -6,6 +6,7 @@ import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
 import {
   ResponsiveContainer,
+  ComposedChart,
   BarChart,
   Bar,
   AreaChart,
@@ -33,6 +34,8 @@ import {
   Compass,
   Cpu,
   RefreshCw,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 
 const SUPPORTED_TICKERS = ["SPY", "QQQ", "IWM", "NVDA", "AAPL", "GLD", "TLT", "IBIT"];
@@ -78,6 +81,45 @@ function statusLabelText(status: string) {
   }
 }
 
+function StrikeLadderTooltip({ active, payload }: any) {
+  if (!active || !payload || !payload.length) return null;
+  const d = payload[0]?.payload;
+  if (!d) return null;
+  const isHotFlow = Number(d.vol_to_oi_ratio || 0) > 0.5;
+  return (
+    <div className="rounded-lg border border-slate-700 bg-[#0b1220]/95 p-3 shadow-2xl text-[11px] font-mono space-y-1.5 min-w-[230px]">
+      <div className="flex items-center justify-between border-b border-slate-800 pb-1">
+        <span className="font-black text-white">Strike ${Number(d.strike).toFixed(2)}</span>
+        <span className={Number(d.dist_from_spot_pct) >= 0 ? "text-emerald-400" : "text-rose-400"}>
+          {Number(d.dist_from_spot_pct) >= 0 ? "+" : ""}{d.dist_from_spot_pct}% vs Spot
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-0.5">
+        <span className="text-slate-400">Call GEX:</span>
+        <span className="text-right text-emerald-400 font-semibold">{d.call_gex_m >= 0 ? "+" : ""}{d.call_gex_m}M</span>
+        <span className="text-slate-400">Put GEX:</span>
+        <span className="text-right text-rose-400 font-semibold">{d.put_gex_m}M</span>
+        <span className="text-slate-300 font-bold">Net OI GEX:</span>
+        <span className="text-right text-white font-bold">{d.net_gex_m >= 0 ? "+" : ""}{d.net_gex_m}M</span>
+        <span className="text-amber-300">Intraday vGEX:</span>
+        <span className="text-right text-amber-300 font-bold">{d.net_vgex_m >= 0 ? "+" : ""}{d.net_vgex_m}M</span>
+        <span className="text-slate-400">Vanna (VEX):</span>
+        <span className="text-right text-cyan-300">{d.net_vanna_m >= 0 ? "+" : ""}{d.net_vanna_m}M</span>
+        <span className="text-slate-400">Charm (CEX):</span>
+        <span className="text-right text-purple-300">{d.net_charm_m >= 0 ? "+" : ""}{d.net_charm_m}M</span>
+      </div>
+      <div className="pt-1 border-t border-slate-800 flex items-center justify-between text-[10px]">
+        <span className="text-slate-400">
+          OI: {Number(d.call_oi || 0) + Number(d.put_oi || 0)} &bull; Vol: {Number(d.call_vol || 0) + Number(d.put_vol || 0)}
+        </span>
+        <span className={`px-1.5 py-0.5 rounded border font-bold ${isHotFlow ? "bg-amber-950/80 border-amber-500/60 text-amber-300" : "bg-slate-900 border-slate-700 text-slate-300"}`}>
+          Vol/OI {d.vol_to_oi_ratio}x
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export default function OptionsLabPage() {
   const [selectedTicker, setSelectedTicker] = useState<string>("SPY");
   const [customTickerInput, setCustomTickerInput] = useState<string>("");
@@ -87,8 +129,9 @@ export default function OptionsLabPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshingHist, setRefreshingHist] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [strikeMetric, setStrikeMetric] = useState<"net_gex_m" | "vgex_m" | "vex_m" | "cex_m">("net_gex_m");
-  const [clock2ChartTab, setClock2ChartTab] = useState<"curve" | "vrp">("curve");
+  const [chart1AMode, setChart1AMode] = useState<"split_gex" | "oi_vs_vgex" | "vanna" | "charm">("split_gex");
+  const [zoomPct, setZoomPct] = useState<3 | 6 | 10>(6);
+  const [expandChart1A, setExpandChart1A] = useState<boolean>(false);
 
   const fetchDashboard = (tk: string, force = false) => {
     setLoading(true);
@@ -444,122 +487,271 @@ export default function OptionsLabPage() {
               </div>
             </div>
 
-            {/* Charts 1A & 1B Side-by-Side */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Chart 1A: Strike Profile */}
-              <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-mono font-bold text-slate-200 uppercase">
-                    Chart 1A &bull; Dealer Strike Profile (${selectedTicker})
-                  </span>
-                  <div className="flex flex-wrap gap-1 font-mono text-[10px]">
-                    {[
-                      { k: "net_gex_m", lbl: "Net GEX (OI)" },
-                      { k: "vgex_m", lbl: "Intraday vGEX" },
-                      { k: "vex_m", lbl: "Vanna (VEX)" },
-                      { k: "cex_m", lbl: "Charm (CEX)" },
-                    ].map((tab) => (
-                      <button
-                        key={tab.k}
-                        onClick={() => setStrikeMetric(tab.k as any)}
-                        className={`px-2 py-0.5 rounded border transition ${
-                          strikeMetric === tab.k
-                            ? "bg-cyan-950 border-cyan-600 text-cyan-200 font-bold"
-                            : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
-                        }`}
-                      >
-                        {tab.lbl}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+            {/* Shared Clock 1 Strike Zoom Bar & Intraday vGEX Divergence Strip */}
+            {(() => {
+              const rawLadder: any[] = c1.strike_ladder || (c1.strike_profile || []).map((r: any) => ({
+                ...r,
+                dist_from_spot_pct: liveSpot ? Number((((r.strike - liveSpot) / liveSpot) * 100).toFixed(2)) : 0,
+                call_gex_m: Number(r.net_gex_m) >= 0 ? r.net_gex_m : 0,
+                put_gex_m: Number(r.net_gex_m) < 0 ? r.net_gex_m : 0,
+                net_vgex_m: r.vgex_m ?? 0,
+                net_vanna_m: r.vex_m ?? 0,
+                net_charm_m: r.cex_m ?? 0,
+                call_vol: 0,
+                put_vol: 0,
+                vol_to_oi_ratio: 0,
+              }));
+              const zoomedLadder = rawLadder.filter((item) => {
+                const dist = item.dist_from_spot_pct ?? (liveSpot ? ((item.strike - liveSpot) / liveSpot) * 100 : 0);
+                return Math.abs(dist) <= zoomPct;
+              });
+              const activeLadder = zoomedLadder.length >= 3 ? zoomedLadder : rawLadder;
+              const minK = activeLadder.length ? activeLadder[0].strike : (liveSpot ? liveSpot * (1 - zoomPct / 100) : 0);
+              const maxK = activeLadder.length ? activeLadder[activeLadder.length - 1].strike : (liveSpot ? liveSpot * (1 + zoomPct / 100) : 1000);
 
-                <div className="w-full" style={{ height: 240 }}>
-                  <ResponsiveContainer width="100%" height={240}>
-                    <BarChart data={c1.strike_profile || []} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                      <XAxis dataKey="strike" tick={{ fill: "#94a3b8", fontSize: 10 }} />
-                      <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} />
-                      <Tooltip
-                        contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: "8px", fontSize: "11px" }}
-                      />
-                      <ReferenceLine y={0} stroke="#475569" />
-                      <Bar dataKey={strikeMetric} name={strikeMetric.toUpperCase()}>
-                        {(c1.strike_profile || []).map((entry: any, idx: number) => (
-                          <Cell
-                            key={`cell-${idx}`}
-                            fill={Number(entry[strikeMetric] || 0) >= 0 ? "#34d399" : "#fb7185"}
-                          />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
+              const rawDensity: any[] = bl?.density_curve || [];
+              const zoomedDensity = rawDensity.filter((pt) => {
+                const dist = pt.dist_from_spot_pct ?? (liveSpot ? ((pt.strike - liveSpot) / liveSpot) * 100 : 0);
+                return Math.abs(dist) <= zoomPct;
+              });
+              const activeDensity = zoomedDensity.length >= 5 ? zoomedDensity : rawDensity;
+              const dMinK = activeDensity.length ? activeDensity[0].strike : minK;
+              const dMaxK = activeDensity.length ? activeDensity[activeDensity.length - 1].strike : maxK;
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 pt-1 border-t border-slate-800/80">
-                  <span>Put Wall: <strong className="text-rose-300">${c1.put_wall}</strong></span>
-                  <span>Gamma Flip: <strong className="text-amber-300">${c1.gamma_flip}</strong></span>
-                  <span>Spot: <strong className="text-white">${liveSpot}</strong></span>
-                  <span>Call Wall: <strong className="text-emerald-300">${c1.call_wall}</strong></span>
-                </div>
-              </div>
+              const vgDiv = c1.vgex_divergence;
+              const vgStatus = vgDiv?.oi_vs_vgex_status || "WALLS_CONFIRMED";
 
-              {/* Chart 1B: Breeden-Litzenberger OPEX Density */}
-              <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-mono font-bold text-slate-200 uppercase">
-                    Chart 1B &bull; <MetricTip term="BREEDEN-LITZENBERGER">Breeden-Litzenberger OPEX Density</MetricTip> ({c1.next_monthly_opex})
-                  </span>
-                  <span className="text-[10px] font-mono text-cyan-300">
-                    Magnet (Mode): <strong>${bl?.implied_mode_price ?? "—"}</strong>
-                  </span>
-                </div>
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#090e18] border border-slate-800 px-3.5 py-2.5 text-xs font-mono">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-slate-400 uppercase font-bold">Strike Zoom:</span>
+                      {[
+                        { pct: 3 as const, label: "±3% (Tight)" },
+                        { pct: 6 as const, label: "±6% (Default)" },
+                        { pct: 10 as const, label: "±10% (Full)" },
+                      ].map((zp) => (
+                        <button
+                          key={zp.pct}
+                          onClick={() => setZoomPct(zp.pct)}
+                          className={`px-2.5 py-1 rounded border transition ${
+                            zoomPct === zp.pct
+                              ? "bg-cyan-950 border-cyan-500 text-cyan-200 font-bold"
+                              : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
+                          }`}
+                        >
+                          {zp.label}
+                        </button>
+                      ))}
+                      <span className="text-slate-500 ml-1">({activeLadder.length} active strikes)</span>
+                    </div>
 
-                {bl?.available && (bl.density_curve || []).length > 0 ? (
-                  <div className="w-full" style={{ height: 240 }}>
-                    <ResponsiveContainer width="100%" height={240}>
-                      <AreaChart data={bl.density_curve} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                        <XAxis dataKey="strike" tick={{ fill: "#94a3b8", fontSize: 10 }} />
-                        <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} />
-                        <Tooltip
-                          contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: "8px", fontSize: "11px" }}
-                        />
-                        <Area
-                          type="monotone"
-                          dataKey="probability_density"
-                          name="Risk-Neutral PDF"
-                          stroke="#22d3ee"
-                          fill="#0891b2"
-                          fillOpacity={0.35}
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
+                    {vgDiv && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-slate-400">
+                          Intraday vGEX Walls: <strong className="text-rose-300">${vgDiv.vgex_put_wall}</strong> / <strong className="text-emerald-300">${vgDiv.vgex_call_wall}</strong>
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded border font-bold text-[11px] ${
+                            vgStatus === "BREAKOUT_REPRICING_UP"
+                              ? "bg-emerald-950/70 border-emerald-500/50 text-emerald-300"
+                              : vgStatus === "BREAKDOWN_REPRICING_DOWN"
+                                ? "bg-rose-950/70 border-rose-500/50 text-rose-300"
+                                : "bg-slate-900 border-slate-700 text-cyan-300"
+                          }`}
+                        >
+                          {vgStatus.replace(/_/g, " ")}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                ) : (
-                  <div className="h-[240px] flex items-center justify-center text-xs font-mono text-slate-500 border border-dashed border-slate-800 rounded-lg">
-                    Insufficient bid/ask call strikes on {c1.next_monthly_opex} to fit Breeden-Litzenberger spline.
-                  </div>
-                )}
 
-                <div className="grid grid-cols-3 gap-2 text-[11px] font-mono pt-1 border-t border-slate-800/80">
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">1σ Implied Cone (16th–84th)</span>
-                    <strong className="text-cyan-300">
-                      ${bl?.implied_range_1sigma?.[0] ?? "—"} – ${bl?.implied_range_1sigma?.[1] ?? "—"}
-                    </strong>
+                  {/* Row 1 (Clock 1): Charts 1A & 1B Side-by-Side (2 per row on xl+) */}
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                    {/* Chart 1A: Granular Strike Exposure Profile */}
+                    <div className={`${expandChart1A ? "xl:col-span-2" : ""} p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-mono font-bold text-slate-200 uppercase">
+                          Chart 1A &bull; Granular Strike Exposure Profile (${selectedTicker})
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
+                          {[
+                            { k: "split_gex", lbl: "Split GEX (Calls vs Puts)" },
+                            { k: "oi_vs_vgex", lbl: "OI GEX vs. Intraday vGEX" },
+                            { k: "vanna", lbl: "Vanna (VEX)" },
+                            { k: "charm", lbl: "Charm (CEX)" },
+                          ].map((tab) => (
+                            <button
+                              key={tab.k}
+                              onClick={() => setChart1AMode(tab.k as any)}
+                              className={`px-2 py-1 rounded border transition ${
+                                chart1AMode === tab.k
+                                  ? "bg-cyan-950 border-cyan-600 text-cyan-200 font-bold"
+                                  : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
+                              }`}
+                            >
+                              {tab.lbl}
+                            </button>
+                          ))}
+                          <button
+                            onClick={() => setExpandChart1A((prev) => !prev)}
+                            title={expandChart1A ? "Collapse to 50% width" : "Expand Chart 1A full-width"}
+                            className="p-1 rounded border border-slate-700 bg-slate-900 text-slate-300 hover:text-white ml-1"
+                          >
+                            {expandChart1A ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="w-full h-[340px]">
+                        <ResponsiveContainer width="100%" height={340}>
+                          <ComposedChart
+                            data={activeLadder}
+                            stackOffset={chart1AMode === "split_gex" ? "sign" : "none"}
+                            barCategoryGap="12%"
+                            margin={{ top: 18, right: 12, left: -12, bottom: 0 }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                            <XAxis
+                              dataKey="strike"
+                              type="number"
+                              domain={["dataMin", "dataMax"]}
+                              tickCount={9}
+                              padding={{ left: 10, right: 10 }}
+                              tickFormatter={(v) => `$${Math.round(Number(v))}`}
+                              tick={{ fill: "#94a3b8", fontSize: 10 }}
+                            />
+                            <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} />
+                            <Tooltip content={<StrikeLadderTooltip />} />
+                            <Legend wrapperStyle={{ fontSize: "10px" }} />
+                            <ReferenceLine y={0} stroke="#475569" />
+                            {liveSpot != null && liveSpot >= minK && liveSpot <= maxK && (
+                              <ReferenceLine x={liveSpot} stroke="#ffffff" strokeDasharray="4 4" label={{ value: "Spot", position: "top", fill: "#ffffff", fontSize: 10 }} />
+                            )}
+                            {c1.gamma_flip != null && c1.gamma_flip >= minK && c1.gamma_flip <= maxK && (
+                              <ReferenceLine x={c1.gamma_flip} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: "Flip", position: "top", fill: "#fbbf24", fontSize: 10 }} />
+                            )}
+                            {c1.call_wall != null && c1.call_wall >= minK && c1.call_wall <= maxK && (
+                              <ReferenceLine x={c1.call_wall} stroke="#10b981" strokeDasharray="2 3" label={{ value: "Call Wall", position: "top", fill: "#34d399", fontSize: 10 }} />
+                            )}
+                            {c1.put_wall != null && c1.put_wall >= minK && c1.put_wall <= maxK && (
+                              <ReferenceLine x={c1.put_wall} stroke="#f43f5e" strokeDasharray="2 3" label={{ value: "Put Wall", position: "top", fill: "#fb7185", fontSize: 10 }} />
+                            )}
+
+                            {chart1AMode === "split_gex" && (
+                              <>
+                                <Bar dataKey="call_gex_m" stackId="gex" name="Call GEX (+)" fill="#10b981" maxBarSize={18} />
+                                <Bar dataKey="put_gex_m" stackId="gex" name="Put GEX (−)" fill="#f43f5e" maxBarSize={18} />
+                                <Line type="monotone" dataKey="net_gex_m" name="Net GEX" stroke="#e2e8f0" strokeWidth={1.8} dot={false} />
+                              </>
+                            )}
+                            {chart1AMode === "oi_vs_vgex" && (
+                              <>
+                                <Bar dataKey="net_gex_m" name="Installed OI GEX ($M)" fill="#38bdf8" fillOpacity={0.38} maxBarSize={18} />
+                                <Bar dataKey="net_vgex_m" name="Intraday vGEX Flow ($M)" fill="#f59e0b" maxBarSize={12} />
+                                <Line type="stepAfter" dataKey="net_vgex_m" name="vGEX Flow Overlay" stroke="#fbbf24" strokeWidth={1.6} dot={false} />
+                              </>
+                            )}
+                            {chart1AMode === "vanna" && (
+                              <Bar dataKey="net_vanna_m" name="Net Vanna (VEX $M)" maxBarSize={18}>
+                                {activeLadder.map((entry: any, idx: number) => (
+                                  <Cell key={`vanna-${idx}`} fill={Number(entry.net_vanna_m || 0) >= 0 ? "#22d3ee" : "#fb7185"} />
+                                ))}
+                              </Bar>
+                            )}
+                            {chart1AMode === "charm" && (
+                              <Bar dataKey="net_charm_m" name="Net Charm (CEX $M)" maxBarSize={18}>
+                                {activeLadder.map((entry: any, idx: number) => (
+                                  <Cell key={`charm-${idx}`} fill={Number(entry.net_charm_m || 0) >= 0 ? "#a855f7" : "#fb7185"} />
+                                ))}
+                              </Bar>
+                            )}
+                          </ComposedChart>
+                        </ResponsiveContainer>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 pt-1 border-t border-slate-800/80">
+                        <span>OI Put Wall: <strong className="text-rose-300">${c1.put_wall}</strong></span>
+                        <span>Gamma Flip: <strong className="text-amber-300">${c1.gamma_flip}</strong></span>
+                        <span>Spot: <strong className="text-white">${liveSpot}</strong></span>
+                        <span>OI Call Wall: <strong className="text-emerald-300">${c1.call_wall}</strong></span>
+                      </div>
+                    </div>
+
+                    {/* Chart 1B: Breeden-Litzenberger OPEX Density */}
+                    <div className={`${expandChart1A ? "xl:col-span-2" : ""} p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-mono font-bold text-slate-200 uppercase">
+                          Chart 1B &bull; <MetricTip term="BREEDEN-LITZENBERGER">Breeden-Litzenberger OPEX Density</MetricTip> ({c1.next_monthly_opex})
+                        </span>
+                        <span className="text-[10px] font-mono text-cyan-300">
+                          Magnet (Mode): <strong>${bl?.implied_mode_price ?? "—"}</strong>
+                        </span>
+                      </div>
+
+                      {bl?.available && activeDensity.length > 0 ? (
+                        <div className="w-full h-[340px]">
+                          <ResponsiveContainer width="100%" height={340}>
+                            <AreaChart data={activeDensity} margin={{ top: 18, right: 12, left: -12, bottom: 0 }}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                              <XAxis
+                                dataKey="strike"
+                                type="number"
+                                domain={["dataMin", "dataMax"]}
+                                tickCount={9}
+                                tickFormatter={(v) => `$${Math.round(Number(v))}`}
+                                tick={{ fill: "#94a3b8", fontSize: 10 }}
+                              />
+                              <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} />
+                              <Tooltip
+                                contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: "8px", fontSize: "11px" }}
+                                formatter={(val: any) => [Number(val).toFixed(5), "Risk-Neutral PDF"]}
+                                labelFormatter={(lbl) => `Strike: $${Number(lbl).toFixed(2)}`}
+                              />
+                              {liveSpot != null && liveSpot >= dMinK && liveSpot <= dMaxK && (
+                                <ReferenceLine x={liveSpot} stroke="#ffffff" strokeDasharray="4 4" label={{ value: "Spot", position: "top", fill: "#ffffff", fontSize: 10 }} />
+                              )}
+                              {bl?.implied_mode_price != null && bl.implied_mode_price >= dMinK && bl.implied_mode_price <= dMaxK && (
+                                <ReferenceLine x={bl.implied_mode_price} stroke="#22d3ee" strokeDasharray="2 3" label={{ value: "Mode", position: "top", fill: "#22d3ee", fontSize: 10 }} />
+                              )}
+                              <Area
+                                type="monotone"
+                                dataKey="probability_density"
+                                name="Risk-Neutral PDF"
+                                stroke="#22d3ee"
+                                fill="#0891b2"
+                                fillOpacity={0.35}
+                              />
+                            </AreaChart>
+                          </ResponsiveContainer>
+                        </div>
+                      ) : (
+                        <div className="h-[340px] flex items-center justify-center text-xs font-mono text-slate-500 border border-dashed border-slate-800 rounded-lg">
+                          Insufficient bid/ask call strikes on {c1.next_monthly_opex} to fit Breeden-Litzenberger spline.
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-3 gap-2 text-[11px] font-mono pt-1 border-t border-slate-800/80">
+                        <div>
+                          <span className="text-slate-400 text-[10px] block">1σ Implied Cone (16th–84th)</span>
+                          <strong className="text-cyan-300">
+                            ${bl?.implied_range_1sigma?.[0] ?? "—"} – ${bl?.implied_range_1sigma?.[1] ?? "—"}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 text-[10px] block">Downside −5% Tail Prob</span>
+                          <strong className="text-rose-400">{bl?.tail_prob_down_5pct ?? 0}%</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 text-[10px] block">Upside +5% Tail Prob</span>
+                          <strong className="text-emerald-400">{bl?.tail_prob_up_5pct ?? 0}%</strong>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">Downside −5% Tail Prob</span>
-                    <strong className="text-rose-400">{bl?.tail_prob_down_5pct ?? 0}%</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">Upside +5% Tail Prob</span>
-                    <strong className="text-emerald-400">{bl?.tail_prob_up_5pct ?? 0}%</strong>
-                  </div>
-                </div>
-              </div>
-            </div>
+                </>
+              );
+            })()}
           </section>
         )}
 
@@ -684,40 +876,21 @@ export default function OptionsLabPage() {
               </div>
             </div>
 
-            {/* Chart 2A: Vol Term Structure & 252d Rolling VRP Z-Score */}
+            {/* Row 2 (Clock 2): Chart 2A & Chart 2B Side-by-Side */}
             {volTerm && (
-              <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-mono font-bold text-slate-200 uppercase">
-                    Chart 2A &bull; Vol Term Structure &amp; Dynamic 252d Rolling VRP History ({volTerm.count} Days in DB)
-                  </span>
-                  <div className="flex gap-1.5 font-mono text-xs">
-                    <button
-                      onClick={() => setClock2ChartTab("curve")}
-                      className={`px-2.5 py-1 rounded border transition ${
-                        clock2ChartTab === "curve"
-                          ? "bg-cyan-950 border-cyan-600 text-cyan-200 font-bold"
-                          : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
-                      }`}
-                    >
-                      VIX9D &rarr; VIX6M Curve vs 1Y Median
-                    </button>
-                    <button
-                      onClick={() => setClock2ChartTab("vrp")}
-                      className={`px-2.5 py-1 rounded border transition ${
-                        clock2ChartTab === "vrp"
-                          ? "bg-cyan-950 border-cyan-600 text-cyan-200 font-bold"
-                          : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
-                      }`}
-                    >
-                      252d Rolling VRP Z-Score (+2σ / −1.5σ)
-                    </button>
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {/* Chart 2A: Live VIX Term Structure vs 1Y Median */}
+                <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-mono font-bold text-slate-200 uppercase">
+                      Chart 2A &bull; Live VIX Term Structure (VIX9D &rarr; VIX6M) vs 1Y Median
+                    </span>
+                    <span className="text-[10px] font-mono text-cyan-300">
+                      {volTerm.count} DB Days
+                    </span>
                   </div>
-                </div>
-
-                <div className="w-full" style={{ height: 240 }}>
-                  <ResponsiveContainer width="100%" height={240}>
-                    {clock2ChartTab === "curve" ? (
+                  <div className="w-full h-[280px]">
+                    <ResponsiveContainer width="100%" height={280}>
                       <LineChart data={volTerm.term_curve || []} margin={{ top: 8, right: 16, left: -12, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                         <XAxis dataKey="tenor" tick={{ fill: "#94a3b8", fontSize: 11 }} />
@@ -727,20 +900,35 @@ export default function OptionsLabPage() {
                         <Line type="monotone" dataKey="current" name="Current VIX Term Curve" stroke="#22d3ee" strokeWidth={2.5} />
                         <Line type="monotone" dataKey="median_1y" name="1-Year DB Median" stroke="#94a3b8" strokeDasharray="4 4" strokeWidth={1.8} />
                       </LineChart>
-                    ) : (
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                {/* Chart 2B: 252-Day Rolling VRP Z-Score & Stress Thresholds */}
+                <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-mono font-bold text-slate-200 uppercase">
+                      Chart 2B &bull; 252-Day Rolling VRP Z-Score &amp; Stress Thresholds
+                    </span>
+                    <span className="text-[10px] font-mono text-purple-300">
+                      Triggers: +2.0σ Crowding / −1.5σ Stress
+                    </span>
+                  </div>
+                  <div className="w-full h-[280px]">
+                    <ResponsiveContainer width="100%" height={280}>
                       <LineChart data={volTerm.history || []} margin={{ top: 8, right: 16, left: -12, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                         <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 10 }} minTickGap={28} />
                         <YAxis domain={[-3, 3.5]} tick={{ fill: "#94a3b8", fontSize: 10 }} />
                         <Tooltip contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: "8px", fontSize: "11px" }} />
                         <Legend wrapperStyle={{ fontSize: "11px" }} />
-                        <ReferenceLine y={2.0} stroke="#f43f5e" strokeDasharray="4 4" />
+                        <ReferenceLine y={2.0} stroke="#f43f5e" strokeDasharray="4 4" label={{ value: "+2σ", position: "insideTopRight", fill: "#fb7185", fontSize: 10 }} />
                         <ReferenceLine y={0} stroke="#475569" />
-                        <ReferenceLine y={-1.5} stroke="#fbbf24" strokeDasharray="4 4" />
+                        <ReferenceLine y={-1.5} stroke="#fbbf24" strokeDasharray="4 4" label={{ value: "-1.5σ", position: "insideBottomRight", fill: "#fbbf24", fontSize: 10 }} />
                         <Line type="monotone" dataKey="vrp_z_252d" name="Rolling 252d VRP Z-Score" stroke="#a855f7" strokeWidth={2} dot={false} />
                       </LineChart>
-                    )}
-                  </ResponsiveContainer>
+                    </ResponsiveContainer>
+                  </div>
                 </div>
               </div>
             )}

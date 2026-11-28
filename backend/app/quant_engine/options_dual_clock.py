@@ -536,7 +536,11 @@ def _compute_breeden_litzenberger_density(
     if np.all(C_mono == C_mono[0]):
         return empty_out
 
-    grid = np.linspace(float(K[0]), float(K[-1]), 60)
+    eval_lo = max(float(K[0]), spot * 0.90)
+    eval_hi = min(float(K[-1]), spot * 1.10)
+    if eval_hi <= eval_lo:
+        eval_lo, eval_hi = float(K[0]), float(K[-1])
+    grid = np.linspace(eval_lo, eval_hi, 60)
     try:
         smooth_s = max(1e-4, len(K) * ((0.0025 * spot) ** 2))
         spline = UnivariateSpline(K, C_mono, k=3, s=smooth_s)
@@ -574,7 +578,11 @@ def _compute_breeden_litzenberger_density(
     tail_up_5 = (1.0 - float(np.interp(spot * 1.05, grid, cdf))) * 100.0
 
     density_curve = [
-        {"strike": round(float(k_v), 2), "probability_density": round(float(p_v), 6)}
+        {
+            "strike": round(float(k_v), 2),
+            "dist_from_spot_pct": round(((float(k_v) - spot) / spot) * 100.0, 2),
+            "probability_density": round(float(p_v), 6),
+        }
         for k_v, p_v in zip(grid, pdf)
     ]
 
@@ -717,19 +725,37 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
                 kf = round(float(kv), 2)
                 slot = strike_map.get(kf)
                 if slot is None:
-                    slot = {"net_gex_m": 0.0, "vgex_m": 0.0, "vex_m": 0.0, "cex_m": 0.0, "call_gex": 0.0, "put_gex": 0.0, "call_oi": 0.0, "put_oi": 0.0}
+                    slot = {
+                        "net_gex_m": 0.0,
+                        "vgex_m": 0.0,
+                        "vex_m": 0.0,
+                        "cex_m": 0.0,
+                        "call_gex": 0.0,
+                        "put_gex": 0.0,
+                        "call_vgex": 0.0,
+                        "put_vgex": 0.0,
+                        "call_oi": 0.0,
+                        "put_oi": 0.0,
+                        "call_vol": 0.0,
+                        "put_vol": 0.0,
+                    }
                     strike_map[kf] = slot
                 gv = float(gex_arr[idx_k])
+                vgv = float(vgex_arr[idx_k])
                 slot["net_gex_m"] += gv
-                slot["vgex_m"] += float(vgex_arr[idx_k])
+                slot["vgex_m"] += vgv
                 slot["vex_m"] += float(vex_arr[idx_k])
                 slot["cex_m"] += float(cex_arr[idx_k])
                 if is_call:
                     slot["call_gex"] += gv
+                    slot["call_vgex"] += vgv
                     slot["call_oi"] += float(OI[idx_k])
+                    slot["call_vol"] += float(VOL[idx_k])
                 else:
                     slot["put_gex"] += gv
+                    slot["put_vgex"] += vgv
                     slot["put_oi"] += float(OI[idx_k])
+                    slot["put_vol"] += float(VOL[idx_k])
 
         total_gex_m += exp_net
         total_abs_gex += exp_abs
@@ -763,6 +789,68 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
     else:
         pin_flag = "DISTRIBUTED_GAMMA"
 
+    # Full consecutive active strike ladder within ±10% of spot (no top-8/28 truncation)
+    lower_bound = spot * 0.90
+    upper_bound = spot * 1.10
+    strike_ladder: List[Dict[str, Any]] = []
+    for k in sorted_k:
+        if lower_bound <= k <= upper_bound:
+            row = strike_map[k]
+            if (row["call_oi"] + row["put_oi"] + row["call_vol"] + row["put_vol"]) <= 0:
+                continue
+            strike_ladder.append({
+                "strike": round(float(k), 2),
+                "dist_from_spot_pct": round(((k - spot) / spot) * 100.0, 2),
+                "call_gex_m": round(row["call_gex"], 3),
+                "put_gex_m": round(row["put_gex"], 3),
+                "net_gex_m": round(row["call_gex"] + row["put_gex"], 3),
+                "call_vgex_m": round(row["call_vgex"], 3),
+                "put_vgex_m": round(row["put_vgex"], 3),
+                "net_vgex_m": round(row["call_vgex"] + row["put_vgex"], 3),
+                "net_vanna_m": round(row["vex_m"], 3),
+                "net_charm_m": round(row["cex_m"], 3),
+                "call_oi": int(row["call_oi"]),
+                "put_oi": int(row["put_oi"]),
+                "call_vol": int(row["call_vol"]),
+                "put_vol": int(row["put_vol"]),
+                "vol_to_oi_ratio": round(
+                    (row["call_vol"] + row["put_vol"]) / max(1.0, row["call_oi"] + row["put_oi"]), 2
+                ),
+            })
+
+    # Fresh-Flow Intraday Divergence Detector (OI Walls vs. Intraday vGEX Walls)
+    active_k = [item["strike"] for item in strike_ladder] or sorted_k
+    best_vg_call_k = max(active_k, key=lambda k: strike_map.get(k, {}).get("call_vgex", 0.0))
+    vgex_call_wall = best_vg_call_k if strike_map.get(best_vg_call_k, {}).get("call_vgex", 0.0) > 0 else call_wall
+    best_vg_put_k = min(active_k, key=lambda k: strike_map.get(k, {}).get("put_vgex", 0.0))
+    vgex_put_wall = best_vg_put_k if strike_map.get(best_vg_put_k, {}).get("put_vgex", 0.0) < 0 else put_wall
+
+    vg_call_slot = strike_map.get(vgex_call_wall, {})
+    vg_put_slot = strike_map.get(vgex_put_wall, {})
+    c_vol_oi = round(vg_call_slot.get("call_vol", 0.0) / max(1.0, vg_call_slot.get("call_oi", 0.0)), 2)
+    p_vol_oi = round(vg_put_slot.get("put_vol", 0.0) / max(1.0, vg_put_slot.get("put_oi", 0.0)), 2)
+    up_repricing = (vgex_call_wall > call_wall) and (vg_call_slot.get("call_vol", 0.0) > 0.35 * max(1.0, vg_call_slot.get("call_oi", 0.0)))
+    dn_repricing = (vgex_put_wall < put_wall) and (vg_put_slot.get("put_vol", 0.0) > 0.35 * max(1.0, vg_put_slot.get("put_oi", 0.0)))
+    if up_repricing:
+        vgex_status = "BREAKOUT_REPRICING_UP"
+    elif dn_repricing:
+        vgex_status = "BREAKDOWN_REPRICING_DOWN"
+    else:
+        vgex_status = "WALLS_CONFIRMED"
+
+    vgex_divergence = {
+        "vgex_call_wall": round(float(vgex_call_wall), 2),
+        "vgex_put_wall": round(float(vgex_put_wall), 2),
+        "oi_call_wall": round(float(call_wall), 2),
+        "oi_put_wall": round(float(put_wall), 2),
+        "oi_vs_vgex_status": vgex_status,
+        "vgex_call_vol": int(vg_call_slot.get("call_vol", 0.0)),
+        "vgex_put_vol": int(vg_put_slot.get("put_vol", 0.0)),
+        "call_vol_oi_ratio": c_vol_oi,
+        "put_vol_oi_ratio": p_vol_oi,
+    }
+
+    # Retain compact strike_profile for backward compatibility alongside full strike_ladder
     near_strikes = [k for k in sorted_k if spot * 0.88 <= k <= spot * 1.12]
     if len(near_strikes) > 28:
         step = max(1, len(near_strikes) // 28)
@@ -805,6 +893,8 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
         "opex_net_gex_m": round(opex_net_gex, 2),
         "opex_gamma_share_pct": opex_gamma_share_pct,
         "opex_pin_flag": pin_flag,
+        "strike_ladder": strike_ladder,
+        "vgex_divergence": vgex_divergence,
         "strike_profile": strike_profile,
         "breeden_litzenberger": bl_density,
     }
@@ -1035,25 +1125,29 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
     if not force_refresh:
         mem = _MEM_DUAL_CLOCK.get(sym)
         if mem and (time.time() - mem[0]) < _MEM_TTL_SEC:
-            out = dict(mem[1])
-            out["source_status"] = "CACHED"
-            return out
+            mem_c1 = (mem[1] or {}).get("clock1_opex") or {}
+            if "strike_ladder" in mem_c1 and "vgex_divergence" in mem_c1:
+                out = dict(mem[1])
+                out["source_status"] = "CACHED"
+                return out
 
         try:
             with SessionLocal() as db:
                 rec = db.query(OptionsDualClockCache).filter_by(ticker=sym).first()
                 if rec and _is_cache_fresh(rec.as_of_utc, now_utc):
-                    payload = {
-                        "ticker": sym,
-                        "spot_price": rec.spot_price,
-                        "as_of_utc": _ensure_utc(rec.as_of_utc).isoformat(),
-                        "next_monthly_opex": rec.next_monthly_opex.isoformat() if rec.next_monthly_opex else None,
-                        "source_status": "CACHED",
-                        "clock1_opex": json.loads(rec.clock1_json),
-                        "clock2_macro_vol": json.loads(rec.clock2_json),
-                    }
-                    _MEM_DUAL_CLOCK[sym] = (time.time(), payload)
-                    return payload
+                    c1_loaded = json.loads(rec.clock1_json)
+                    if "strike_ladder" in c1_loaded and "vgex_divergence" in c1_loaded:
+                        payload = {
+                            "ticker": sym,
+                            "spot_price": rec.spot_price,
+                            "as_of_utc": _ensure_utc(rec.as_of_utc).isoformat(),
+                            "next_monthly_opex": rec.next_monthly_opex.isoformat() if rec.next_monthly_opex else None,
+                            "source_status": "CACHED",
+                            "clock1_opex": c1_loaded,
+                            "clock2_macro_vol": json.loads(rec.clock2_json),
+                        }
+                        _MEM_DUAL_CLOCK[sym] = (time.time(), payload)
+                        return payload
         except Exception as e:
             logger.debug(f"[DualClock] DB cache read notice: {e}")
 
