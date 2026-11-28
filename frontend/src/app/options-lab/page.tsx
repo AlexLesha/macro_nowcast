@@ -5,6 +5,22 @@ import Link from "next/link";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
 import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  AreaChart,
+  Area,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ReferenceLine,
+  Cell,
+} from "recharts";
+import {
   ShieldCheck,
   Zap,
   Calendar,
@@ -16,9 +32,10 @@ import {
   Activity,
   Compass,
   Cpu,
+  RefreshCw,
 } from "lucide-react";
 
-const SUPPORTED_TICKERS = ["SPY", "QQQ", "IWM", "NVDA", "IBIT", "GLD", "TLT", "USO", "XLK", "XLF", "XLE"];
+const SUPPORTED_TICKERS = ["SPY", "QQQ", "IWM", "NVDA", "AAPL", "GLD", "TLT", "IBIT"];
 
 function biasBadgeStyle(bias: string) {
   switch (bias) {
@@ -63,37 +80,60 @@ function statusLabelText(status: string) {
 
 export default function OptionsLabPage() {
   const [selectedTicker, setSelectedTicker] = useState<string>("SPY");
+  const [customTickerInput, setCustomTickerInput] = useState<string>("");
+  const [dualClock, setDualClock] = useState<any>(null);
+  const [volTerm, setVolTerm] = useState<any>(null);
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [refreshingHist, setRefreshingHist] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [strikeMetric, setStrikeMetric] = useState<"net_gex_m" | "vgex_m" | "vex_m" | "cex_m">("net_gex_m");
+  const [clock2ChartTab, setClock2ChartTab] = useState<"curve" | "vrp">("curve");
 
   const fetchDashboard = (tk: string, force = false) => {
     setLoading(true);
     setErrorMsg(null);
-    fetch(getApiUrl(`/api/v1/options-lab/dashboard?ticker=${encodeURIComponent(tk)}&force=${force}`), {
-      cache: "no-store",
-    })
-      .then((r) => {
-        if (!r.ok) {
-          return fetch(getApiUrl(`/api/options-lab/dashboard?ticker=${encodeURIComponent(tk)}&force=${force}`), { cache: "no-store" })
-            .then((r2) => (r2.ok ? r2.json() : null));
+    const encTk = encodeURIComponent(tk);
+    Promise.all([
+      fetch(getApiUrl(`/api/v1/options-lab/dual-clock/${encTk}?force=${force}`), { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(getApiUrl(`/api/v1/options-lab/vol-term-structure`), { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(getApiUrl(`/api/v1/options-lab/dashboard?ticker=${encTk}&force=${force}`), { cache: "no-store" })
+        .then((r) => {
+          if (!r.ok) {
+            return fetch(getApiUrl(`/api/options-lab/dashboard?ticker=${encTk}&force=${force}`), { cache: "no-store" })
+              .then((r2) => (r2.ok ? r2.json() : null));
+          }
+          return r.json();
+        })
+        .catch(() => null),
+    ])
+      .then(([dcJson, vtJson, dashJson]) => {
+        if (dcJson && dcJson.ticker) setDualClock(dcJson);
+        if (vtJson && vtJson.status === "ok") setVolTerm(vtJson);
+        if (dashJson && dashJson.status === "ok") setData(dashJson);
+        if (!dcJson && !dashJson && !data) {
+          setErrorMsg(`Live option chains unavailable for $${tk}. Click Sync Live Data to retry.`);
         }
-        return r.json();
-      })
-      .then((json) => {
-        if (json && json.status === "ok") {
-          setData(json);
-        } else if (!data) {
-          setErrorMsg("Options Lab engines are warming. Click Sync Live Data to retry.");
-        }
-      })
-      .catch((e) => {
-        console.error("Options Lab fetch error:", e);
-        if (!data) setErrorMsg("Unable to reach Options Lab API.");
       })
       .finally(() => {
         setLoading(false);
       });
+  };
+
+  const handleRefreshVolHistory = async () => {
+    setRefreshingHist(true);
+    try {
+      await fetch(getApiUrl("/api/v1/options-lab/refresh-history"), { method: "POST" });
+      await new Promise((r) => setTimeout(r, 1500));
+      const res = await fetch(getApiUrl("/api/v1/options-lab/vol-term-structure"), { cache: "no-store" });
+      if (res.ok) setVolTerm(await res.json());
+    } finally {
+      setRefreshingHist(false);
+    }
   };
 
   useEffect(() => {
@@ -107,13 +147,12 @@ export default function OptionsLabPage() {
   }, [selectedTicker]);
 
   const regime = data?.macro_regime;
-  const pred = data?.predictive_outlook;
-  const nextExp = pred?.next_expiry_event_analysis;
-  const horizons = pred?.horizons || [];
-  const sf = pred?.supporting_frameworks || {};
-  const vc = sf?.vol_control_cta || {};
-  const conf = sf?.macro_options_confluence || {};
-  const dbTiers = data?.db_cache_tiers || {};
+  const c1 = dualClock?.clock1_opex;
+  const c2 = dualClock?.clock2_macro_vol;
+  const bl = c1?.breeden_litzenberger;
+  const w4 = c2?.window_4w;
+  const w13 = c2?.window_13w_16w;
+  const liveSpot = dualClock?.spot_price ?? data?.module_1_gex_and_collar?.spot_price;
 
   const m1 = data?.module_1_gex_and_collar;
   const m2 = data?.module_2_correlation_and_dispersion;
@@ -134,7 +173,7 @@ export default function OptionsLabPage() {
         ? "bg-amber-950/80 text-amber-300 border-amber-700"
         : "bg-emerald-950/80 text-emerald-300 border-emerald-700";
 
-  if (!data) {
+  if (!data && !dualClock) {
     return (
       <div className="min-h-screen bg-[#090D16] text-slate-100">
         <div className="max-w-7xl mx-auto px-4 md:px-6 py-8 space-y-5">
@@ -143,9 +182,9 @@ export default function OptionsLabPage() {
               <div className="flex items-center gap-3">
                 <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-cyan-400" />
                 <div>
-                  <div className="text-xs font-mono text-cyan-400 uppercase font-bold">Options Lab &bull; Live 4-Tier DB Engine</div>
+                  <div className="text-xs font-mono text-cyan-400 uppercase font-bold">Options Lab &bull; Dual-Clock Option C Engine</div>
                   <div className="text-sm font-semibold text-white">
-                    {errorMsg || `Loading live options chains, 15Y volatility priors & 2W/4W/13W predictive cones for $${selectedTicker}...`}
+                    {errorMsg || `Loading Clock 1 (OPEX Microstructure & Breeden-Litzenberger Density) + Clock 2 (4w & 13w–16w Peak-VRP) for $${selectedTicker}...`}
                   </div>
                 </div>
               </div>
@@ -171,27 +210,44 @@ export default function OptionsLabPage() {
     <div className="min-h-screen bg-[#090D16] text-slate-100">
       <div className="max-w-7xl mx-auto px-4 md:px-6 py-6 space-y-6">
 
-        {/* TOP HEADER & LIVE UNDERLYING TICKER SELECTOR */}
+        {/* TOP HEADER & LIVE UNDERLYING TICKER SELECTOR (DUAL-CLOCK ARCHITECTURE) */}
         <section className="rounded-xl border border-slate-800 bg-[#111827] p-4 md:p-5 shadow-lg space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold">
-                  Live Options Microstructure &bull; Dealer GEX &bull; Cem Karsan / Noel Smith Framework
+                  Options Lab Dual-Clock Architecture (Option C) &bull; Dealer GEX + Breeden-Litzenberger + Peak-VRP
                 </span>
-                {data?.as_of_utc && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-mono">
-                    ● Synced: {data.as_of_utc}
+                {liveSpot != null && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-600 text-white text-xs font-mono font-bold">
+                    ${selectedTicker} ${Number(liveSpot).toFixed(2)}
+                  </span>
+                )}
+                {dualClock?.source_status && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full border text-[11px] font-mono font-bold ${
+                      dualClock.source_status === "LIVE"
+                        ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
+                        : dualClock.source_status === "CACHED"
+                          ? "bg-cyan-500/20 border-cyan-500/40 text-cyan-300"
+                          : "bg-amber-500/20 border-amber-500/40 text-amber-300"
+                    }`}
+                  >
+                    ● {dualClock.source_status}
+                  </span>
+                )}
+                {(dualClock?.as_of_utc || data?.as_of_utc) && (
+                  <span className="text-xs font-mono text-slate-400">
+                    Synced: {dualClock?.as_of_utc || data?.as_of_utc}
                   </span>
                 )}
               </div>
               <h1 className="text-base font-bold text-white mt-1">
-                Institutional Options &amp; Volatility Surface Lab (5-Module Dynamic Suite)
+                Institutional Options Dual-Clock &amp; Volatility Surface Lab
               </h1>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
-              <span className="text-slate-400 mr-1">Underlying:</span>
               {SUPPORTED_TICKERS.map((tk) => (
                 <button
                   key={tk}
@@ -204,29 +260,59 @@ export default function OptionsLabPage() {
                   ${tk}
                 </button>
               ))}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = customTickerInput.trim().toUpperCase();
+                  if (clean) setSelectedTicker(clean);
+                }}
+                className="flex items-center gap-1"
+              >
+                <input
+                  type="text"
+                  value={customTickerInput}
+                  onChange={(e) => setCustomTickerInput(e.target.value)}
+                  placeholder="Custom..."
+                  className="w-20 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100 text-xs uppercase focus:outline-none focus:border-cyan-500"
+                />
+                <button
+                  type="submit"
+                  className="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700 text-xs font-semibold"
+                >
+                  Go
+                </button>
+              </form>
+              <button
+                onClick={handleRefreshVolHistory}
+                disabled={refreshingHist}
+                className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 text-slate-300 hover:text-white text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <RefreshCw className={`h-3 w-3 ${refreshingHist ? "animate-spin" : ""}`} />
+                <span>Vol DB</span>
+              </button>
               <button
                 onClick={() => fetchDashboard(selectedTicker, true)}
-                className="ml-1 px-3 py-1 rounded border border-cyan-500/50 bg-cyan-950/40 text-cyan-300 hover:bg-cyan-900/50 text-xs font-semibold"
+                className="px-3 py-1 rounded border border-cyan-500/50 bg-cyan-950/40 text-cyan-300 hover:bg-cyan-900/50 text-xs font-semibold"
               >
                 {loading ? "Scanning..." : "↻ Sync Live Data"}
               </button>
             </div>
           </div>
 
-          {/* PROJECT-GLOBAL MACRO REGIME ALIGNMENT & 2W/4W/13W PREDICTIVE ENGINE */}
-          <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-4 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+          {/* PROJECT-GLOBAL MACRO REGIME ALIGNMENT STRIP */}
+          <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold">
                   Project-Global Macro Regime Alignment
                 </span>
                 <span className="px-2 py-0.5 rounded bg-blue-500/20 border border-blue-500/40 text-blue-300 text-xs font-mono font-semibold">
-                  GRID: {regime?.active_regime_label || "—"} &bull; {regime?.hedgeye_quad || "—"}
+                  GRID: {regime?.active_regime_label || w13?.macro_alignment?.grid_regime || "—"} &bull; {regime?.hedgeye_quad || w13?.macro_alignment?.us_monthly_quad || "—"}
                   {regime?.hedgeye_forward_1q ? ` → Fwd ${regime.hedgeye_forward_1q}` : ""}
                 </span>
-                {regime?.vp_macro_risk_score != null && (
+                {(regime?.vp_macro_risk_score ?? w13?.macro_alignment?.vp_macro_risk_score) != null && (
                   <span className="px-2 py-0.5 rounded bg-purple-950/60 border border-purple-700/50 text-purple-200 text-xs font-mono">
-                    VP Risk: {regime.vp_macro_risk_score}/100 ({regime.vp_macro_risk_regime || "—"})
+                    VP Risk: {regime?.vp_macro_risk_score ?? w13?.macro_alignment?.vp_macro_risk_score}/100 ({regime?.vp_macro_risk_regime || w13?.macro_alignment?.vp_macro_risk_regime || "—"})
                   </span>
                 )}
                 {regime?.composite_pmi_equiv != null && (
@@ -247,190 +333,10 @@ export default function OptionsLabPage() {
                   <MetricTip term="ACCORD 2.0">Accord 2.0 Prob</MetricTip>:{" "}
                   <strong className="text-amber-400">{regime?.accord_2_0_prob != null ? `${regime.accord_2_0_prob}%` : "—"}</strong>
                 </span>
-                <span className="text-slate-400">
-                  Risk-On Odds: <strong className="text-cyan-300">{regime?.probability_risk_on_pct != null ? `${regime.probability_risk_on_pct}%` : "—"}</strong>
-                </span>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs font-mono">
-              <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-950/60">
-                <span className="text-slate-400">
-                  <MetricTip term="DEALER GAMMA">Dealer Gamma Impact:</MetricTip>
-                </span>
-                <div className="text-xs font-bold text-white mt-1">
-                  {regime?.gamma_regime_impact || "Evaluating dealer gamma buffer..."}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-950/60">
-                <span className="text-slate-400">
-                  <MetricTip term="VRP">Volatility Risk Premium Carry:</MetricTip>
-                </span>
-                <div className="text-xs font-bold text-cyan-300 mt-1">
-                  {regime?.vrp_regime_state || "Evaluating VRP carry..."}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-950/60">
-                <span className="text-slate-400">42 Macro Volatility Confirmation Gate:</span>
-                <div className={`text-xs font-bold mt-1 ${regime?.vol_gate_color === "EMERALD" ? "text-emerald-400" :
-                    regime?.vol_gate_color === "ROSE" ? "text-rose-400" : "text-cyan-300"
-                  }`}>
-                  {regime?.forty_two_macro_volatility_gate || "Evaluating vol gate..."}
-                </div>
-              </div>
-            </div>
-
-            {/* PREDICTIVE SUMMARY ANALYSIS: NEXT 2W / 4W / 13W HORIZONS */}
-            {horizons.length > 0 && (
-              <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-mono font-bold text-cyan-300 uppercase">
-                    <Compass className="h-4 w-4 text-cyan-400" />
-                    <span>
-                      Predictive Regime &amp; ${selectedTicker} Forecast (2W / 4W / 13W) &bull;{" "}
-                      <MetricTip term="1Σ EXPECTED CONE">Options 1σ Cones</MetricTip> +{" "}
-                      <MetricTip term="15Y BASE RATE">{pred?.priors_years || 15}Y Empirical Base Rates</MetricTip>
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-mono text-slate-400">
-                    <MetricTip term="MACRO-OPTIONS CONFLUENCE">Confluence</MetricTip>:{" "}
-                    <strong className="text-white">{conf?.confluence_score_pct ?? "—"}%</strong> (
-                    {(conf?.alignment_state || "MIXED").replace(/_/g, " ")})
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-                  {horizons.map((h: any) => {
-                    const br = h.historical_15y_base_rate || {};
-                    return (
-                      <div key={h.horizon} className="p-3.5 rounded-xl border border-slate-800 bg-[#080d18] space-y-2.5 flex flex-col justify-between">
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
-                            <div>
-                              <span className="text-xs font-mono font-black text-white">{h.title}</span>
-                              <div className="text-[10px] font-mono text-slate-400">{h.primary_driver}</div>
-                            </div>
-                            <span className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${biasBadgeStyle(h.bias_label)}`}>
-                              {(h.bias_label || "").replace(/_/g, " ")} ({h.directional_score}/100)
-                            </span>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2 p-2 rounded-lg bg-slate-900/70 border border-slate-800/70 font-mono text-[11px]">
-                            <div>
-                              <span className="text-slate-400 text-[10px] block">${selectedTicker} 1σ Skewed Cone</span>
-                              <strong className="text-cyan-300">
-                                ${h.downside_1sigma_price} &harr; ${h.upside_1sigma_price}
-                              </strong>
-                              <span className="text-[10px] text-slate-400 block">
-                                -{h.downside_1sigma_pct}% / +{h.upside_1sigma_pct}% (IV {h.iv_used_pct}%)
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-slate-400 text-[10px] block">15Y Empirical Base Rate</span>
-                              <strong className={br.median_ret_pct >= 0 ? "text-emerald-400" : "text-rose-400"}>
-                                {br.median_ret_pct >= 0 ? "+" : ""}{br.median_ret_pct}% Med ({br.win_rate_pct}% Win)
-                              </strong>
-                              <span className="text-[10px] text-slate-400 block">
-                                p10 Tail: {br.p10_tail_pct}% {h.dtw_analog_median_pct != null ? `• DTW ${h.dtw_analog_median_pct >= 0 ? "+" : ""}${h.dtw_analog_median_pct}%` : ""}
-                              </span>
-                            </div>
-                          </div>
-
-                          <p className="text-xs text-slate-200 leading-relaxed">{h.asset_outlook_summary}</p>
-                          <p className="text-[11px] text-slate-400 leading-relaxed">{h.macro_regime_summary}</p>
-                        </div>
-
-                        <div className="pt-2 border-t border-slate-800/80 text-[11px] font-mono text-amber-300/90">
-                          Catalyst / Risk: {h.key_catalyst_and_risk}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* NEXT EXPIRY PREDICTIVE WEIGHT + VOL-CONTROL/CTA & DB TIER STRIP */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-1">
-              {nextExp && (
-                <div className="lg:col-span-7 p-3.5 rounded-xl border border-amber-500/30 bg-[#0b101d] space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-mono font-bold text-amber-300">
-                      <Calendar className="h-4 w-4 text-amber-400" />
-                      <span>
-                        <MetricTip term="OPEX GAMMA CLIFF">NEXT EXPIRY EVENT PREDICTIVE WEIGHT</MetricTip>: {nextExp.next_monthly_opex_date}{" "}
-                        ({nextExp.next_monthly_opex_dte}d{nextExp.is_quarterly_opex ? " • QUAD WITCHING" : ""})
-                      </span>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded border text-[10px] font-mono font-black ${
-                        nextExp.predictive_weight_tier === "HIGH"
-                          ? "bg-rose-950/80 border-rose-500/60 text-rose-300"
-                          : nextExp.predictive_weight_tier === "MODERATE"
-                            ? "bg-amber-950/80 border-amber-500/60 text-amber-300"
-                            : "bg-slate-800 border-slate-700 text-slate-300"
-                      }`}
-                    >
-                      {nextExp.predictive_weight_tier} WEIGHT ({nextExp.predictive_weight_score}/100)
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
-                    <div className="p-2 rounded bg-slate-900/70 border border-slate-800">
-                      <span className="text-slate-400 text-[10px] block">OpEx |GEX| Share</span>
-                      <strong className="text-white">{nextExp.expiring_gex_share_pct}%</strong>
-                      <span className="text-[10px] text-slate-500 block">OI Share: {nextExp.expiring_oi_share_pct}%</span>
-                    </div>
-                    <div className="p-2 rounded bg-slate-900/70 border border-slate-800">
-                      <span className="text-slate-400 text-[10px] block">Front Expiry ({nextExp.nearest_expiry_dte}d)</span>
-                      <strong className="text-cyan-300">{nextExp.nearest_expiry_gex_share_pct}% |GEX|</strong>
-                      <span className="text-[10px] text-slate-500 block">{nextExp.nearest_expiry_date}</span>
-                    </div>
-                    <div className="p-2 rounded bg-slate-900/70 border border-slate-800">
-                      <span className="text-slate-400 text-[10px] block">15Y OpEx 10D Drift</span>
-                      <strong className="text-emerald-400">
-                        Pre +{nextExp.empirical_15y_opex_stats?.pre_opex_10d_median_pct}%
-                      </strong>
-                      <span className="text-[10px] text-slate-500 block">
-                        Post +{nextExp.empirical_15y_opex_stats?.post_opex_wow_10d_median_pct}% ({nextExp.empirical_15y_opex_stats?.post_opex_wow_10d_win_rate_pct}% win)
-                      </span>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-slate-200 leading-relaxed">{nextExp.why_weight_is_this_level}</p>
-                  <div className="text-[11px] font-mono text-slate-400 pt-1 border-t border-slate-800/80">
-                    <strong className="text-cyan-300">Pre-OpEx:</strong> {nextExp.pre_expiry_behavior}{" "}
-                    <strong className="text-amber-300 ml-1">Post-OpEx:</strong> {nextExp.post_expiry_behavior}
-                  </div>
-                </div>
-              )}
-
-              <div className="lg:col-span-5 p-3.5 rounded-xl border border-slate-800 bg-[#0b101d] space-y-2.5 flex flex-col justify-between">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-xs font-mono font-bold text-cyan-300">
-                    <span>
-                      <MetricTip term="VOL-CONTROL / CTA">VOL-CONTROL &amp; CTA FLOW GAUGE</MetricTip>
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-cyan-200">
-                      {(vc?.state || "NEUTRAL").replace(/_/g, " ")}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-300 leading-relaxed">{vc?.summary}</p>
-                  <div className="p-2 rounded bg-slate-900/70 border border-slate-800 text-[11px] font-mono text-slate-300">
-                    {conf?.summary}
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-slate-800/80 text-[10px] font-mono text-slate-500 flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    DB Tiers: 15Y Archive ({dbTiers.tier_0_vol_archive_2010_2025 || "perm"}) &bull; Priors ({dbTiers.tier_1_structural_priors || "30d"})
-                  </span>
-                  <span>Daily Bundle ({dbTiers.tier_2_vol_daily_bundle || "6h"})</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
               <span className="text-slate-400">Integrated Models:</span>
               <div className="flex flex-wrap gap-3">
                 <Link href="/42-macro" className="text-cyan-400 hover:text-cyan-300 transition">
@@ -455,6 +361,391 @@ export default function OptionsLabPage() {
             </div>
           </div>
         </section>
+
+        {/* =====================================================================
+            PANEL 1 — CLOCK 1: EVENT-ANCHORED DEALER MICROSTRUCTURE (NEXT MONTHLY OPEX)
+           ===================================================================== */}
+        {c1 && (
+          <section className="rounded-xl border border-cyan-500/40 bg-[#111827] p-5 space-y-4 shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold">
+                  Clock 1 &bull; Event-Anchored Dealer Microstructure (Next Weekly &amp; Monthly OPEX)
+                </span>
+                <h2 className="text-base font-bold text-white mt-0.5">
+                  ${selectedTicker} Dealer <MetricTip term="DEALER GEX">GEX</MetricTip>, <MetricTip term="VGEX">vGEX</MetricTip>,{" "}
+                  <MetricTip term="VEX">Vanna (VEX)</MetricTip>, <MetricTip term="CEX">Charm (CEX)</MetricTip> &amp;{" "}
+                  <MetricTip term="BREEDEN-LITZENBERGER">Breeden-Litzenberger OPEX Density</MetricTip>
+                </h2>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-full border text-xs font-mono font-bold ${
+                  c1.opex_pin_flag === "HIGH_PINNING_AND_POST_OPEX_UNPIN_RISK"
+                    ? "bg-rose-950/80 border-rose-500/60 text-rose-300"
+                    : c1.opex_pin_flag === "ELEVATED_OPEX_GRAVITY"
+                      ? "bg-amber-950/80 border-amber-500/60 text-amber-300"
+                      : "bg-slate-900 border-slate-700 text-cyan-300"
+                }`}
+              >
+                {c1.opex_pin_flag?.replace(/_/g, " ")}
+              </span>
+            </div>
+
+            {/* 5 Clock 1 KPI Cards */}
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3 font-mono text-xs">
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800">
+                <div className="text-slate-400 text-[11px]">Next Monthly OPEX</div>
+                <div className="text-sm font-black text-cyan-300 mt-1">
+                  {c1.next_monthly_opex} ({c1.days_to_opex}d)
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  {c1.is_quarterly_opex ? "Quarterly Witching" : "Monthly OPEX"} &bull; Wkly: {c1.next_weekly_exp} ({c1.days_to_weekly}d)
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800">
+                <div className="text-slate-400 text-[11px]">Net GEX Regime</div>
+                <div className={`text-sm font-black mt-1 ${c1.net_gex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                  {c1.net_gex_m >= 0 ? "+" : ""}{c1.net_gex_m}M <span className="text-[10px] text-slate-400">/ 1%</span>
+                </div>
+                <div className="text-[10px] text-slate-400 mt-0.5">
+                  Flip ${c1.gamma_flip} &bull; ${c1.put_wall}–${c1.call_wall}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800">
+                <div className="text-slate-400 text-[11px]">
+                  <MetricTip term="VEX">Vanna Flow (VEX)</MetricTip>
+                </div>
+                <div className={`text-sm font-black mt-1 ${c1.total_vex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                  {c1.total_vex_m >= 0 ? "+" : ""}{c1.total_vex_m}M
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">Delta / −1% IV crush</div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800">
+                <div className="text-slate-400 text-[11px]">
+                  <MetricTip term="CEX">Daily Charm Drift (CEX)</MetricTip>
+                </div>
+                <div className={`text-sm font-black mt-1 ${c1.total_cex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                  {c1.total_cex_m >= 0 ? "+" : ""}{c1.total_cex_m}M
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">Mechanical flow / day</div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 col-span-2 md:col-span-1">
+                <div className="text-slate-400 text-[11px]">OPEX Unpinning Risk</div>
+                <div className="text-sm font-black text-amber-300 mt-1">
+                  {c1.opex_gamma_share_pct}% <span className="text-[10px] text-slate-400">Expiring |GEX|</span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  OPEX Net GEX: {c1.opex_net_gex_m >= 0 ? "+" : ""}{c1.opex_net_gex_m}M
+                </div>
+              </div>
+            </div>
+
+            {/* Charts 1A & 1B Side-by-Side */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Chart 1A: Strike Profile */}
+              <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-mono font-bold text-slate-200 uppercase">
+                    Chart 1A &bull; Dealer Strike Profile (${selectedTicker})
+                  </span>
+                  <div className="flex flex-wrap gap-1 font-mono text-[10px]">
+                    {[
+                      { k: "net_gex_m", lbl: "Net GEX (OI)" },
+                      { k: "vgex_m", lbl: "Intraday vGEX" },
+                      { k: "vex_m", lbl: "Vanna (VEX)" },
+                      { k: "cex_m", lbl: "Charm (CEX)" },
+                    ].map((tab) => (
+                      <button
+                        key={tab.k}
+                        onClick={() => setStrikeMetric(tab.k as any)}
+                        className={`px-2 py-0.5 rounded border transition ${
+                          strikeMetric === tab.k
+                            ? "bg-cyan-950 border-cyan-600 text-cyan-200 font-bold"
+                            : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {tab.lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="w-full" style={{ height: 240 }}>
+                  <ResponsiveContainer width="100%" height={240}>
+                    <BarChart data={c1.strike_profile || []} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                      <XAxis dataKey="strike" tick={{ fill: "#94a3b8", fontSize: 10 }} />
+                      <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} />
+                      <Tooltip
+                        contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: "8px", fontSize: "11px" }}
+                      />
+                      <ReferenceLine y={0} stroke="#475569" />
+                      <Bar dataKey={strikeMetric} name={strikeMetric.toUpperCase()}>
+                        {(c1.strike_profile || []).map((entry: any, idx: number) => (
+                          <Cell
+                            key={`cell-${idx}`}
+                            fill={Number(entry[strikeMetric] || 0) >= 0 ? "#34d399" : "#fb7185"}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 pt-1 border-t border-slate-800/80">
+                  <span>Put Wall: <strong className="text-rose-300">${c1.put_wall}</strong></span>
+                  <span>Gamma Flip: <strong className="text-amber-300">${c1.gamma_flip}</strong></span>
+                  <span>Spot: <strong className="text-white">${liveSpot}</strong></span>
+                  <span>Call Wall: <strong className="text-emerald-300">${c1.call_wall}</strong></span>
+                </div>
+              </div>
+
+              {/* Chart 1B: Breeden-Litzenberger OPEX Density */}
+              <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-mono font-bold text-slate-200 uppercase">
+                    Chart 1B &bull; <MetricTip term="BREEDEN-LITZENBERGER">Breeden-Litzenberger OPEX Density</MetricTip> ({c1.next_monthly_opex})
+                  </span>
+                  <span className="text-[10px] font-mono text-cyan-300">
+                    Magnet (Mode): <strong>${bl?.implied_mode_price ?? "—"}</strong>
+                  </span>
+                </div>
+
+                {bl?.available && (bl.density_curve || []).length > 0 ? (
+                  <div className="w-full" style={{ height: 240 }}>
+                    <ResponsiveContainer width="100%" height={240}>
+                      <AreaChart data={bl.density_curve} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <XAxis dataKey="strike" tick={{ fill: "#94a3b8", fontSize: 10 }} />
+                        <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} />
+                        <Tooltip
+                          contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: "8px", fontSize: "11px" }}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="probability_density"
+                          name="Risk-Neutral PDF"
+                          stroke="#22d3ee"
+                          fill="#0891b2"
+                          fillOpacity={0.35}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <div className="h-[240px] flex items-center justify-center text-xs font-mono text-slate-500 border border-dashed border-slate-800 rounded-lg">
+                    Insufficient bid/ask call strikes on {c1.next_monthly_opex} to fit Breeden-Litzenberger spline.
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-2 text-[11px] font-mono pt-1 border-t border-slate-800/80">
+                  <div>
+                    <span className="text-slate-400 text-[10px] block">1σ Implied Cone (16th–84th)</span>
+                    <strong className="text-cyan-300">
+                      ${bl?.implied_range_1sigma?.[0] ?? "—"} – ${bl?.implied_range_1sigma?.[1] ?? "—"}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[10px] block">Downside −5% Tail Prob</span>
+                    <strong className="text-rose-400">{bl?.tail_prob_down_5pct ?? 0}%</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[10px] block">Upside +5% Tail Prob</span>
+                    <strong className="text-emerald-400">{bl?.tail_prob_up_5pct ?? 0}%</strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* =====================================================================
+            PANEL 2 — CLOCK 2: MACRO-VOL SURFACE (4w STRESS & 13w-16w PEAK-VRP)
+           ===================================================================== */}
+        {c2 && (
+          <section className="rounded-xl border border-purple-500/30 bg-[#111827] p-5 space-y-4 shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <span className="text-xs font-mono uppercase tracking-wider text-purple-300 font-bold">
+                  Clock 2 &bull; Macro-Vol Surface &amp; Empirical Peak-VRP Window
+                </span>
+                <h2 className="text-base font-bold text-white mt-0.5">
+                  4w Volatility Stress Regime &amp; <MetricTip term="PEAK-VRP 13W-16W">13w–16w Peak-VRP Return Cones</MetricTip>
+                </h2>
+              </div>
+              <span className="px-3 py-1 rounded-full border border-purple-500/40 bg-purple-950/60 text-purple-200 text-xs font-mono font-bold">
+                4w Regime: {w4?.regime_4w?.replace(/_/g, " ")}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* 4w Stress Card */}
+              <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                  <span className="text-xs font-mono font-bold text-cyan-300 uppercase">4w (30-Day) Volatility &amp; Stress Surface</span>
+                  <span className="text-xs font-mono text-slate-300">ATM 30D IV: <strong>{w4?.atm_iv_30d}%</strong></span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 font-mono text-xs">
+                  <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">VIX / VIX3M Ratio</div>
+                    <div className={`text-sm font-bold mt-0.5 ${(w4?.term_slope_30_93 || 0) > 1.0 ? "text-rose-400" : "text-emerald-400"}`}>
+                      {w4?.term_slope_30_93}x
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="TRUE 25D SKEW">True 25Δ Skew (30d)</MetricTip>
+                    </div>
+                    <div className="text-sm font-bold text-amber-300 mt-0.5">
+                      {w4?.skew_25d_30d >= 0 ? "+" : ""}{w4?.skew_25d_30d} pts <span className="text-[10px] text-slate-400">({w4?.skew_percentile_30d}th)</span>
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">^COR1M Implied Corr</div>
+                    <div className="text-sm font-bold text-cyan-300 mt-0.5">{w4?.cor1m ?? "N/A"}</div>
+                  </div>
+                  <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">3Fourteen Inverse ETF Share</div>
+                    <div className="text-sm font-bold text-slate-100 mt-0.5">{w4?.inverse_etf_vol_ratio}%</div>
+                  </div>
+                  <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800 col-span-2">
+                    <div className="text-[10px] text-slate-400">4w Implied 1σ Range (±{w4?.implied_move_4w_pct}%)</div>
+                    <div className="text-sm font-bold text-white mt-0.5">
+                      ${w4?.implied_range_4w?.[0]} &harr; ${w4?.implied_range_4w?.[1]}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 13w-16w Peak-VRP Forecast Card */}
+              <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                  <span className="text-xs font-mono font-bold text-purple-300 uppercase">
+                    <MetricTip term="PEAK-VRP 13W-16W">13w–16w Peak-VRP Return Forecast</MetricTip>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded border text-xs font-mono font-bold ${
+                      (w13?.composite_bias_score || 0) >= 20
+                        ? "bg-emerald-950 border-emerald-600 text-emerald-300"
+                        : (w13?.composite_bias_score || 0) <= -20
+                          ? "bg-rose-950 border-rose-600 text-rose-300"
+                          : "bg-slate-800 border-slate-700 text-amber-300"
+                    }`}
+                  >
+                    Bias Score: {w13?.composite_bias_score >= 0 ? "+" : ""}{w13?.composite_bias_score} / 100
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 font-mono text-xs">
+                  <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">Dynamic VRP 252d Z</div>
+                    <div className="text-sm font-bold text-cyan-300 mt-0.5">
+                      {w13?.vrp_z_252d >= 0 ? "+" : ""}{w13?.vrp_z_252d}σ <span className="text-[10px] text-slate-400">({w13?.vrp_spread} pts)</span>
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">True 25Δ Skew (90d)</div>
+                    <div className="text-sm font-bold text-amber-300 mt-0.5">
+                      {w13?.skew_25d_90d >= 0 ? "+" : ""}{w13?.skew_25d_90d} pts <span className="text-[10px] text-slate-400">({w13?.skew_percentile_90d}th)</span>
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">DB Macro Alignment</div>
+                    <div className="text-xs font-bold text-white mt-0.5">
+                      {w13?.macro_alignment?.grid_regime} &bull; VP {w13?.macro_alignment?.vp_macro_risk_score}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 font-mono text-xs">
+                  <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">13w (90D) Asymmetric Return Cone</div>
+                    <div className="text-xs font-bold text-emerald-300 mt-0.5">
+                      ${w13?.band_13w_90d?.low_price} &harr; ${w13?.band_13w_90d?.high_price}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Mid {w13?.band_13w_90d?.expected_return_mid_pct >= 0 ? "+" : ""}{w13?.band_13w_90d?.expected_return_mid_pct}% ({w13?.band_13w_90d?.low_ret_pct}% to +{w13?.band_13w_90d?.high_ret_pct}%)
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">16w (112D) Peak-VRP Cone</div>
+                    <div className="text-xs font-bold text-cyan-300 mt-0.5">
+                      ${w13?.band_16w_112d?.low_price} &harr; ${w13?.band_16w_112d?.high_price}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Mid {w13?.band_16w_112d?.expected_return_mid_pct >= 0 ? "+" : ""}{w13?.band_16w_112d?.expected_return_mid_pct}% ({w13?.band_16w_112d?.low_ret_pct}% to +{w13?.band_16w_112d?.high_ret_pct}%)
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Chart 2A: Vol Term Structure & 252d Rolling VRP Z-Score */}
+            {volTerm && (
+              <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-mono font-bold text-slate-200 uppercase">
+                    Chart 2A &bull; Vol Term Structure &amp; Dynamic 252d Rolling VRP History ({volTerm.count} Days in DB)
+                  </span>
+                  <div className="flex gap-1.5 font-mono text-xs">
+                    <button
+                      onClick={() => setClock2ChartTab("curve")}
+                      className={`px-2.5 py-1 rounded border transition ${
+                        clock2ChartTab === "curve"
+                          ? "bg-cyan-950 border-cyan-600 text-cyan-200 font-bold"
+                          : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      VIX9D &rarr; VIX6M Curve vs 1Y Median
+                    </button>
+                    <button
+                      onClick={() => setClock2ChartTab("vrp")}
+                      className={`px-2.5 py-1 rounded border transition ${
+                        clock2ChartTab === "vrp"
+                          ? "bg-cyan-950 border-cyan-600 text-cyan-200 font-bold"
+                          : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      252d Rolling VRP Z-Score (+2σ / −1.5σ)
+                    </button>
+                  </div>
+                </div>
+
+                <div className="w-full" style={{ height: 240 }}>
+                  <ResponsiveContainer width="100%" height={240}>
+                    {clock2ChartTab === "curve" ? (
+                      <LineChart data={volTerm.term_curve || []} margin={{ top: 8, right: 16, left: -12, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <XAxis dataKey="tenor" tick={{ fill: "#94a3b8", fontSize: 11 }} />
+                        <YAxis domain={["auto", "auto"]} tick={{ fill: "#94a3b8", fontSize: 11 }} />
+                        <Tooltip contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: "8px", fontSize: "11px" }} />
+                        <Legend wrapperStyle={{ fontSize: "11px" }} />
+                        <Line type="monotone" dataKey="current" name="Current VIX Term Curve" stroke="#22d3ee" strokeWidth={2.5} />
+                        <Line type="monotone" dataKey="median_1y" name="1-Year DB Median" stroke="#94a3b8" strokeDasharray="4 4" strokeWidth={1.8} />
+                      </LineChart>
+                    ) : (
+                      <LineChart data={volTerm.history || []} margin={{ top: 8, right: 16, left: -12, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 10 }} minTickGap={28} />
+                        <YAxis domain={[-3, 3.5]} tick={{ fill: "#94a3b8", fontSize: 10 }} />
+                        <Tooltip contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: "8px", fontSize: "11px" }} />
+                        <Legend wrapperStyle={{ fontSize: "11px" }} />
+                        <ReferenceLine y={2.0} stroke="#f43f5e" strokeDasharray="4 4" />
+                        <ReferenceLine y={0} stroke="#475569" />
+                        <ReferenceLine y={-1.5} stroke="#fbbf24" strokeDasharray="4 4" />
+                        <Line type="monotone" dataKey="vrp_z_252d" name="Rolling 252d VRP Z-Score" stroke="#a855f7" strokeWidth={2} dot={false} />
+                      </LineChart>
+                    )}
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* ========================================================================= */}
         {/* CEM KARSAN / NOEL SMITH OPEX CYCLE TRACKER & 3-REGIME SIGNAL MATRIX */}

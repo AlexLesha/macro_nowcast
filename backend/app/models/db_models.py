@@ -610,3 +610,51 @@ class VPRadarSnapshot(Base):
             "payload": payload,
         }
 
+
+class OptionsVolHistory(Base):
+    """Slow-moving daily macro-volatility & leveraged-ETF sentiment history (5+ years, updated 1x/day)."""
+    __tablename__ = "options_vol_history"
+
+    trade_date = Column(Date, primary_key=True)
+    spy_close = Column(Float, nullable=True)
+    spy_rv_21d = Column(Float, nullable=True)          # 21-day annualized realized vol (%)
+    vix = Column(Float, nullable=True)                 # ^VIX (30d)
+    vix9d = Column(Float, nullable=True)               # ^VIX9D (9d)
+    vix3m = Column(Float, nullable=True)               # ^VIX3M (93d)
+    vix6m = Column(Float, nullable=True)               # ^VIX6M (180d)
+    cboe_skew = Column(Float, nullable=True)           # ^SKEW
+    cor1m = Column(Float, nullable=True)               # ^COR1M (1M Implied Correlation)
+    vrp_spread = Column(Float, nullable=True)          # vix - spy_rv_21d
+    vrp_z_252d = Column(Float, nullable=True)          # Rolling 252d Z-score (strictly dynamic)
+    term_slope_30_93 = Column(Float, nullable=True)    # vix / vix3m (>1.0 = backwardation)
+    inverse_etf_vol_ratio = Column(Float, nullable=True)  # (SQQQ+SOXS+SPXS) / Total Leveraged Vol (%)
+    updated_at = Column(DateTime, default=utc_now)
+
+
+class OptionsSkewHistory(Base):
+    """Daily end-of-day snapshot of true 25-delta IV skew & ATM IV per ticker for dynamic percentile ranks."""
+    __tablename__ = "options_skew_history"
+
+    id = Column(String(64), primary_key=True)          # "{TICKER}:{YYYY-MM-DD}"
+    ticker = Column(String(32), index=True, nullable=False)
+    trade_date = Column(Date, index=True, nullable=False)
+    atm_iv_30d = Column(Float, nullable=True)
+    atm_iv_90d = Column(Float, nullable=True)
+    skew_25d_30d = Column(Float, nullable=True)        # IV(25d Put) - IV(25d Call) near 30 DTE
+    skew_25d_90d = Column(Float, nullable=True)        # IV(25d Put) - IV(25d Call) near 90 DTE
+    updated_at = Column(DateTime, default=utc_now)
+
+
+class OptionsDualClockCache(Base):
+    """Per-ticker fast-read cache for Clock 1 & Clock 2 JSON (15-min TTL in market hours, off-hours persistent)."""
+    __tablename__ = "options_dual_clock_cache"
+
+    ticker = Column(String(32), primary_key=True)
+    as_of_utc = Column(DateTime, nullable=False)
+    next_monthly_opex = Column(Date, nullable=True)
+    spot_price = Column(Float, nullable=False)
+    clock1_json = Column(Text, nullable=False)         # GEX, vGEX, Vanna, Charm, Walls, BL-Density
+    clock2_json = Column(Text, nullable=False)         # 4w Stress Regime + 13w-16w Peak-VRP Bands
+    source_status = Column(String(32), default="LIVE") # "LIVE" | "CACHED_STALE"
+
+

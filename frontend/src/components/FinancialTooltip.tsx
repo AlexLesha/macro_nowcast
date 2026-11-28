@@ -1054,6 +1054,30 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "Agreement Score Between Options Microstructure, Liquidity/Vol-Control, and Global Macro + VP + Labor/PMI Pillars",
     explanation: "Quantifies whether short-term dealer gamma & vol curves confirm or fight the medium-term macro, liquidity, and economic cycle trend.",
   },
+  "VGEX": {
+    formula: "Volume-Weighted Intraday Gamma Exposure ($M per 1% Move)",
+    explanation: "Replaces Open Interest with intraday option volume to expose fresh intraday dealer gamma flows diverging from stale open interest walls.",
+  },
+  "VEX": {
+    formula: "Vanna Exposure: Sign × (−Vanna × 0.01) × OI × 100 × Spot ÷ 1e6 ($M per −1% IV Drop)",
+    explanation: "Positive VEX forces mechanical dealer buying when implied volatility drops (e.g., post-CPI, post-FOMC, or post-earnings IV crush).",
+  },
+  "CEX": {
+    formula: "Charm Exposure: Sign × (Daily dDelta/dt) × OI × 100 × Spot ÷ 1e6 ($M Delta Bleed per Day)",
+    explanation: "Quantifies how much underlying stock dealers must mechanically buy or sell each trading day purely due to time-decay into OPEX.",
+  },
+  "BREEDEN-LITZENBERGER": {
+    formula: "Risk-Neutral Probability Density f(K) = e^{rT} · ∂²C(K)/∂K² Evaluated Across Next Monthly OPEX Strikes",
+    explanation: "Extracts the market's exact forward implied probability distribution—revealing the Pinning Magnet (Mode), 1σ range, and -5% left-tail probability directly from live option prices.",
+  },
+  "TRUE 25D SKEW": {
+    formula: "IV(25Δ OTM Put) − IV(25Δ OTM Call) at Constant ~30D and ~90D Tenors (Vol Points)",
+    explanation: "Exact Black-Scholes 25-delta put-call implied volatility spread—tracks institutional crash hedging demand accurately across strikes.",
+  },
+  "PEAK-VRP 13W-16W": {
+    formula: "35% Dynamic 252d VRP Z-Score + 25% VIX/VIX3M Slope + 20% True 25Δ IV Skew + 20% Live Macro/VP DB Regime",
+    explanation: "Targets the 3–4 month horizon where Variance Risk Premium & term structure empirically achieve peak predictive R² (Bollerslev, Tauchen & Zhou).",
+  },
 };
 
 export interface MetricTipProps {

@@ -17,23 +17,6 @@ logger = logging.getLogger(__name__)
 # 1. OPTIONS MICROSTRUCTURE & DEALER GAMMA (GEX) ENGINE
 # ==============================================================================
 
-# Representative baseline parameters for major institutional assets
-ASSET_MICROSTRUCTURE_BASELINE: Dict[str, Dict[str, Any]] = {
-    "SPY": {"spot": 585.50, "call_wall": 595.0, "put_wall": 570.0, "gamma_flip": 581.0, "gex_bn": 4.85, "skew_25d": 3.8, "zero_dte_ratio": 0.44, "pc_ratio": 0.92},
-    "QQQ": {"spot": 496.20, "call_wall": 505.0, "put_wall": 485.0, "gamma_flip": 493.5, "gex_bn": 2.65, "skew_25d": 4.2, "zero_dte_ratio": 0.39, "pc_ratio": 0.88},
-    "IWM": {"spot": 224.80, "call_wall": 230.0, "put_wall": 218.0, "gamma_flip": 222.0, "gex_bn": 0.42, "skew_25d": 4.9, "zero_dte_ratio": 0.28, "pc_ratio": 1.15},
-    "NVDA": {"spot": 141.50, "call_wall": 150.0, "put_wall": 130.0, "gamma_flip": 138.0, "gex_bn": 1.85, "skew_25d": 2.1, "zero_dte_ratio": 0.32, "pc_ratio": 0.65},
-    "AAPL": {"spot": 233.20, "call_wall": 240.0, "put_wall": 225.0, "gamma_flip": 230.0, "gex_bn": 1.15, "skew_25d": 3.2, "zero_dte_ratio": 0.24, "pc_ratio": 0.82},
-    "MSFT": {"spot": 429.00, "call_wall": 440.0, "put_wall": 415.0, "gamma_flip": 425.0, "gex_bn": 0.95, "skew_25d": 3.4, "zero_dte_ratio": 0.22, "pc_ratio": 0.85},
-    "AMZN": {"spot": 189.50, "call_wall": 195.0, "put_wall": 180.0, "gamma_flip": 186.0, "gex_bn": 0.75, "skew_25d": 3.5, "zero_dte_ratio": 0.26, "pc_ratio": 0.78},
-    "META": {"spot": 592.00, "call_wall": 610.0, "put_wall": 570.0, "gamma_flip": 585.0, "gex_bn": 0.88, "skew_25d": 2.9, "zero_dte_ratio": 0.25, "pc_ratio": 0.72},
-    "GOOGL": {"spot": 166.40, "call_wall": 175.0, "put_wall": 160.0, "gamma_flip": 164.0, "gex_bn": 0.62, "skew_25d": 3.6, "zero_dte_ratio": 0.21, "pc_ratio": 0.80},
-    "TSLA": {"spot": 221.50, "call_wall": 240.0, "put_wall": 200.0, "gamma_flip": 215.0, "gex_bn": 1.45, "skew_25d": 1.8, "zero_dte_ratio": 0.35, "pc_ratio": 0.74},
-    "GLD": {"spot": 248.50, "call_wall": 255.0, "put_wall": 240.0, "gamma_flip": 245.0, "gex_bn": 0.55, "skew_25d": -1.2, "zero_dte_ratio": 0.15, "pc_ratio": 0.58},
-    "TLT": {"spot": 92.40, "call_wall": 96.0, "put_wall": 89.0, "gamma_flip": 93.5, "gex_bn": -0.25, "skew_25d": 5.8, "zero_dte_ratio": 0.18, "pc_ratio": 1.35},
-    "XLE": {"spot": 91.80, "call_wall": 95.0, "put_wall": 88.0, "gamma_flip": 90.5, "gex_bn": 0.35, "skew_25d": 2.4, "zero_dte_ratio": 0.19, "pc_ratio": 0.75},
-}
-
 
 def _black_scholes_gamma(spot: float, strike: Union[float, np.ndarray], time_to_exp: float, iv: Union[float, np.ndarray]) -> Union[float, np.ndarray]:
     """Calculates vectorized Black-Scholes gamma: N'(d1) / (S * sigma * sqrt(T))."""
@@ -209,57 +192,66 @@ def analyze_options_chain(
     except Exception as e:
         logger.warning(f"Live option chain fetch for {sym} failed: {e}. Using high-fidelity synthetic model.")
 
-    # 3. High-fidelity synthetic fallback if live fetch unavailable
+    # 3. DB stale-snapshot fallback if live fetch unavailable (Zero hardcoded synthetic baselines)
     if not live_success:
-        atm_iv_30d = round(max(12.0, float(ASSET_MICROSTRUCTURE_BASELINE.get(sym, {}).get("skew_25d", 3.5)) * 4.5 + 8.0), 2)
-        base = ASSET_MICROSTRUCTURE_BASELINE.get(sym, {})
-        default_spot = base.get("spot", 100.0)
-        
-        # Strictly ensure spot_price is a valid finite positive number
+        db_micro = None
         try:
-            if spot_price is None or np.isnan(float(spot_price)) or float(spot_price) <= 0:
-                spot_price = default_spot
-            else:
-                spot_price = float(spot_price)
-        except (ValueError, TypeError):
-            spot_price = default_spot
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+            except ImportError:
+                from backend.app.db.stock_compressed_store import StockCompressedStore
+            db_micro = StockCompressedStore.get_latest_options_microstructure(sym)
+        except Exception:
+            db_micro = None
 
-        call_wall = base.get("call_wall", round(spot_price * 1.03, 1))
-        put_wall = base.get("put_wall", round(spot_price * 0.96, 1))
-        gamma_flip = base.get("gamma_flip", round(spot_price * 0.99, 1))
-        total_gex_m = base.get("gex_bn", 1.20) * 1000.0
-        skew_25d = base.get("skew_25d", 3.5)
-        zero_dte_ratio = base.get("zero_dte_ratio", 0.35)
-        weekly_ratio = min(0.85, zero_dte_ratio * 1.65)
-        pc_ratio = base.get("pc_ratio", 0.85)
+        if spot_price is None or (isinstance(spot_price, float) and np.isnan(spot_price)) or spot_price <= 0:
+            spot_price = 0.0
 
-        # Synthetic strike distribution
-        strike_step = 5.0 if spot_price > 200 else (1.0 if spot_price < 50 else 2.5)
-        k_min = round((spot_price * 0.90) / strike_step) * strike_step
-        k_max = round((spot_price * 1.10) / strike_step) * strike_step
-        strikes = np.arange(k_min, k_max + strike_step, strike_step)
+        if db_micro:
+            call_wall = float(db_micro.get("call_wall") or spot_price)
+            put_wall = float(db_micro.get("put_wall") or spot_price)
+            gamma_flip = float(db_micro.get("gamma_flip_level") or spot_price)
+            total_gex_m = float(db_micro.get("total_gex") or 0.0)
+            skew_25d = float(db_micro.get("skew_25d") or 0.0)
+            zero_dte_ratio = float(db_micro.get("zero_dte_heat_ratio") or 0.0)
+            weekly_ratio = min(1.0, zero_dte_ratio * 1.5)
+            pc_ratio = float(db_micro.get("put_call_vol_ratio") or 0.0)
+        else:
+            call_wall = spot_price
+            put_wall = spot_price
+            gamma_flip = spot_price
+            total_gex_m = 0.0
+            skew_25d = 0.0
+            zero_dte_ratio = 0.0
+            weekly_ratio = 0.0
+            pc_ratio = 0.0
 
-        strike_gex_map = {}
-        for k in strikes:
-            k = round(float(k), 2)
-            # Call gamma peaks near call wall
-            call_factor = np.exp(-0.5 * (((k - call_wall) / (spot_price * 0.04)) ** 2))
-            put_factor = np.exp(-0.5 * (((k - put_wall) / (spot_price * 0.04)) ** 2))
-            c_gex = (total_gex_m * 0.65) * (call_factor / (len(strikes) * 0.25 + 1e-4))
-            p_gex = (-total_gex_m * 0.35) * (put_factor / (len(strikes) * 0.25 + 1e-4))
-            strike_gex_map[k] = {
-                "call_gex": round(c_gex, 2),
-                "put_gex": round(p_gex, 2),
-                "net_gex": round(c_gex + p_gex, 2),
-                "call_oi": int(call_factor * 15000),
-                "put_oi": int(put_factor * 12000),
-            }
-
-        expirations_gex = [
-            {"expiration": "0DTE / Front Day", "days_to_expiry": 0, "net_gex_millions": round(total_gex_m * 0.42, 2), "volume": 1250000},
-            {"expiration": "Front Week (Fri)", "days_to_expiry": 4, "net_gex_millions": round(total_gex_m * 0.35, 2), "volume": 850000},
-            {"expiration": "Monthly OPEX", "days_to_expiry": 18, "net_gex_millions": round(total_gex_m * 0.23, 2), "volume": 450000},
-        ]
+        atm_iv_30d = None
+        expirations_gex = []
+        return {
+            "ticker": sym,
+            "spot_price": round(float(spot_price), 2),
+            "source_status": "CACHED_STALE" if db_micro else "UNAVAILABLE",
+            "total_gex_millions": round(total_gex_m, 2),
+            "total_gex_billions": round(total_gex_m / 1000.0, 3),
+            "net_gex_usd": round(total_gex_m * 1e6, 2),
+            "gex_regime": "CACHED_STALE" if db_micro else "UNAVAILABLE",
+            "gamma_flip_level": round(gamma_flip, 2),
+            "distance_to_flip_pct": 0.0,
+            "call_wall": round(call_wall, 2),
+            "put_wall": round(put_wall, 2),
+            "distance_to_call_wall_pct": 0.0,
+            "distance_to_put_wall_pct": 0.0,
+            "skew_25d": round(skew_25d, 2),
+            "atm_iv": None,
+            "put_call_vol_ratio": round(pc_ratio, 2),
+            "zero_dte_heat_ratio": round(zero_dte_ratio, 3),
+            "weekly_heat_ratio": round(weekly_ratio, 3),
+            "heat_regime": "CACHED_STALE" if db_micro else "UNAVAILABLE",
+            "dealer_behavior": "Live chain unavailable; serving stored DB snapshot." if db_micro else "Live chain unavailable and no prior DB snapshot stored.",
+            "top_strikes_gex": [],
+            "expirations_gex": [],
+        }
     else:
         # Calculate Wall levels and Flip from live chain map
         sorted_strikes = sorted(strike_gex_map.keys())
@@ -430,43 +422,47 @@ def compute_crowding_and_dispersion(
         except Exception as e:
             logger.debug(f"Failed to fetch live ^VIX / SPY: {e}")
 
-    # Fallbacks if still None or invalid
-    if current_vix is None or np.isnan(current_vix) or current_vix <= 0:
-        current_vix = 16.2  # Institutional baseline
-    if spy_rv_21d is None or np.isnan(spy_rv_21d) or spy_rv_21d <= 0:
-        spy_rv_21d = 12.8  # Typical realized vol
+    # Pull live DB historical baseline row (OptionsVolHistory) instead of static constants
+    vol_hist_row: Dict[str, Any] = {}
+    try:
+        try:
+            from app.quant_engine.options_dual_clock import get_latest_vol_history_row
+        except ImportError:
+            from backend.app.quant_engine.options_dual_clock import get_latest_vol_history_row
+        vol_hist_row = get_latest_vol_history_row() or {}
+    except Exception:
+        vol_hist_row = {}
 
-    # VRP = Implied Vol (VIX) - Realized Vol (SPY RV_21d)
-    vrp_level = current_vix - spy_rv_21d
-    
-    # Historical VRP distribution: mean = 2.85, std = 1.75
-    vrp_mean = 2.85
-    vrp_std = 1.75
-    vrp_z = round((vrp_level - vrp_mean) / vrp_std, 2)
+    if current_vix is None or np.isnan(current_vix) or current_vix <= 0:
+        current_vix = float(vol_hist_row.get("vix") or 0.0)
+    if spy_rv_21d is None or np.isnan(spy_rv_21d) or spy_rv_21d <= 0:
+        spy_rv_21d = float(vol_hist_row.get("spy_rv_21d") or 0.0)
+
+    # Dynamic VRP = Implied Vol (VIX) - Realized Vol (SPY RV_21d), Z-scored against 252d rolling DB history
+    vrp_level = (current_vix - spy_rv_21d) if (current_vix > 0 and spy_rv_21d > 0) else float(vol_hist_row.get("vrp_spread") or 0.0)
+    if vol_hist_row.get("vrp_z_252d") is not None:
+        vrp_z = round(float(vol_hist_row["vrp_z_252d"]), 2)
+    else:
+        vrp_z = 0.0
 
     if vrp_z >= 2.0:
         vrp_status = "EXTREME_SHORT_VOL_CROWDING"
-        vrp_desc = "VRP is >2 sigma above historical mean. Systematic short-vol and variance selling strategies are overextended; elevated crash vulnerability."
+        vrp_desc = "VRP is >2 sigma above its dynamic 252d rolling mean. Systematic short-vol selling is overextended; elevated crash vulnerability."
     elif vrp_z >= 1.0:
         vrp_status = "ELEVATED_VOL_PREMIUM"
-        vrp_desc = "Implied volatility trades at a healthy premium over realized vol. Favorable conditions for volatility harvesting."
+        vrp_desc = "Implied volatility trades at an elevated premium over realized vol relative to its 252d history."
     elif vrp_z <= -1.5:
         vrp_status = "PANIC_VOL_DISLOCATION"
         vrp_desc = "Realized volatility outstripping implied vol. Market experiencing rapid deleveraging or gap risk."
     else:
         vrp_status = "BALANCED_VOL_RISK_PREMIUM"
-        vrp_desc = "Standard historical volatility spread. Normal hedging and option overlay dynamics."
+        vrp_desc = "Dynamic volatility spread within normal 252d bounds. Normal hedging and option overlay dynamics."
 
     # ----------------------------------------------------
     # B. 11-SECTOR MoM SHARPE DISPERSION VS ^COR1M
     # ----------------------------------------------------
     sectors = ["XLK", "XLE", "XLF", "XLV", "XLI", "XLP", "XLU", "XLY", "XLC", "XLB", "XLRE"]
     sector_sharpes: Dict[str, float] = {}
-
-    default_sharpes = {
-        "XLK": 2.15, "XLE": 0.45, "XLF": 1.85, "XLV": 0.65, "XLI": 1.40,
-        "XLP": 0.35, "XLU": 1.25, "XLY": 1.65, "XLC": 1.95, "XLB": 0.85, "XLRE": 0.50
-    }
 
     if sector_ohlcv and isinstance(sector_ohlcv, dict):
         for sec in sectors:
@@ -476,61 +472,53 @@ def compute_crowding_and_dispersion(
                 rets = np.log(df[c_col] / df[c_col].shift(1)).tail(21)
                 mean_ret = rets.mean() * 252.0
                 vol_ret = rets.std() * np.sqrt(252.0)
-                sec_sharpe = float(mean_ret / max(vol_ret, 1e-4))
-                sector_sharpes[sec] = round(sec_sharpe, 2)
-            else:
-                sector_sharpes[sec] = default_sharpes[sec]
+                sector_sharpes[sec] = round(float(mean_ret / max(vol_ret, 1e-4)), 2)
     else:
-        # Attempt live fetch for 11 SPDR sectors
         try:
-            if fetch_ohlcv_Slot_with_failover is not None:
+            try:
+                from app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
+            except ImportError:
+                from backend.app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
+            c_sec = BenchmarkETFCacheManager.get_benchmark_closes()
+            if c_sec.empty and fetch_ohlcv_Slot_with_failover is not None:
                 c_sec, _ = fetch_ohlcv_Slot_with_failover(sectors, period="3mo")
-                for sec in sectors:
-                    if sec in c_sec.columns:
-                        s_sec = c_sec[sec].dropna()
-                        if len(s_sec) >= 22:
-                            rets = np.log(s_sec / s_sec.shift(1)).dropna().tail(21)
-                            mean_ret = rets.mean() * 252.0
-                            vol_ret = rets.std() * np.sqrt(252.0)
-                            sec_sharpe = float(mean_ret / max(vol_ret, 1e-4))
-                            sector_sharpes[sec] = round(sec_sharpe, 2)
-                        else:
-                            sector_sharpes[sec] = default_sharpes[sec]
-                    else:
-                        sector_sharpes[sec] = default_sharpes[sec]
-            else:
-                sector_sharpes = default_sharpes
+            for sec in sectors:
+                if sec in c_sec.columns:
+                    s_sec = c_sec[sec].dropna()
+                    if len(s_sec) >= 22:
+                        rets = np.log(s_sec / s_sec.shift(1)).dropna().tail(21)
+                        mean_ret = rets.mean() * 252.0
+                        vol_ret = rets.std() * np.sqrt(252.0)
+                        sector_sharpes[sec] = round(float(mean_ret / max(vol_ret, 1e-4)), 2)
         except Exception as e:
-            logger.debug(f"Failed to fetch live sector sharpes: {e}")
-            sector_sharpes = default_sharpes
+            logger.debug(f"Failed to compute live sector sharpes: {e}")
 
     sharpe_values = list(sector_sharpes.values())
-    sharpe_dispersion_std = round(float(np.std(sharpe_values)), 2)
+    sharpe_dispersion_std = round(float(np.std(sharpe_values)), 2) if sharpe_values else 0.0
 
-    # Implied Correlation Index (^COR1M)
+    # Implied Correlation Index (^COR1M) from argument or DB OptionsVolHistory
     if isinstance(cor1m_series, (float, int)):
         current_cor1m = float(cor1m_series)
     elif isinstance(cor1m_series, pd.Series) and not cor1m_series.empty:
         current_cor1m = float(cor1m_series.iloc[-1])
+    elif vol_hist_row.get("cor1m") is not None:
+        current_cor1m = float(vol_hist_row["cor1m"])
     else:
-        current_cor1m = 23.5  # Institutional baseline (scale 0-100)
+        current_cor1m = 0.0
 
-    # Cross-reference Dispersion with Implied Correlation
-    if sharpe_dispersion_std >= 1.20 and current_cor1m <= 30.0:
+    if sharpe_dispersion_std >= 1.20 and (current_cor1m <= 30.0 or current_cor1m == 0.0):
         dispersion_regime = "ACTIVE_STOCK_PICKER_PARADISE"
-        dispersion_desc = f"High sector performance dispersion (sigma={sharpe_dispersion_std}) and low implied correlation (COR1M={current_cor1m}). Individual sector and stock selection heavily alpha-generative; macro correlation breakdown."
+        dispersion_desc = f"High sector performance dispersion (sigma={sharpe_dispersion_std}) and low implied correlation (COR1M={current_cor1m})."
     elif sharpe_dispersion_std < 0.60 and current_cor1m >= 50.0:
         dispersion_regime = "MACRO_TIDAL_WAVE_UNIFORMITY"
-        dispersion_desc = f"Compressed sector dispersion (sigma={sharpe_dispersion_std}) alongside high correlation (COR1M={current_cor1m}). Macro liquidity tidal wave dominating all micro dispersion."
+        dispersion_desc = f"Compressed sector dispersion (sigma={sharpe_dispersion_std}) alongside high correlation (COR1M={current_cor1m})."
     else:
         dispersion_regime = "MODERATE_SECTOR_ROTATION"
-        dispersion_desc = f"Standard dispersion (sigma={sharpe_dispersion_std}) with moderate index correlation (COR1M={current_cor1m}). Orderly sector rotation."
+        dispersion_desc = f"Standard dispersion (sigma={sharpe_dispersion_std}) with moderate index correlation (COR1M={current_cor1m})."
 
     # ----------------------------------------------------
-    # C. 3FOURTEEN SPECULATIVE INVERSE ETF VOLUME RATIO
+    # C. 3FOURTEEN SPECULATIVE INVERSE ETF VOLUME RATIO (Zero Hardcoded Volumes)
     # ----------------------------------------------------
-    # Inverse: SQQQ (3x Short QQQ) + SOXS (3x Short Semis) + SPXS (3x Short SPY)
-    # Total Leveraged: (SQQQ + SOXS + SPXS) + (TQQQ + SOXL + SPXL)
     leveraged_tickers = ["SQQQ", "SOXS", "SPXS", "TQQQ", "SOXL", "SPXL"]
     vol_map = {}
     try:
@@ -546,18 +534,13 @@ def compute_crowding_and_dispersion(
     except Exception as e:
         logger.debug(f"Failed to fetch live leveraged ETF volumes: {e}")
 
-    vol_sqqq = vol_map.get("SQQQ", 58000000.0)
-    vol_soxs = vol_map.get("SOXS", 42000000.0)
-    vol_spxs = vol_map.get("SPXS", 18000000.0)
-    total_inverse_vol = vol_sqqq + vol_soxs + vol_spxs
-
-    vol_tqqq = vol_map.get("TQQQ", 82000000.0)
-    vol_soxl = vol_map.get("SOXL", 68000000.0)
-    vol_spxl = vol_map.get("SPXL", 14000000.0)
-    total_bull_vol = vol_tqqq + vol_soxl + vol_spxl
-
-    total_leveraged_vol = max(1.0, total_inverse_vol + total_bull_vol)
-    inverse_etf_ratio = round((total_inverse_vol / total_leveraged_vol) * 100.0, 1)
+    if vol_map:
+        total_inverse_vol = sum(vol_map.get(t, 0.0) for t in ("SQQQ", "SOXS", "SPXS"))
+        total_bull_vol = sum(vol_map.get(t, 0.0) for t in ("TQQQ", "SOXL", "SPXL"))
+        total_leveraged_vol = total_inverse_vol + total_bull_vol
+        inverse_etf_ratio = round((total_inverse_vol / total_leveraged_vol) * 100.0, 1) if total_leveraged_vol > 0 else float(vol_hist_row.get("inverse_etf_vol_ratio") or 0.0)
+    else:
+        inverse_etf_ratio = round(float(vol_hist_row.get("inverse_etf_vol_ratio") or 0.0), 1)
 
     # Capitulation trigger when inverse ETF share > 50%
     is_capitulation = inverse_etf_ratio > 50.0
@@ -1591,10 +1574,7 @@ def compute_volatility_risk_premium(
         except Exception:
             pass
     else:
-        base = ASSET_MICROSTRUCTURE_BASELINE.get(sym, {})
-        if base:
-            spot = float(base.get("spot", spot))
-            rv_21d = max(10.0, float(base.get("skew_25d", 3.0)) * 4.5 + 6.0)
+        rv_21d = float(opt_meta.get("atm_iv") or 16.0) * 0.90
 
     # Read live atm_iv (fallback to RV * 1.10 only if option chain had zero valid IV)
     raw_iv = opt_meta.get("atm_iv")

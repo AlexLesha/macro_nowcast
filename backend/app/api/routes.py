@@ -2142,6 +2142,71 @@ async def trigger_macro_labor_pmi_refresh(
     return {"status": "started", "refreshing": True, "force": force}
 
 
+# ------------------------------------------------------------------
+# Options Lab Dual-Clock Architecture (Option C) Endpoints
+# ------------------------------------------------------------------
+@api_router.get("/v1/options-lab/dual-clock/{ticker}")
+@api_router.get("/options-lab/dual-clock/{ticker}")
+async def get_options_dual_clock(
+    ticker: str,
+    force: bool = Query(False, description="Force live chain fetch bypassing 15m/off-hours cache"),
+):
+    """Returns Clock 1 (OPEX Microstructure + BL Density) & Clock 2 (4w Stress + 13w-16w Peak-VRP)."""
+    import asyncio
+    try:
+        from app.quant_engine.options_dual_clock import get_or_compute_dual_clock
+    except ImportError:
+        from backend.app.quant_engine.options_dual_clock import get_or_compute_dual_clock
+
+    try:
+        payload = await asyncio.to_thread(get_or_compute_dual_clock, ticker, force)
+        return _sanitize_floats(payload)
+    except Exception as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Live option chain unavailable for {ticker.upper()} with no stored cache: {str(e)}",
+        )
+
+
+@api_router.get("/v1/options-lab/vol-term-structure")
+@api_router.get("/options-lab/vol-term-structure")
+async def get_options_vol_term_structure(days: int = Query(252, ge=30, le=1260)):
+    """Returns trailing 252 trading days from OptionsVolHistory & 1Y median curve."""
+    import asyncio
+    try:
+        from app.quant_engine.options_dual_clock import get_vol_term_structure_history
+    except ImportError:
+        from backend.app.quant_engine.options_dual_clock import get_vol_term_structure_history
+
+    payload = await asyncio.to_thread(get_vol_term_structure_history, days)
+    return _sanitize_floats(payload)
+
+
+@api_router.post("/v1/options-lab/refresh-history")
+@api_router.post("/options-lab/refresh-history")
+async def trigger_options_vol_history_refresh(
+    force_full: bool = Query(False, description="Force 5Y full backfill instead of incremental 10d sync"),
+):
+    """Triggers non-blocking incremental daily update of OptionsVolHistory."""
+    import asyncio
+    try:
+        from app.quant_engine.options_dual_clock import (
+            refresh_options_vol_history_async,
+            is_vol_history_refresh_running,
+        )
+    except ImportError:
+        from backend.app.quant_engine.options_dual_clock import (
+            refresh_options_vol_history_async,
+            is_vol_history_refresh_running,
+        )
+
+    if is_vol_history_refresh_running():
+        return {"status": "already_running"}
+
+    asyncio.create_task(refresh_options_vol_history_async(force_full=force_full))
+    return {"status": "started", "force_full": force_full}
+
+
 
 
 

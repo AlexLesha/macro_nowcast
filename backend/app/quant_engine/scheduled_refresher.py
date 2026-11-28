@@ -67,8 +67,16 @@ class AdaptiveDataRefresher:
         active_season = is_active_earnings_season()
         logger.info(f"[Refresher] Running Daily Warmup (Earnings Season Active: {active_season})...")
 
-        # 1. Warm Benchmark ETFs
+        # 1. Warm Benchmark ETFs & incremental OptionsVolHistory daily sync
         etf_success = await BenchmarkETFCacheManager.warm_cache()
+        try:
+            try:
+                from app.quant_engine.options_dual_clock import refresh_options_vol_history_async
+            except ImportError:
+                from backend.app.quant_engine.options_dual_clock import refresh_options_vol_history_async
+            await refresh_options_vol_history_async(force_full=False)
+        except Exception as opt_err:
+            logger.warning(f"[Refresher] OptionsVolHistory daily sync notice: {opt_err}")
 
         # 2. Check for freshly filed earnings if in active season
         updates_count = 0
