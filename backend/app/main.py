@@ -478,53 +478,62 @@ def send_reversals_alert(force: bool = False):
 
 @app.get("/api/v1/options-lab/dashboard")
 @app.get("/api/options-lab/dashboard")
-async def get_options_lab_dashboard(ticker: str = "SPY", force: bool = False):
-    """Computes all 5 Options & Volatility Surface modules dynamically from live option chains & market feeds."""
+async def get_options_lab_dashboard(ticker: str = "SPY", force: bool = False, force_slow: bool = False):
+    """Computes all 6 Options & Volatility Surface modules non-blockingly via asyncio.to_thread."""
+    import asyncio
     try:
         from backend.app.quant_engine.options_surface_engine import OptionsAndVolatilitySurfaceEngine
+        from backend.app.quant_engine.options_outliers import build_vrp_and_gamma_harvesting_suite
     except ImportError:
         from app.quant_engine.options_surface_engine import OptionsAndVolatilitySurfaceEngine
+        from app.quant_engine.options_outliers import build_vrp_and_gamma_harvesting_suite
 
-    payload = OptionsAndVolatilitySurfaceEngine.build_options_lab_dashboard(
-        target_ticker=ticker,
-        force_refresh=force
+    payload, vrp_suite = await asyncio.gather(
+        asyncio.to_thread(
+            OptionsAndVolatilitySurfaceEngine.build_options_lab_dashboard,
+            ticker,
+            force,
+            force_slow,
+        ),
+        asyncio.to_thread(
+            build_vrp_and_gamma_harvesting_suite,
+            force,
+        ),
+        return_exceptions=True,
     )
-    
-    # Attach QuantConnect-style VRP harvesting & Gamma Squeeze Suite
-    try:
-        try:
-            from backend.app.quant_engine.options_outliers import build_vrp_and_gamma_harvesting_suite
-        except ImportError:
-            from app.quant_engine.options_outliers import build_vrp_and_gamma_harvesting_suite
-        vrp_suite = build_vrp_and_gamma_harvesting_suite(force_refresh=force)
+    if isinstance(payload, Exception):
+        raise HTTPException(status_code=500, detail=f"Options Lab computation error: {payload}")
+    if isinstance(vrp_suite, dict):
         payload["vrp_and_gamma_suite"] = vrp_suite
-    except Exception as vrp_err:
-        logger.debug(f"[OptionsLab] VRP suite integration note: {vrp_err}")
+    elif isinstance(vrp_suite, Exception):
+        logger.debug(f"[OptionsLab] VRP suite integration note: {vrp_suite}")
 
     return payload
 
 
 @app.get("/api/v1/options-lab/vrp-harvesting")
 @app.get("/api/options-lab/vrp-harvesting")
-def get_options_lab_vrp_harvesting(force: bool = False):
-    """Returns the QuantConnect-style Volatility Risk Premium (VRP) & Dealer Gamma Squeeze dataset."""
+async def get_options_lab_vrp_harvesting(force: bool = False):
+    """Returns the QuantConnect-style Volatility Risk Premium (VRP) & Dealer Gamma Squeeze dataset non-blockingly."""
+    import asyncio
     try:
         from backend.app.quant_engine.options_outliers import build_vrp_and_gamma_harvesting_suite
     except ImportError:
         from app.quant_engine.options_outliers import build_vrp_and_gamma_harvesting_suite
-    return build_vrp_and_gamma_harvesting_suite(force_refresh=force)
+    return await asyncio.to_thread(build_vrp_and_gamma_harvesting_suite, force)
 
 
 @app.get("/api/v1/options-lab/cross-asset-volatility")
 @app.get("/api/options-lab/cross-asset-volatility")
 async def get_options_lab_cross_asset_volatility():
-    """Returns unified cross-asset volatility snapshot (MOVE, VIX, VVIX, VRP, SKEW) for project-wide integration."""
+    """Returns unified cross-asset volatility snapshot (MOVE, VIX, VVIX, VRP, SKEW) non-blockingly."""
+    import asyncio
     try:
         from backend.app.quant_engine.options_surface_engine import OptionsAndVolatilitySurfaceEngine
     except ImportError:
         from app.quant_engine.options_surface_engine import OptionsAndVolatilitySurfaceEngine
 
-    return OptionsAndVolatilitySurfaceEngine.get_volatility_cross_asset_summary()
+    return await asyncio.to_thread(OptionsAndVolatilitySurfaceEngine.get_volatility_cross_asset_summary)
 
 
 @app.get("/api/v1/macro/plumbing-options-state")

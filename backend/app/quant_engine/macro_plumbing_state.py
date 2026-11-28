@@ -301,15 +301,15 @@ class MacroPlumbingAndOptionsStateEngine:
             # Pull live SPY Put/Call ratio from options DB snapshot if available
             pcr_val = None
             try:
-                opt_snap = StockCompressedStore.get_macro_liquidity_payload("options_lab_dashboard_SPY", max_age_seconds=86400 * 7)
-                if opt_snap and isinstance(opt_snap.get("modules"), dict):
-                    mod5 = opt_snap["modules"].get("mod5") or {}
-                    for row in mod5.get("flow_scan") or []:
+                opt_snap = StockCompressedStore.get_macro_liquidity_payload("options_lab_SPY", max_age_seconds=86400 * 7)
+                if opt_snap and isinstance(opt_snap.get("module_5_flow_and_capitulation"), dict):
+                    mod5 = opt_snap["module_5_flow_and_capitulation"]
+                    for row in mod5.get("cross_asset_flow_table") or []:
                         if row.get("ticker") == "SPY" and row.get("put_call_vol_ratio"):
                             pcr_val = float(row["put_call_vol_ratio"])
                             break
                 if pcr_val is None:
-                    micro = StockCompressedStore.get_options_microstructure("SPY")
+                    micro = StockCompressedStore.get_latest_options_microstructure("SPY")
                     if isinstance(micro, dict) and micro.get("put_call_vol_ratio"):
                         pcr_val = float(micro["put_call_vol_ratio"])
             except Exception:

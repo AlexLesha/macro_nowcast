@@ -289,6 +289,11 @@ class RefreshPipelineOrchestrator:
                     OptionsAndVolatilitySurfaceEngine.build_options_lab_dashboard(target_ticker="SPY", force_refresh=True)
                 except Exception as e:
                     logger.warning(f"Live OptionsEngine refresh notice: {e}")
+                try:
+                    from app.quant_engine.options_outliers import build_vrp_and_gamma_harvesting_suite
+                    build_vrp_and_gamma_harvesting_suite(force_refresh=False)
+                except Exception as e:
+                    logger.warning(f"VRP/Gamma suite warm notice: {e}")
 
             def _run_global_grid():
                 try:
@@ -313,7 +318,7 @@ class RefreshPipelineOrchestrator:
                     logger.warning(f"LaborAndPMIEngine refresh notice: {e}")
                     return None
 
-            with ThreadPoolExecutor(max_workers=5) as pool:
+            with ThreadPoolExecutor(max_workers=8) as pool:
                 gi_fut = pool.submit(_run_growth_inflation)
                 liq_fut = pool.submit(LiquidityEngine.build_complete_liquidity_payload, True)
                 ftm_fut = pool.submit(_run_42macro)

@@ -1034,6 +1034,26 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "BEA Real Personal Consumption Expenditures: Services YoY % (PCESC96)",
     explanation: "Hard inflation-adjusted consumer spending on services; anchors soft regional surveys against survey-bias head-fakes.",
   },
+  "OPEX GAMMA CLIFF": {
+    formula: "Expiring Monthly OpEx |GEX| Share % + Days Until Next 3rd-Friday OpEx + Spot Distance to Flip/Walls",
+    explanation: "Measures how much predictive force the upcoming option expiration carries. High expiring GEX share near expiry pins price before OpEx, then unleashes an 'open-valve' regime shift right after.",
+  },
+  "1Σ EXPECTED CONE": {
+    formula: "Spot ± [Spot × Term-Matched IV × √(T / 252)] adjusted for 25Δ Put-Call Skew",
+    explanation: "Options-implied 1-standard-deviation (~68% probability) price corridor over 2W, 4W, or 13W, widened on the downside when put skew is elevated.",
+  },
+  "VOL-CONTROL / CTA": {
+    formula: "Systematic Target-Volatility Exposure Allocation Inversely Proportional to 21D Realized Volatility",
+    explanation: "Rules-based pension, risk-parity, and CTA funds mechanically buy equities when 21D RV < 12% and are forced to dump shares regardless of fundamentals when 21D RV spikes above 19%.",
+  },
+  "15Y BASE RATE": {
+    formula: "Conditional 2010–Present Forward SPY Return Distribution Matched by VIX Curve, VRP & Vol-Control Regime",
+    explanation: "Historical empirical median return, win rate %, and 10th-percentile left-tail drawdown observed across 15+ years whenever options surfaces matched today's exact regime.",
+  },
+  "MACRO-OPTIONS CONFLUENCE": {
+    formula: "Agreement Score Between Options Microstructure, Liquidity/Vol-Control, and Global Macro + VP + Labor/PMI Pillars",
+    explanation: "Quantifies whether short-term dealer gamma & vol curves confirm or fight the medium-term macro, liquidity, and economic cycle trend.",
+  },
 };
 
 export interface MetricTipProps {

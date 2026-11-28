@@ -20,105 +20,20 @@ import {
 
 const SUPPORTED_TICKERS = ["SPY", "QQQ", "IWM", "NVDA", "IBIT", "GLD", "TLT", "USO", "XLK", "XLF", "XLE"];
 
-const FALLBACK_OPTIONS_DATA: any = {
-  status: "ok",
-  as_of_utc: "Live Syncing...",
-  selected_ticker: "SPY",
-  supported_tickers: SUPPORTED_TICKERS,
-  macro_regime: {
-    active_regime_label: "DEFLATION",
-    hedgeye_quad: "QUAD_3",
-    net_liquidity_usd_bn: 5745.7,
-    net_liquidity_4w_roc_bn: -120.0,
-    probability_risk_on_pct: 42.0,
-    gamma_regime_impact: "POSITIVE GAMMA CUSHION: Positive dealer GEX dampens macro quad volatility, forcing mean-reversion around strike pins.",
-    vrp_regime_state: "POSITIVE VOL CARRY: Implied Volatility exceeds Realized Volatility; options selling / collar financing is favorable.",
-    forty_two_macro_volatility_gate: "VOLATILITY REGIME DEFENSIVE / RISK-OFF (Curve Backwardation or Bond Vol Spike)",
-    vol_gate_color: "ROSE",
-    accord_2_0_prob: 72.0,
-  },
-  executive_synthesis: {
-    active_signals_count: 2,
-    actionable_modules_list: ["Module 3 (MOVE vs VIX Co-Signer)", "Module 4 (VIX Term Structure & VRP)"],
-    neutral_modules_list: ["Module 1 (Dealer GEX & Walls)", "Module 2 (Correlation & Dispersion)", "Module 5 (Cross-Asset Options Flow)"],
-    headline_summary: "2 of 5 Options Modules currently flash a standalone actionable signal.",
-  },
-  module_1_gex_and_collar: {
-    ticker: "SPY",
-    spot_price: 585.20,
-    net_gex_bn: 0.42,
-    call_gex_bn: 1.15,
-    put_gex_bn: 0.73,
-    gamma_flip_price: 578.50,
-    call_wall_strike: 595.0,
-    put_wall_strike: 572.0,
-    wall_corridor_pos_pct: 57.4,
-    near_term_0dte_heat_pct: 44.8,
-    vanna_notional_mn: 142.5,
-    charm_notional_mn: 88.2,
-    atm_iv_30d_pct: 14.8,
-    skew_25d_pct: 4.1,
-    gamma_regime_classification: "POSITIVE_GAMMA_PIN",
-    top_strike_Ladder: [
-      { strike: 572.0, net_gex_bn: -0.62, role: "PUT WALL (Structural Support / Trap)" },
-      { strike: 578.5, net_gex_bn: 0.0, role: "GAMMA FLIP PIVOT" },
-      { strike: 585.0, net_gex_bn: 0.28, role: "SPOT PIN (Mean-Reverting)" },
-      { strike: 595.0, net_gex_bn: 0.84, role: "CALL WALL (Magnetic Resistance)" },
-    ],
-    kspy_overlay_regime: "MID-CORRIDOR POSITIVE GAMMA PIN -> NO DIRECTIONAL INDEX EDGE",
-    signal_status: "NO_STANDALONE_ACTION",
-    plain_english_verdict: "NO STANDALONE DIRECTIONAL OPTIONS TRADE: $SPY is pinned between its Put Wall and Call Wall under Positive Dealer Gamma. Dealers mechanically sell rips and buy dips, crushing option buyers via theta decay.",
-    model_complement_and_next_step: "Alpha shifts to single-stock and sector rotation; check Module 2 and /trade-ideas.",
-  },
-  module_2_correlation_and_dispersion: {
-    implied_sector_corr_pct: 34.2,
-    corr_1y_percentile: 42.0,
-    sector_sharpe_dispersion: 0.94,
-    top_sector_leader: { sector: "XLK", sharpe_21d: 1.82, ret_21d_pct: 5.4 },
-    bottom_sector_laggard: { sector: "XLRE", sharpe_21d: -0.74, ret_21d_pct: -2.8 },
-    sector_rankings: [],
-    signal_status: "NO_STANDALONE_ACTION",
-    plain_english_verdict: "Sector correlation and dispersion are both sitting in neutral mid-ranges.",
-    model_complement_and_next_step: "Rely on /stock-analysis and /trade-ideas for fundamental selection.",
-  },
-  module_3_move_vix_cosigner: {
-    move_index: 73.5,
-    move_1y_pct: 28.5,
-    vix_index: 18.2,
-    vix_1y_pct: 58.2,
-    vvix_index: 92.4,
-    vvix_1y_pct: 46.0,
-    vvix_to_vix_ratio: 5.08,
-    move_minus_vix_z_spread: -0.85,
-    cosigner_state: "BULLISH CO-SIGNER ACTIVE (Bond Vol Calm While Equity Vol Elevated)",
-    signal_status: "ACTIONABLE_BULLISH",
-    plain_english_verdict: "Treasury Bond Volatility is subdued while Equity Volatility is elevated. Buy equity dips.",
-    model_complement_and_next_step: "Deploy capital into /trade-ideas candidates.",
-  },
-  module_4_term_structure_and_vrp: {
-    vix9d: 17.5,
-    vix_spot: 18.2,
-    vix3m: 19.8,
-    vix_to_vix3m_ratio: 0.919,
-    vrp_spread_pts: 3.4,
-    cboe_skew_index: 138.5,
-    skew_to_vix_ratio: 7.6,
-    skew_to_vix_percentile: 65.0,
-    skew_25d_pct: 4.1,
-    term_structure_state: "CONTANGO (Normal Steepening)",
-    signal_status: "NO_STANDALONE_ACTION",
-    plain_english_verdict: "Term structure is in normal contango with positive volatility carry.",
-    model_complement_and_next_step: "Option selling strategies enjoy positive carry.",
-  },
-  module_5_flow_and_capitulation: {
-    inverse_etf_vol_share_pct: 28.5,
-    bull_leveraged_etf_vol_share_pct: 35.2,
-    cross_asset_flow_table: [],
-    signal_status: "NO_STANDALONE_ACTION",
-    plain_english_verdict: "Speculative Inverse ETF share is in the neutral band.",
-    model_complement_and_next_step: "Monitor for extreme capitulation washouts (>48%).",
-  },
-};
+function biasBadgeStyle(bias: string) {
+  switch (bias) {
+    case "BULLISH_DRIFT":
+      return "bg-emerald-950/80 border-emerald-500/50 text-emerald-300";
+    case "CONSTRUCTIVE_PIN":
+      return "bg-cyan-950/80 border-cyan-500/50 text-cyan-300";
+    case "BEARISH_TAIL_RISK":
+      return "bg-rose-950/80 border-rose-500/50 text-rose-300";
+    case "DEFENSIVE_CAUTION":
+      return "bg-amber-950/80 border-amber-500/50 text-amber-300";
+    default:
+      return "bg-slate-900 border-slate-700 text-slate-300";
+  }
+}
 
 function statusBadgeStyle(status: string) {
   switch (status) {
@@ -148,11 +63,13 @@ function statusLabelText(status: string) {
 
 export default function OptionsLabPage() {
   const [selectedTicker, setSelectedTicker] = useState<string>("SPY");
-  const [data, setData] = useState<any>(FALLBACK_OPTIONS_DATA);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fetchDashboard = (tk: string, force = false) => {
     setLoading(true);
+    setErrorMsg(null);
     fetch(getApiUrl(`/api/v1/options-lab/dashboard?ticker=${encodeURIComponent(tk)}&force=${force}`), {
       cache: "no-store",
     })
@@ -166,10 +83,13 @@ export default function OptionsLabPage() {
       .then((json) => {
         if (json && json.status === "ok") {
           setData(json);
+        } else if (!data) {
+          setErrorMsg("Options Lab engines are warming. Click Sync Live Data to retry.");
         }
       })
       .catch((e) => {
         console.error("Options Lab fetch error:", e);
+        if (!data) setErrorMsg("Unable to reach Options Lab API.");
       })
       .finally(() => {
         setLoading(false);
@@ -187,6 +107,14 @@ export default function OptionsLabPage() {
   }, [selectedTicker]);
 
   const regime = data?.macro_regime;
+  const pred = data?.predictive_outlook;
+  const nextExp = pred?.next_expiry_event_analysis;
+  const horizons = pred?.horizons || [];
+  const sf = pred?.supporting_frameworks || {};
+  const vc = sf?.vol_control_cta || {};
+  const conf = sf?.macro_options_confluence || {};
+  const dbTiers = data?.db_cache_tiers || {};
+
   const m1 = data?.module_1_gex_and_collar;
   const m2 = data?.module_2_correlation_and_dispersion;
   const m3 = data?.module_3_move_vix_cosigner;
@@ -197,7 +125,6 @@ export default function OptionsLabPage() {
   const opexCal = macroPlumbing.opex_calendar || {};
   const signalMatrix = macroPlumbing.signal_matrix || {};
   const volProxies = macroPlumbing.volatility_proxies || {};
-  const hydraulics = macroPlumbing.hydraulic_liquidity_state || {};
 
   const activeRegimeId = signalMatrix.active_regime_id || 1;
   const regimeBadgeColor =
@@ -206,6 +133,39 @@ export default function OptionsLabPage() {
       : activeRegimeId === 2
         ? "bg-amber-950/80 text-amber-300 border-amber-700"
         : "bg-emerald-950/80 text-emerald-300 border-emerald-700";
+
+  if (!data) {
+    return (
+      <div className="min-h-screen bg-[#090D16] text-slate-100">
+        <div className="max-w-7xl mx-auto px-4 md:px-6 py-8 space-y-5">
+          <div className="rounded-xl border border-slate-800 bg-[#111827] p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-cyan-400" />
+                <div>
+                  <div className="text-xs font-mono text-cyan-400 uppercase font-bold">Options Lab &bull; Live 4-Tier DB Engine</div>
+                  <div className="text-sm font-semibold text-white">
+                    {errorMsg || `Loading live options chains, 15Y volatility priors & 2W/4W/13W predictive cones for $${selectedTicker}...`}
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={() => fetchDashboard(selectedTicker, true)}
+                className="px-3 py-1.5 rounded border border-cyan-500/50 bg-cyan-950/40 text-cyan-300 text-xs font-mono font-semibold"
+              >
+                ↻ Sync Live Data
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 animate-pulse">
+              <div className="h-32 rounded-lg bg-slate-900/80 border border-slate-800" />
+              <div className="h-32 rounded-lg bg-slate-900/80 border border-slate-800" />
+              <div className="h-32 rounded-lg bg-slate-900/80 border border-slate-800" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100">
@@ -253,23 +213,42 @@ export default function OptionsLabPage() {
             </div>
           </div>
 
-          {/* PROJECT-GLOBAL MACRO REGIME STRIP */}
-          <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-3.5 space-y-3">
+          {/* PROJECT-GLOBAL MACRO REGIME ALIGNMENT & 2W/4W/13W PREDICTIVE ENGINE */}
+          <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-mono uppercase tracking-wider text-cyan-400">
+                <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold">
                   Project-Global Macro Regime Alignment
                 </span>
                 <span className="px-2 py-0.5 rounded bg-blue-500/20 border border-blue-500/40 text-blue-300 text-xs font-mono font-semibold">
-                  Regime: {regime?.active_regime_label || "DEFLATION"} &bull; {regime?.hedgeye_quad || "QUAD_3"}
+                  GRID: {regime?.active_regime_label || "—"} &bull; {regime?.hedgeye_quad || "—"}
+                  {regime?.hedgeye_forward_1q ? ` → Fwd ${regime.hedgeye_forward_1q}` : ""}
                 </span>
+                {regime?.vp_macro_risk_score != null && (
+                  <span className="px-2 py-0.5 rounded bg-purple-950/60 border border-purple-700/50 text-purple-200 text-xs font-mono">
+                    VP Risk: {regime.vp_macro_risk_score}/100 ({regime.vp_macro_risk_regime || "—"})
+                  </span>
+                )}
+                {regime?.composite_pmi_equiv != null && (
+                  <span className="px-2 py-0.5 rounded bg-emerald-950/50 border border-emerald-700/40 text-emerald-200 text-xs font-mono">
+                    75/25 PMI: {regime.composite_pmi_equiv} &bull; Labor: {regime.labor_leading_score}/100
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
                 <span className="text-slate-400">
-                  <MetricTip term="NET LIQUIDITY">Fed Net Liquidity</MetricTip>: <strong className="text-emerald-400">${regime?.net_liquidity_usd_bn || 5745.7}B</strong> ({regime?.net_liquidity_4w_roc_bn || -120.0}B 4W)
+                  <MetricTip term="NET LIQUIDITY">Fed Net Liquidity</MetricTip>:{" "}
+                  <strong className="text-emerald-400">
+                    {regime?.net_liquidity_usd_bn != null ? `$${regime.net_liquidity_usd_bn}B` : "—"}
+                  </strong>{" "}
+                  ({regime?.net_liquidity_4w_roc_bn != null ? `${regime.net_liquidity_4w_roc_bn >= 0 ? "+" : ""}${regime.net_liquidity_4w_roc_bn}B 4W` : "—"})
                 </span>
                 <span className="text-slate-400">
-                  <MetricTip term="ACCORD 2.0">Accord 2.0 Prob</MetricTip>: <strong className="text-amber-400">{regime?.accord_2_0_prob || 72.0}%</strong>
+                  <MetricTip term="ACCORD 2.0">Accord 2.0 Prob</MetricTip>:{" "}
+                  <strong className="text-amber-400">{regime?.accord_2_0_prob != null ? `${regime.accord_2_0_prob}%` : "—"}</strong>
+                </span>
+                <span className="text-slate-400">
+                  Risk-On Odds: <strong className="text-cyan-300">{regime?.probability_risk_on_pct != null ? `${regime.probability_risk_on_pct}%` : "—"}</strong>
                 </span>
               </div>
             </div>
@@ -288,7 +267,7 @@ export default function OptionsLabPage() {
                   <MetricTip term="VRP">Volatility Risk Premium Carry:</MetricTip>
                 </span>
                 <div className="text-xs font-bold text-cyan-300 mt-1">
-                  {regime?.vrp_regime_state || "Positive Volatility Carry"}
+                  {regime?.vrp_regime_state || "Evaluating VRP carry..."}
                 </div>
               </div>
               <div className="p-2.5 rounded-lg border border-slate-800 bg-slate-950/60">
@@ -296,7 +275,157 @@ export default function OptionsLabPage() {
                 <div className={`text-xs font-bold mt-1 ${regime?.vol_gate_color === "EMERALD" ? "text-emerald-400" :
                     regime?.vol_gate_color === "ROSE" ? "text-rose-400" : "text-cyan-300"
                   }`}>
-                  {regime?.forty_two_macro_volatility_gate || "VOLATILITY REGIME NEUTRAL"}
+                  {regime?.forty_two_macro_volatility_gate || "Evaluating vol gate..."}
+                </div>
+              </div>
+            </div>
+
+            {/* PREDICTIVE SUMMARY ANALYSIS: NEXT 2W / 4W / 13W HORIZONS */}
+            {horizons.length > 0 && (
+              <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-mono font-bold text-cyan-300 uppercase">
+                    <Compass className="h-4 w-4 text-cyan-400" />
+                    <span>
+                      Predictive Regime &amp; ${selectedTicker} Forecast (2W / 4W / 13W) &bull;{" "}
+                      <MetricTip term="1Σ EXPECTED CONE">Options 1σ Cones</MetricTip> +{" "}
+                      <MetricTip term="15Y BASE RATE">{pred?.priors_years || 15}Y Empirical Base Rates</MetricTip>
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-400">
+                    <MetricTip term="MACRO-OPTIONS CONFLUENCE">Confluence</MetricTip>:{" "}
+                    <strong className="text-white">{conf?.confluence_score_pct ?? "—"}%</strong> (
+                    {(conf?.alignment_state || "MIXED").replace(/_/g, " ")})
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                  {horizons.map((h: any) => {
+                    const br = h.historical_15y_base_rate || {};
+                    return (
+                      <div key={h.horizon} className="p-3.5 rounded-xl border border-slate-800 bg-[#080d18] space-y-2.5 flex flex-col justify-between">
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
+                            <div>
+                              <span className="text-xs font-mono font-black text-white">{h.title}</span>
+                              <div className="text-[10px] font-mono text-slate-400">{h.primary_driver}</div>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${biasBadgeStyle(h.bias_label)}`}>
+                              {(h.bias_label || "").replace(/_/g, " ")} ({h.directional_score}/100)
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 p-2 rounded-lg bg-slate-900/70 border border-slate-800/70 font-mono text-[11px]">
+                            <div>
+                              <span className="text-slate-400 text-[10px] block">${selectedTicker} 1σ Skewed Cone</span>
+                              <strong className="text-cyan-300">
+                                ${h.downside_1sigma_price} &harr; ${h.upside_1sigma_price}
+                              </strong>
+                              <span className="text-[10px] text-slate-400 block">
+                                -{h.downside_1sigma_pct}% / +{h.upside_1sigma_pct}% (IV {h.iv_used_pct}%)
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 text-[10px] block">15Y Empirical Base Rate</span>
+                              <strong className={br.median_ret_pct >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                                {br.median_ret_pct >= 0 ? "+" : ""}{br.median_ret_pct}% Med ({br.win_rate_pct}% Win)
+                              </strong>
+                              <span className="text-[10px] text-slate-400 block">
+                                p10 Tail: {br.p10_tail_pct}% {h.dtw_analog_median_pct != null ? `• DTW ${h.dtw_analog_median_pct >= 0 ? "+" : ""}${h.dtw_analog_median_pct}%` : ""}
+                              </span>
+                            </div>
+                          </div>
+
+                          <p className="text-xs text-slate-200 leading-relaxed">{h.asset_outlook_summary}</p>
+                          <p className="text-[11px] text-slate-400 leading-relaxed">{h.macro_regime_summary}</p>
+                        </div>
+
+                        <div className="pt-2 border-t border-slate-800/80 text-[11px] font-mono text-amber-300/90">
+                          Catalyst / Risk: {h.key_catalyst_and_risk}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* NEXT EXPIRY PREDICTIVE WEIGHT + VOL-CONTROL/CTA & DB TIER STRIP */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-1">
+              {nextExp && (
+                <div className="lg:col-span-7 p-3.5 rounded-xl border border-amber-500/30 bg-[#0b101d] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-mono font-bold text-amber-300">
+                      <Calendar className="h-4 w-4 text-amber-400" />
+                      <span>
+                        <MetricTip term="OPEX GAMMA CLIFF">NEXT EXPIRY EVENT PREDICTIVE WEIGHT</MetricTip>: {nextExp.next_monthly_opex_date}{" "}
+                        ({nextExp.next_monthly_opex_dte}d{nextExp.is_quarterly_opex ? " • QUAD WITCHING" : ""})
+                      </span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded border text-[10px] font-mono font-black ${
+                        nextExp.predictive_weight_tier === "HIGH"
+                          ? "bg-rose-950/80 border-rose-500/60 text-rose-300"
+                          : nextExp.predictive_weight_tier === "MODERATE"
+                            ? "bg-amber-950/80 border-amber-500/60 text-amber-300"
+                            : "bg-slate-800 border-slate-700 text-slate-300"
+                      }`}
+                    >
+                      {nextExp.predictive_weight_tier} WEIGHT ({nextExp.predictive_weight_score}/100)
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
+                    <div className="p-2 rounded bg-slate-900/70 border border-slate-800">
+                      <span className="text-slate-400 text-[10px] block">OpEx |GEX| Share</span>
+                      <strong className="text-white">{nextExp.expiring_gex_share_pct}%</strong>
+                      <span className="text-[10px] text-slate-500 block">OI Share: {nextExp.expiring_oi_share_pct}%</span>
+                    </div>
+                    <div className="p-2 rounded bg-slate-900/70 border border-slate-800">
+                      <span className="text-slate-400 text-[10px] block">Front Expiry ({nextExp.nearest_expiry_dte}d)</span>
+                      <strong className="text-cyan-300">{nextExp.nearest_expiry_gex_share_pct}% |GEX|</strong>
+                      <span className="text-[10px] text-slate-500 block">{nextExp.nearest_expiry_date}</span>
+                    </div>
+                    <div className="p-2 rounded bg-slate-900/70 border border-slate-800">
+                      <span className="text-slate-400 text-[10px] block">15Y OpEx 10D Drift</span>
+                      <strong className="text-emerald-400">
+                        Pre +{nextExp.empirical_15y_opex_stats?.pre_opex_10d_median_pct}%
+                      </strong>
+                      <span className="text-[10px] text-slate-500 block">
+                        Post +{nextExp.empirical_15y_opex_stats?.post_opex_wow_10d_median_pct}% ({nextExp.empirical_15y_opex_stats?.post_opex_wow_10d_win_rate_pct}% win)
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-slate-200 leading-relaxed">{nextExp.why_weight_is_this_level}</p>
+                  <div className="text-[11px] font-mono text-slate-400 pt-1 border-t border-slate-800/80">
+                    <strong className="text-cyan-300">Pre-OpEx:</strong> {nextExp.pre_expiry_behavior}{" "}
+                    <strong className="text-amber-300 ml-1">Post-OpEx:</strong> {nextExp.post_expiry_behavior}
+                  </div>
+                </div>
+              )}
+
+              <div className="lg:col-span-5 p-3.5 rounded-xl border border-slate-800 bg-[#0b101d] space-y-2.5 flex flex-col justify-between">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs font-mono font-bold text-cyan-300">
+                    <span>
+                      <MetricTip term="VOL-CONTROL / CTA">VOL-CONTROL &amp; CTA FLOW GAUGE</MetricTip>
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-cyan-200">
+                      {(vc?.state || "NEUTRAL").replace(/_/g, " ")}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">{vc?.summary}</p>
+                  <div className="p-2 rounded bg-slate-900/70 border border-slate-800 text-[11px] font-mono text-slate-300">
+                    {conf?.summary}
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-800/80 text-[10px] font-mono text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    DB Tiers: 15Y Archive ({dbTiers.tier_0_vol_archive_2010_2025 || "perm"}) &bull; Priors ({dbTiers.tier_1_structural_priors || "30d"})
+                  </span>
+                  <span>Daily Bundle ({dbTiers.tier_2_vol_daily_bundle || "6h"})</span>
                 </div>
               </div>
             </div>
@@ -307,8 +436,14 @@ export default function OptionsLabPage() {
                 <Link href="/42-macro" className="text-cyan-400 hover:text-cyan-300 transition">
                   &rarr; 42 Macro GRID
                 </Link>
+                <Link href="/vp-radar" className="text-cyan-400 hover:text-cyan-300 transition">
+                  &rarr; VP Radar &amp; Capital Cycle
+                </Link>
                 <Link href="/liquidity-allocation" className="text-cyan-400 hover:text-cyan-300 transition">
                   &rarr; Liquidity Allocation
+                </Link>
+                <Link href="/trade-ideas" className="text-cyan-400 hover:text-cyan-300 transition">
+                  &rarr; Trade Ideas (Stat-Arb)
                 </Link>
                 <Link href="/scenarios" className="text-cyan-400 hover:text-cyan-300 transition">
                   &rarr; Forward Scenarios
@@ -352,10 +487,10 @@ export default function OptionsLabPage() {
             <div className="bg-[#080e1b] p-3 rounded-lg border border-slate-800">
               <span className="text-slate-400 block mb-0.5">Days to Next OpEx</span>
               <div className="text-base font-black text-cyan-300">
-                {opexCal.days_until_next_opex ?? 12} Days
+                {opexCal.days_until_next_opex ?? "—"} Days
               </div>
               <span className="text-[11px] text-slate-500">
-                Next: {opexCal.next_opex || "2026-11-20"} {opexCal.is_quarterly_opex ? "(Quarterly)" : "(Monthly)"}
+                Next: {opexCal.next_opex || "—"} {opexCal.is_quarterly_opex ? "(Quarterly)" : "(Monthly)"}
               </span>
             </div>
 
@@ -364,7 +499,7 @@ export default function OptionsLabPage() {
                 <MetricTip term="VANNA">Vanna Decay Flow</MetricTip>
               </span>
               <div className="text-base font-bold text-emerald-400">
-                +${m1?.vanna_notional_mn || 142.5}M
+                {m1?.vanna_notional_mn != null ? `${m1.vanna_notional_mn >= 0 ? "+" : ""}$${m1.vanna_notional_mn}M` : "—"}
               </div>
               <span className="text-[11px] text-slate-500">dDelta / dSigma dealer bid</span>
             </div>
@@ -374,7 +509,7 @@ export default function OptionsLabPage() {
                 <MetricTip term="CHARM">Charm Time Decay Flow</MetricTip>
               </span>
               <div className="text-base font-bold text-emerald-400">
-                +${m1?.charm_notional_mn || 88.2}M
+                {m1?.charm_notional_mn != null ? `${m1.charm_notional_mn >= 0 ? "+" : ""}$${m1.charm_notional_mn}M` : "—"}
               </div>
               <span className="text-[11px] text-slate-500">Daily passage forces buying</span>
             </div>
@@ -384,7 +519,7 @@ export default function OptionsLabPage() {
                 <MetricTip term="TERM STRUCTURE CONTANGO">Term Structure Slope</MetricTip>
               </span>
               <div className="text-base font-bold text-amber-300">
-                {volProxies.term_structure_slope !== undefined ? `${volProxies.term_structure_slope > 0 ? "+" : ""}${volProxies.term_structure_slope}` : "+1.70"} pts
+                {volProxies.term_structure_slope !== undefined ? `${volProxies.term_structure_slope > 0 ? "+" : ""}${volProxies.term_structure_slope}` : "—"} pts
               </div>
               <span className="text-[11px] text-slate-500">
                 {volProxies.term_structure_state || "CONTANGO"} (VIX &lt; VIX3M)
@@ -1173,11 +1308,12 @@ export default function OptionsLabPage() {
               </div>
             )}
           </section>
+        </div>
 
-          {/* ============================================================================== */}
-          {/* MODULE 6: QUANTCONNECT-STYLE VRP HARVESTING & MICROSTRUCTURE GAMMA SQUEEZES  */}
-          {/* ============================================================================== */}
-          <section className="rounded-xl border border-cyan-500/40 bg-[#111827] p-5 space-y-5 shadow-xl">
+        {/* ============================================================================== */}
+        {/* MODULE 6: QUANTCONNECT-STYLE VRP HARVESTING & MICROSTRUCTURE GAMMA SQUEEZES  */}
+        {/* ============================================================================== */}
+        <section className="rounded-xl border border-cyan-500/40 bg-[#111827] p-5 space-y-5 shadow-xl">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
               <div>
                 <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold">
@@ -1346,7 +1482,6 @@ export default function OptionsLabPage() {
               </div>
             </div>
           </section>
-        </div>
       </div>
     </div>
   );

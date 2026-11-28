@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 import time
 import httpx
@@ -7,6 +8,8 @@ from typing import Dict, Any, List, Optional, Tuple, Union
 import numpy as np
 import pandas as pd
 import yfinance as yf
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from scipy.stats import norm
 
 logger = logging.getLogger(__name__)
 
@@ -32,18 +35,17 @@ ASSET_MICROSTRUCTURE_BASELINE: Dict[str, Dict[str, Any]] = {
 }
 
 
-def _black_scholes_gamma(spot: float, strike: float, time_to_exp: float, iv: float) -> float:
-    """Calculates Black-Scholes gamma: N'(d1) / (S * sigma * sqrt(T))."""
-    if time_to_exp <= 0 or iv <= 0 or spot <= 0 or strike <= 0:
-        return 0.0
-    # Floor time to expiry at 1 day (1/365) to avoid extreme division singularity
+def _black_scholes_gamma(spot: float, strike: Union[float, np.ndarray], time_to_exp: float, iv: Union[float, np.ndarray]) -> Union[float, np.ndarray]:
+    """Calculates vectorized Black-Scholes gamma: N'(d1) / (S * sigma * sqrt(T))."""
+    if time_to_exp <= 0 or spot <= 0:
+        return 0.0 if np.isscalar(strike) else np.zeros_like(strike, dtype=float)
     t_eff = max(time_to_exp, 1.0 / 365.0)
-    sig_eff = max(iv, 0.05)
-    
-    d1 = (np.log(spot / strike) + 0.5 * (sig_eff ** 2) * t_eff) / (sig_eff * np.sqrt(t_eff))
+    k_arr = np.maximum(np.asarray(strike, dtype=float), 0.01)
+    sig_arr = np.clip(np.asarray(iv, dtype=float), 0.05, 3.0)
+    d1 = (np.log(spot / k_arr) + 0.5 * (sig_arr ** 2) * t_eff) / (sig_arr * np.sqrt(t_eff))
     n_prime_d1 = (1.0 / np.sqrt(2.0 * np.pi)) * np.exp(-0.5 * (d1 ** 2))
-    gamma = n_prime_d1 / (spot * sig_eff * np.sqrt(t_eff))
-    return float(gamma)
+    gamma = n_prime_d1 / (spot * sig_arr * np.sqrt(t_eff))
+    return float(gamma) if np.isscalar(strike) else gamma
 
 
 def analyze_options_chain(
@@ -83,6 +85,8 @@ def analyze_options_chain(
     try:
         t = yf.Ticker(sym)
         expirations = t.options
+        atm_iv_30d: Optional[float] = None
+        best_iv_dist = 999
         if expirations and len(expirations) > 0:
             if spot_price is None:
                 hist = t.history(period="3d")
@@ -106,62 +110,85 @@ def analyze_options_chain(
                         t_years = days_to_exp / 365.0
 
                         chain = t.option_chain(exp_str)
-                        calls = chain.calls
-                        puts = chain.puts
+                        calls = chain.calls.dropna(subset=["strike"]) if chain.calls is not None else pd.DataFrame()
+                        puts = chain.puts.dropna(subset=["strike"]) if chain.puts is not None else pd.DataFrame()
 
                         exp_call_gex = 0.0
                         exp_put_gex = 0.0
-                        exp_vol = 0
+                        exp_vol = 0.0
+                        exp_oi = 0.0
 
-                        # Process Calls (Dealers long gamma: +1 * gamma * OI * spot^2 * 0.01 / 1e6)
-                        if calls is not None and not calls.empty:
-                            for _, c in calls.iterrows():
-                                k = float(c.get("strike", 0))
-                                oi = float(c.get("openInterest", 0) or 0)
-                                vol = float(c.get("volume", 0) or 0)
-                                iv = float(c.get("impliedVolatility", 0) or 0.20)
-                                total_call_vol += vol
-                                exp_vol += vol
-                                total_vol += vol
-                                if days_to_exp <= 1:
-                                    zero_dte_vol += vol
-                                if days_to_exp <= 7:
-                                    weekly_vol += vol
+                        # Vectorized Calls GEX
+                        if not calls.empty:
+                            c_k = calls["strike"].to_numpy(dtype=float)
+                            c_oi = calls["openInterest"].fillna(0).to_numpy(dtype=float)
+                            c_vol = calls["volume"].fillna(0).to_numpy(dtype=float)
+                            c_iv = np.where(calls["impliedVolatility"].fillna(0).to_numpy(dtype=float) > 0.01,
+                                            calls["impliedVolatility"].fillna(0.20).to_numpy(dtype=float), 0.20)
+                            c_vol_sum = float(np.nansum(c_vol))
+                            total_call_vol += c_vol_sum
+                            exp_vol += c_vol_sum
+                            exp_oi += float(np.nansum(c_oi))
+                            total_vol += c_vol_sum
+                            if days_to_exp <= 1:
+                                zero_dte_vol += c_vol_sum
+                            if days_to_exp <= 7:
+                                weekly_vol += c_vol_sum
 
-                                gamma_val = _black_scholes_gamma(spot_price, k, t_years, iv)
-                                dollar_gex = (oi * 100.0 * (spot_price ** 2) * 0.01 * gamma_val) / 1e6  # in $M
-                                exp_call_gex += dollar_gex
+                            c_gammas = _black_scholes_gamma(spot_price, c_k, t_years, c_iv)
+                            c_gex_arr = (c_oi * 100.0 * (spot_price ** 2) * 0.01 * c_gammas) / 1e6
+                            exp_call_gex = float(np.nansum(c_gex_arr))
+                            for k_val, g_val, oi_val in zip(c_k, c_gex_arr, c_oi):
+                                kf = float(k_val)
+                                slot = strike_gex_map.get(kf)
+                                if slot is None:
+                                    slot = {"call_gex": 0.0, "put_gex": 0.0, "net_gex": 0.0, "call_oi": 0.0, "put_oi": 0.0}
+                                    strike_gex_map[kf] = slot
+                                slot["call_gex"] += float(g_val)
+                                slot["call_oi"] += float(oi_val)
+                                slot["net_gex"] += float(g_val)
 
-                                if k not in strike_gex_map:
-                                    strike_gex_map[k] = {"call_gex": 0.0, "put_gex": 0.0, "net_gex": 0.0, "call_oi": 0.0, "put_oi": 0.0}
-                                strike_gex_map[k]["call_gex"] += dollar_gex
-                                strike_gex_map[k]["call_oi"] += oi
-                                strike_gex_map[k]["net_gex"] += dollar_gex
+                        # Vectorized Puts GEX
+                        if not puts.empty:
+                            p_k = puts["strike"].to_numpy(dtype=float)
+                            p_oi = puts["openInterest"].fillna(0).to_numpy(dtype=float)
+                            p_vol = puts["volume"].fillna(0).to_numpy(dtype=float)
+                            p_iv = np.where(puts["impliedVolatility"].fillna(0).to_numpy(dtype=float) > 0.01,
+                                            puts["impliedVolatility"].fillna(0.20).to_numpy(dtype=float), 0.20)
+                            p_vol_sum = float(np.nansum(p_vol))
+                            total_put_vol += p_vol_sum
+                            exp_vol += p_vol_sum
+                            exp_oi += float(np.nansum(p_oi))
+                            total_vol += p_vol_sum
+                            if days_to_exp <= 1:
+                                zero_dte_vol += p_vol_sum
+                            if days_to_exp <= 7:
+                                weekly_vol += p_vol_sum
 
-                        # Process Puts (Dealers short gamma: -1 * gamma * OI * spot^2 * 0.01 / 1e6)
-                        if puts is not None and not puts.empty:
-                            for _, p in puts.iterrows():
-                                k = float(p.get("strike", 0))
-                                oi = float(p.get("openInterest", 0) or 0)
-                                vol = float(p.get("volume", 0) or 0)
-                                iv = float(p.get("impliedVolatility", 0) or 0.20)
-                                total_put_vol += vol
-                                exp_vol += vol
-                                total_vol += vol
-                                if days_to_exp <= 1:
-                                    zero_dte_vol += vol
-                                if days_to_exp <= 7:
-                                    weekly_vol += vol
+                            p_gammas = _black_scholes_gamma(spot_price, p_k, t_years, p_iv)
+                            p_gex_arr = (-1.0 * p_oi * 100.0 * (spot_price ** 2) * 0.01 * p_gammas) / 1e6
+                            exp_put_gex = float(np.nansum(p_gex_arr))
+                            for k_val, g_val, oi_val in zip(p_k, p_gex_arr, p_oi):
+                                kf = float(k_val)
+                                slot = strike_gex_map.get(kf)
+                                if slot is None:
+                                    slot = {"call_gex": 0.0, "put_gex": 0.0, "net_gex": 0.0, "call_oi": 0.0, "put_oi": 0.0}
+                                    strike_gex_map[kf] = slot
+                                slot["put_gex"] += float(g_val)
+                                slot["put_oi"] += float(oi_val)
+                                slot["net_gex"] += float(g_val)
 
-                                gamma_val = _black_scholes_gamma(spot_price, k, t_years, iv)
-                                dollar_gex = (-1.0 * oi * 100.0 * (spot_price ** 2) * 0.01 * gamma_val) / 1e6  # in $M
-                                exp_put_gex += dollar_gex
-
-                                if k not in strike_gex_map:
-                                    strike_gex_map[k] = {"call_gex": 0.0, "put_gex": 0.0, "net_gex": 0.0, "call_oi": 0.0, "put_oi": 0.0}
-                                strike_gex_map[k]["put_gex"] += dollar_gex
-                                strike_gex_map[k]["put_oi"] += oi
-                                strike_gex_map[k]["net_gex"] += dollar_gex
+                        # Capture live 30D-closest ATM IV (14-45D preferred, else nearest available)
+                        dte_dist = abs(days_to_exp - 30) if (14 <= days_to_exp <= 45) else (100 + abs(days_to_exp - 30))
+                        if dte_dist < best_iv_dist and not calls.empty and not puts.empty:
+                            c_atm_idx = (calls["strike"] - spot_price).abs().idxmin()
+                            p_atm_idx = (puts["strike"] - spot_price).abs().idxmin()
+                            iv_c = float(calls.loc[c_atm_idx, "impliedVolatility"] or 0.0) * 100.0
+                            iv_p = float(puts.loc[p_atm_idx, "impliedVolatility"] or 0.0) * 100.0
+                            valid_ivs = [v for v in (iv_c, iv_p) if 5.0 < v < 250.0]
+                            if valid_ivs:
+                                atm_iv_30d = round(sum(valid_ivs) / len(valid_ivs), 2)
+                                best_iv_dist = dte_dist
 
                         expirations_gex.append({
                             "expiration": exp_str,
@@ -169,6 +196,8 @@ def analyze_options_chain(
                             "call_gex_millions": round(exp_call_gex, 2),
                             "put_gex_millions": round(exp_put_gex, 2),
                             "net_gex_millions": round(exp_call_gex + exp_put_gex, 2),
+                            "abs_gex_millions": round(abs(exp_call_gex) + abs(exp_put_gex), 2),
+                            "open_interest_total": int(exp_oi),
                             "volume": int(exp_vol),
                         })
                     except Exception as exp_err:
@@ -182,6 +211,7 @@ def analyze_options_chain(
 
     # 3. High-fidelity synthetic fallback if live fetch unavailable
     if not live_success:
+        atm_iv_30d = round(max(12.0, float(ASSET_MICROSTRUCTURE_BASELINE.get(sym, {}).get("skew_25d", 3.5)) * 4.5 + 8.0), 2)
         base = ASSET_MICROSTRUCTURE_BASELINE.get(sym, {})
         default_spot = base.get("spot", 100.0)
         
@@ -322,6 +352,7 @@ def analyze_options_chain(
         "distance_to_call_wall_pct": dist_to_call_wall_pct,
         "distance_to_put_wall_pct": dist_to_put_wall_pct,
         "skew_25d": round(skew_25d, 2),
+        "atm_iv": round(atm_iv_30d, 2) if atm_iv_30d else None,
         "put_call_vol_ratio": round(pc_ratio, 2),
         "zero_dte_heat_ratio": round(zero_dte_ratio, 3),
         "weekly_heat_ratio": round(weekly_ratio, 3),
@@ -1519,7 +1550,11 @@ VRP_SCAN_UNIVERSE = [
 ]
 
 
-def compute_volatility_risk_premium(ticker: str, df_ohlcv: Optional[pd.DataFrame] = None) -> Dict[str, Any]:
+def compute_volatility_risk_premium(
+    ticker: str,
+    df_ohlcv: Optional[pd.DataFrame] = None,
+    opt_meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """
     Calculates exact 30-Day Volatility Risk Premium (VRP):
       VRP = IV_30d - RV_21d
@@ -1527,25 +1562,24 @@ def compute_volatility_risk_premium(ticker: str, df_ohlcv: Optional[pd.DataFrame
     When VRP > 8.0%, options are structurally overpriced, offering systematic edge for options sellers.
     """
     sym = ticker.upper().strip()
-    
-    # 1. Fetch live chain or fallback baseline
-    opt_meta = analyze_options_chain(sym, df_ohlcv)
-    spot = float(opt_meta.get("spot_price", 100.0))
-    iv_30d = float(opt_meta.get("atm_iv", 20.0))
 
-    # 2. Calculate 21-Day Realized Volatility
+    # 1. Reuse pre-fetched option chain or fetch live chain
+    if opt_meta is None:
+        opt_meta = analyze_options_chain(sym, df_ohlcv)
+    spot = float(opt_meta.get("spot_price", 100.0))
+
+    # 2. Calculate 21-Day Realized Volatility & VAMS state
     rv_21d = 16.0
     vams_score = 0.5
     vams_state = 1
-    
+
     if isinstance(df_ohlcv, pd.DataFrame) and not df_ohlcv.empty:
         c_col = "close" if "close" in df_ohlcv.columns else ("Close" if "Close" in df_ohlcv.columns else df_ohlcv.columns[0])
         s = df_ohlcv[c_col].dropna().astype(float)
         if len(s) >= 22:
             log_ret = np.log(s / s.shift(1)).dropna()
             rv_21d = float(log_ret.tail(21).std() * np.sqrt(252) * 100.0)
-            
-        # VAMS calculation
+
         try:
             try:
                 from app.quant_engine.signals import compute_vams
@@ -1557,23 +1591,24 @@ def compute_volatility_risk_premium(ticker: str, df_ohlcv: Optional[pd.DataFrame
         except Exception:
             pass
     else:
-        # Fallback baseline lookup
         base = ASSET_MICROSTRUCTURE_BASELINE.get(sym, {})
         if base:
             spot = float(base.get("spot", spot))
-            iv_30d = float(base.get("skew_25d", 3.0)) * 5.0 + 12.0
-            rv_21d = iv_30d - 2.8
+            rv_21d = max(10.0, float(base.get("skew_25d", 3.0)) * 4.5 + 6.0)
 
+    # Read live atm_iv (fallback to RV * 1.10 only if option chain had zero valid IV)
+    raw_iv = opt_meta.get("atm_iv")
+    iv_30d = float(raw_iv) if (raw_iv is not None and float(raw_iv) > 0) else round(rv_21d * 1.10, 2)
     vrp_spread = round(iv_30d - rv_21d, 2)
 
-    # 3. QuantConnect Systematic Volatility Harvesting Rule
-    # When VRP > 8.0%: Options implied volatility is substantially overpriced relative to actual movements.
-    # Cross-reference with VAMS trend filter:
-    # - VAMS == 1 (Bullish): Sell 30-Day Bull Put Credit Spread (strike = Put Wall or ~0.20 delta)
-    # - VAMS == -1 (Bearish): Sell 30-Day Bear Call Credit Spread (strike = Call Wall or ~0.20 delta)
-    # When VRP < -4.0%: Options underpriced relative to realized moves -> Buy Volatility (Straddle / Debit Spread)
     put_wall = float(opt_meta.get("put_wall", spot * 0.95))
     call_wall = float(opt_meta.get("call_wall", spot * 1.05))
+    gamma_flip = float(opt_meta.get("gamma_flip_level") or opt_meta.get("gamma_flip") or spot)
+
+    # BSM realized 30D OTM probability (PoP) using RV_21d
+    sig_30d = max(0.03, (rv_21d / 100.0) * math.sqrt(30.0 / 365.0))
+    pop_put = round(float(norm.cdf(math.log(max(spot, 1e-6) / max(put_wall, 1e-6)) / sig_30d)) * 100.0, 1)
+    pop_call = round(float(norm.cdf(math.log(max(call_wall, 1e-6) / max(spot, 1e-6)) / sig_30d)) * 100.0, 1)
 
     if vrp_spread >= 8.0:
         if vams_state >= 0:
@@ -1584,7 +1619,7 @@ def compute_volatility_risk_premium(ticker: str, df_ohlcv: Optional[pd.DataFrame
                 f"${put_wall * 0.96:,.2f} (~8Δ). Net VRP premium collection delivers elevated theta decay while capping tail risk."
             )
             rationale = f"Implied volatility (IV30 {iv_30d:.1f}%) exceeds Realized Vol (RV21 {rv_21d:.1f}%) by +{vrp_spread} pts. Bullish VAMS confirms upward trend floor."
-            expected_win_rate = "82% Probability of Profit (PoP)"
+            expected_win_rate = f"{pop_put:.1f}% BSM Probability of Profit (PoP)"
         else:
             trade_strategy = "SELL_30D_CALL_SPREAD"
             strategy_title = "Sell 30-Day Bear Call Credit Spread"
@@ -1593,7 +1628,7 @@ def compute_volatility_risk_premium(ticker: str, df_ohlcv: Optional[pd.DataFrame
                 f"${call_wall * 1.04:,.2f} (~8Δ). Harvest overpriced call skew in a declining regime."
             )
             rationale = f"Implied volatility (IV30 {iv_30d:.1f}%) is overpriced by +{vrp_spread} pts. Bearish VAMS protects short call ceiling."
-            expected_win_rate = "79% Probability of Profit (PoP)"
+            expected_win_rate = f"{pop_call:.1f}% BSM Probability of Profit (PoP)"
     elif vrp_spread <= -4.0:
         trade_strategy = "BUY_VOLATILITY_STRADDLE"
         strategy_title = "Long 30-Day ATM Straddle / Debit Volatility"
@@ -1602,13 +1637,13 @@ def compute_volatility_risk_premium(ticker: str, df_ohlcv: Optional[pd.DataFrame
             f"Options market underprices physical price realization (RV21 {rv_21d:.1f}% > IV30 {iv_30d:.1f}%)."
         )
         rationale = f"Negative VRP ({vrp_spread:+.1f} pts) indicates options gamma is cheap relative to underlying asset momentum."
-        expected_win_rate = "Asymmetric Convexity (3.2 : 1 Payoff)"
+        expected_win_rate = f"Long Convexity (RV/IV {round(rv_21d / max(iv_30d, 1.0), 2)}x)"
     else:
         trade_strategy = "NEUTRAL_CALENDAR_OR_IRON_CONDOR"
         strategy_title = "Fairly Priced Volatility (Neutral Range)"
         actionable_direction = f"Implied volatility is fairly aligned with realized movement (VRP {vrp_spread:+.1f} pts). Prioritize tactical direction over pure vol selling."
         rationale = f"IV30 ({iv_30d:.1f}%) is within ±4 pts of RV21 ({rv_21d:.1f}%)."
-        expected_win_rate = "Neutral"
+        expected_win_rate = f"Range PoP {round(max(10.0, min(90.0, pop_put + pop_call - 100.0)), 1)}%"
 
     return {
         "ticker": sym,
@@ -1627,28 +1662,28 @@ def compute_volatility_risk_premium(ticker: str, df_ohlcv: Optional[pd.DataFrame
         "expected_win_rate": expected_win_rate,
         "put_wall": round(put_wall, 2),
         "call_wall": round(call_wall, 2),
-        "gamma_flip": round(float(opt_meta.get("gamma_flip", spot)), 2),
+        "gamma_flip": round(gamma_flip, 2),
     }
 
 
-def detect_gamma_squeeze_alerts(universe: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+def detect_gamma_squeeze_alerts(
+    universe: Optional[List[str]] = None,
+    precomputed_chains: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
     """
     Institutional Gamma Squeeze Detector (Hummingbot & Cem Karsan Microstructure Logic).
-    Monitors dealer gamma inflection:
-      - Spot Price crosses Gamma Flip level upward (dealers flip from short gamma to accelerating long delta buyers).
-      - zero_dte_heat_ratio > 0.40 (ultra-short options volume concentration).
-    When triggered, market makers are forced into pro-cyclical share buying on rallies,
-    producing an explosive 1-3 day upward momentum squeeze.
+    Reuses precomputed live option chains when passed (zero duplicate downloads).
     """
     tickers = universe or ["SPY", "QQQ", "IWM", "NVDA", "TSLA", "AAPL", "MSFT", "AMZN", "META", "GOOGL"]
     alerts = []
 
     for tk in tickers:
-        opt = analyze_options_chain(tk)
+        opt = (precomputed_chains or {}).get(tk) or analyze_options_chain(tk)
         spot = float(opt.get("spot_price", 0.0))
-        gamma_flip = float(opt.get("gamma_flip", spot))
+        gamma_flip = float(opt.get("gamma_flip_level") or opt.get("gamma_flip") or spot)
         call_wall = float(opt.get("call_wall", spot * 1.05))
-        zero_dte_ratio = float(opt.get("zero_dte_ratio", 0.25))
+        raw_0dte = opt.get("zero_dte_heat_ratio")
+        zero_dte_ratio = float(raw_0dte if raw_0dte is not None else opt.get("zero_dte_ratio", 0.0))
 
         if spot <= 0 or gamma_flip <= 0:
             continue
@@ -1656,10 +1691,6 @@ def detect_gamma_squeeze_alerts(universe: Optional[List[str]] = None) -> List[Di
         dist_to_flip_pct = round(((spot - gamma_flip) / gamma_flip) * 100.0, 2)
         dist_to_call_wall_pct = round(((call_wall - spot) / spot) * 100.0, 2)
 
-        # Gamma Squeeze Condition:
-        # 1. Spot is within +0.0% to +3.5% of Gamma Flip (actively crossing into positive acceleration)
-        # 2. 0DTE Volume share is elevated (> 0.38)
-        # 3. Call Wall runway remains open (> 1.0%)
         is_crossing_flip = (-0.5 <= dist_to_flip_pct <= 3.8)
         is_heavy_short_term_flow = (zero_dte_ratio >= 0.38)
         is_gamma_squeeze = is_crossing_flip and is_heavy_short_term_flow
@@ -1691,63 +1722,97 @@ def detect_gamma_squeeze_alerts(universe: Optional[List[str]] = None) -> List[Di
 
 def build_vrp_and_gamma_harvesting_suite(force_refresh: bool = False) -> Dict[str, Any]:
     """
-    Builds the complete VRP Volatility Harvesting & Dealer Gamma Squeeze suite.
-    Caches payload in memory and Neon PostgreSQL for fast API retrieval.
+    Builds the complete VRP Volatility Harvesting & Dealer Gamma Squeeze suite
+    using BenchmarkETFCacheManager + concurrent ThreadPoolExecutor option-chain sharing
+    and 2-hour Postgres DB caching.
     """
     global _VRP_HARVESTING_CACHE
     now = time.time()
-    if not force_refresh and _VRP_HARVESTING_CACHE["payload"] and (now - _VRP_HARVESTING_CACHE["ts"]) < 900:
+    if not force_refresh and _VRP_HARVESTING_CACHE["payload"] and (now - _VRP_HARVESTING_CACHE["ts"]) < 600:
         return _VRP_HARVESTING_CACHE["payload"]
 
     try:
         from app.db.stock_compressed_store import StockCompressedStore
         if not force_refresh:
-            cached = StockCompressedStore.get_macro_liquidity_payload("vrp_and_gamma_harvesting_suite", max_age_seconds=900)
+            cached = StockCompressedStore.get_macro_liquidity_payload("vrp_and_gamma_harvesting_suite", max_age_seconds=7200)
             if cached:
                 _VRP_HARVESTING_CACHE = {"ts": now, "payload": cached}
                 return cached
     except Exception:
         pass
 
-    # Batch download OHLCV for universe
+    # Reuse 26-ETF Benchmark Cache + fetch only non-cached single stocks
     batch_closes = pd.DataFrame()
     try:
         try:
+            from app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
             from app.config import fetch_ohlcv_Slot_with_failover
         except ImportError:
+            from backend.app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
             from backend.app.config import fetch_ohlcv_Slot_with_failover
-        batch_closes, _ = fetch_ohlcv_Slot_with_failover(VRP_SCAN_UNIVERSE, period="6mo")
+
+        bench_df = BenchmarkETFCacheManager.get_benchmark_closes()
+        if isinstance(bench_df, pd.DataFrame) and not bench_df.empty:
+            bench_cols = [c for c in VRP_SCAN_UNIVERSE if c in bench_df.columns]
+            batch_closes = bench_df[bench_cols].tail(130).copy()
+        else:
+            bench_cols = []
+
+        missing_tks = [tk for tk in VRP_SCAN_UNIVERSE if tk not in bench_cols]
+        if missing_tks:
+            extra_closes, _ = fetch_ohlcv_Slot_with_failover(missing_tks, period="6mo")
+            if isinstance(extra_closes, pd.DataFrame) and not extra_closes.empty:
+                if batch_closes.empty:
+                    batch_closes = extra_closes
+                else:
+                    extra_closes = extra_closes.copy()
+                    extra_closes.index = pd.to_datetime(extra_closes.index).tz_localize(None)
+                    batch_closes.index = pd.to_datetime(batch_closes.index).tz_localize(None)
+                    batch_closes = batch_closes.combine_first(extra_closes)
     except Exception as e:
         logger.debug(f"[VRP] Batch OHLCV fetch notice: {e}")
 
-    # Batch scan VRP
+    # Concurrent 1-pass option chain fetch shared across VRP + Gamma Squeeze
+    df_by_ticker: Dict[str, Optional[pd.DataFrame]] = {}
+    for tk in VRP_SCAN_UNIVERSE:
+        if isinstance(batch_closes, pd.DataFrame) and tk in batch_closes.columns and not batch_closes[tk].dropna().empty:
+            df_by_ticker[tk] = pd.DataFrame({"close": batch_closes[tk].dropna()})
+        else:
+            df_by_ticker[tk] = None
+
+    precomputed_chains: Dict[str, Dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futs = {pool.submit(analyze_options_chain, tk, df_by_ticker[tk]): tk for tk in VRP_SCAN_UNIVERSE}
+        for fut in as_completed(futs):
+            tk = futs[fut]
+            try:
+                precomputed_chains[tk] = fut.result()
+            except Exception as e:
+                logger.debug(f"[VRP] Chain scan error for {tk}: {e}")
+
     vrp_cards = []
     for tk in VRP_SCAN_UNIVERSE:
         try:
-            df_tk = None
-            if isinstance(batch_closes, pd.DataFrame) and tk in batch_closes.columns:
-                df_tk = pd.DataFrame({"close": batch_closes[tk].dropna()})
-            card = compute_volatility_risk_premium(tk, df_ohlcv=df_tk)
+            card = compute_volatility_risk_premium(tk, df_ohlcv=df_by_ticker[tk], opt_meta=precomputed_chains.get(tk))
             vrp_cards.append(card)
         except Exception as e:
-            logger.debug(f"[VRP] Error scanning {tk}: {e}")
+            logger.warning(f"[VRP] Error scoring {tk}: {e}")
 
-    # Sort VRP cards: highest spread first
     vrp_cards.sort(key=lambda x: x["vrp_spread_pts"], reverse=True)
     overpriced_vol_count = sum(1 for c in vrp_cards if c["is_overpriced_vol"])
 
-    # Gamma Squeeze Alerts
-    gamma_alerts = detect_gamma_squeeze_alerts()
+    gamma_universe = ["SPY", "QQQ", "IWM", "NVDA", "TSLA", "AAPL", "MSFT", "AMZN", "META", "GOOGL"]
+    gamma_alerts = detect_gamma_squeeze_alerts(universe=gamma_universe, precomputed_chains=precomputed_chains)
 
-    payload = {
+    payload = _sanitize_floats({
         "title": "Options Lab Volatility Risk Premium (VRP) & Dealer Gamma Squeeze Suite",
         "as_of_utc": datetime.now(timezone.utc).isoformat(),
         "overpriced_vol_count": overpriced_vol_count,
         "gamma_squeeze_alerts_count": len([a for a in gamma_alerts if a["status"] == "GAMMA_SQUEEZE_ACTIVE"]),
         "vrp_harvesting_trades": vrp_cards,
         "gamma_squeeze_alerts": gamma_alerts,
-        "methodology": "QuantConnect-style systematic VRP harvesting (IV30 - RV21) + Hummingbot 0DTE dealer gamma flip acceleration.",
-    }
+        "methodology": "QuantConnect-style live IV30-RV21 VRP harvesting (BSM OTM PoP) + Hummingbot 0DTE dealer gamma flip acceleration.",
+    })
 
     _VRP_HARVESTING_CACHE = {"ts": now, "payload": payload}
     try:
