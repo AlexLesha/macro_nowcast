@@ -766,8 +766,21 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
         raise RuntimeError(f"EMPTY_STRIKE_MAP for {sym}")
 
     sorted_k = sorted(strike_map.keys())
-    call_wall = max(sorted_k, key=lambda k: strike_map[k]["call_gex"])
-    put_wall = min(sorted_k, key=lambda k: strike_map[k]["put_gex"])
+    # Institutional Side-Aware Walls: Put Wall = largest negative Put GEX support at/below spot; Call Wall = largest positive Call GEX resistance at/above spot
+    call_cands = [k for k in sorted_k if spot * 0.995 <= k <= spot * 1.15 and strike_map[k]["call_gex"] > 0]
+    if not call_cands:
+        call_cands = [k for k in sorted_k if k >= spot] or sorted_k
+    call_wall = max(call_cands, key=lambda k: strike_map[k]["call_gex"])
+
+    put_cands = [k for k in sorted_k if spot * 0.85 <= k <= spot * 1.005 and strike_map[k]["put_gex"] < 0]
+    if not put_cands:
+        put_cands = [k for k in sorted_k if k <= spot] or sorted_k
+    put_wall = min(put_cands, key=lambda k: strike_map[k]["put_gex"])
+
+    if put_wall > call_wall:
+        below_cw = [k for k in put_cands if k <= call_wall] or [k for k in sorted_k if k <= call_wall]
+        if below_cw:
+            put_wall = min(below_cw, key=lambda k: strike_map[k]["put_gex"])
 
     # Gamma Flip: nearest zero-crossing around spot
     gamma_flip = spot
@@ -811,19 +824,25 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
                 "net_charm_m": round(row["cex_m"], 3),
                 "call_oi": int(row["call_oi"]),
                 "put_oi": int(row["put_oi"]),
+                "total_oi": int(row["call_oi"] + row["put_oi"]),
                 "call_vol": int(row["call_vol"]),
                 "put_vol": int(row["put_vol"]),
+                "total_vol": int(row["call_vol"] + row["put_vol"]),
                 "vol_to_oi_ratio": round(
                     (row["call_vol"] + row["put_vol"]) / max(1.0, row["call_oi"] + row["put_oi"]), 2
                 ),
             })
 
-    # Fresh-Flow Intraday Divergence Detector (OI Walls vs. Intraday vGEX Walls)
+    # Fresh-Flow Intraday Divergence Detector (Side-Aware OI Walls vs. Intraday vGEX Walls)
     active_k = [item["strike"] for item in strike_ladder] or sorted_k
-    best_vg_call_k = max(active_k, key=lambda k: strike_map.get(k, {}).get("call_vgex", 0.0))
-    vgex_call_wall = best_vg_call_k if strike_map.get(best_vg_call_k, {}).get("call_vgex", 0.0) > 0 else call_wall
-    best_vg_put_k = min(active_k, key=lambda k: strike_map.get(k, {}).get("put_vgex", 0.0))
-    vgex_put_wall = best_vg_put_k if strike_map.get(best_vg_put_k, {}).get("put_vgex", 0.0) < 0 else put_wall
+    vg_call_cands = [k for k in active_k if k >= spot * 0.995 and strike_map.get(k, {}).get("call_vgex", 0.0) > 0]
+    vgex_call_wall = max(vg_call_cands, key=lambda k: strike_map[k]["call_vgex"]) if vg_call_cands else call_wall
+    vg_put_cands = [k for k in active_k if k <= spot * 1.005 and strike_map.get(k, {}).get("put_vgex", 0.0) < 0]
+    vgex_put_wall = min(vg_put_cands, key=lambda k: strike_map[k]["put_vgex"]) if vg_put_cands else put_wall
+    if vgex_put_wall > vgex_call_wall:
+        vg_below = [k for k in vg_put_cands if k <= vgex_call_wall] or [k for k in active_k if k <= vgex_call_wall]
+        if vg_below:
+            vgex_put_wall = min(vg_below, key=lambda k: strike_map.get(k, {}).get("put_vgex", 0.0))
 
     vg_call_slot = strike_map.get(vgex_call_wall, {})
     vg_put_slot = strike_map.get(vgex_put_wall, {})
@@ -877,6 +896,7 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
     )
 
     clock1 = {
+        "wall_schema_version": 2,
         "next_weekly_exp": next_weekly_str,
         "days_to_weekly": weekly_dte,
         "next_monthly_opex": next_opex_str,
@@ -1126,7 +1146,7 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
         mem = _MEM_DUAL_CLOCK.get(sym)
         if mem and (time.time() - mem[0]) < _MEM_TTL_SEC:
             mem_c1 = (mem[1] or {}).get("clock1_opex") or {}
-            if "strike_ladder" in mem_c1 and "vgex_divergence" in mem_c1:
+            if "strike_ladder" in mem_c1 and "vgex_divergence" in mem_c1 and mem_c1.get("wall_schema_version") == 2:
                 out = dict(mem[1])
                 out["source_status"] = "CACHED"
                 return out
@@ -1136,7 +1156,7 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
                 rec = db.query(OptionsDualClockCache).filter_by(ticker=sym).first()
                 if rec and _is_cache_fresh(rec.as_of_utc, now_utc):
                     c1_loaded = json.loads(rec.clock1_json)
-                    if "strike_ladder" in c1_loaded and "vgex_divergence" in c1_loaded:
+                    if "strike_ladder" in c1_loaded and "vgex_divergence" in c1_loaded and c1_loaded.get("wall_schema_version") == 2:
                         payload = {
                             "ticker": sym,
                             "spot_price": rec.spot_price,

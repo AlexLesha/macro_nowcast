@@ -34,8 +34,6 @@ import {
   Compass,
   Cpu,
   RefreshCw,
-  Maximize2,
-  Minimize2,
 } from "lucide-react";
 
 const SUPPORTED_TICKERS = ["SPY", "QQQ", "IWM", "NVDA", "AAPL", "GLD", "TLT", "IBIT"];
@@ -79,6 +77,24 @@ function statusLabelText(status: string) {
     default:
       return "NEUTRAL / NO EDGE";
   }
+}
+
+function nearestStrike(ladder: any[], target: number | null | undefined): number | null {
+  if (target == null || !ladder || ladder.length === 0) return null;
+  const minK = Number(ladder[0].strike);
+  const maxK = Number(ladder[ladder.length - 1].strike);
+  if (target < minK || target > maxK) return null;
+  let best = Number(ladder[0].strike);
+  let bestDist = Math.abs(best - target);
+  for (let i = 1; i < ladder.length; i++) {
+    const sk = Number(ladder[i].strike);
+    const d = Math.abs(sk - target);
+    if (d < bestDist) {
+      bestDist = d;
+      best = sk;
+    }
+  }
+  return best;
 }
 
 function StrikeLadderTooltip({ active, payload }: any) {
@@ -129,9 +145,8 @@ export default function OptionsLabPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshingHist, setRefreshingHist] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [chart1AMode, setChart1AMode] = useState<"split_gex" | "oi_vs_vgex" | "vanna" | "charm">("split_gex");
+  const [chart1AMode, setChart1AMode] = useState<"split_gex" | "oi_vs_vgex" | "oi_vs_vol" | "vanna" | "charm">("split_gex");
   const [zoomPct, setZoomPct] = useState<3 | 6 | 10>(6);
-  const [expandChart1A, setExpandChart1A] = useState<boolean>(false);
 
   const fetchDashboard = (tk: string, force = false) => {
     setLoading(true);
@@ -497,17 +512,32 @@ export default function OptionsLabPage() {
                 net_vgex_m: r.vgex_m ?? 0,
                 net_vanna_m: r.vex_m ?? 0,
                 net_charm_m: r.cex_m ?? 0,
+                call_oi: r.call_oi ?? 0,
+                put_oi: r.put_oi ?? 0,
+                total_oi: Number(r.call_oi ?? 0) + Number(r.put_oi ?? 0),
                 call_vol: 0,
                 put_vol: 0,
+                total_vol: 0,
                 vol_to_oi_ratio: 0,
               }));
-              const zoomedLadder = rawLadder.filter((item) => {
+              const normalizedLadder = rawLadder.map((r: any) => ({
+                ...r,
+                strike: Number(r.strike),
+                total_oi: r.total_oi ?? (Number(r.call_oi || 0) + Number(r.put_oi || 0)),
+                total_vol: r.total_vol ?? (Number(r.call_vol || 0) + Number(r.put_vol || 0)),
+              }));
+              const zoomedLadder = normalizedLadder.filter((item) => {
                 const dist = item.dist_from_spot_pct ?? (liveSpot ? ((item.strike - liveSpot) / liveSpot) * 100 : 0);
                 return Math.abs(dist) <= zoomPct;
               });
-              const activeLadder = zoomedLadder.length >= 3 ? zoomedLadder : rawLadder;
+              const activeLadder = zoomedLadder.length >= 3 ? zoomedLadder : normalizedLadder;
               const minK = activeLadder.length ? activeLadder[0].strike : (liveSpot ? liveSpot * (1 - zoomPct / 100) : 0);
               const maxK = activeLadder.length ? activeLadder[activeLadder.length - 1].strike : (liveSpot ? liveSpot * (1 + zoomPct / 100) : 1000);
+
+              const spotRef = nearestStrike(activeLadder, liveSpot);
+              const flipRef = nearestStrike(activeLadder, c1.gamma_flip);
+              const callWallRef = nearestStrike(activeLadder, c1.call_wall);
+              const putWallRef = nearestStrike(activeLadder, c1.put_wall);
 
               const rawDensity: any[] = bl?.density_curve || [];
               const zoomedDensity = rawDensity.filter((pt) => {
@@ -566,10 +596,10 @@ export default function OptionsLabPage() {
                     )}
                   </div>
 
-                  {/* Row 1 (Clock 1): Charts 1A & 1B Side-by-Side (2 per row on xl+) */}
-                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                    {/* Chart 1A: Granular Strike Exposure Profile */}
-                    <div className={`${expandChart1A ? "xl:col-span-2" : ""} p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3`}>
+                  {/* Row 1 (Clock 1): Charts 1A & 1B Full Page Width */}
+                  <div className="space-y-4">
+                    {/* Chart 1A: Granular Strike Exposure Profile (Always Full Width) */}
+                    <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-mono font-bold text-slate-200 uppercase">
                           Chart 1A &bull; Granular Strike Exposure Profile (${selectedTicker})
@@ -578,6 +608,7 @@ export default function OptionsLabPage() {
                           {[
                             { k: "split_gex", lbl: "Split GEX (Calls vs Puts)" },
                             { k: "oi_vs_vgex", lbl: "OI GEX vs. Intraday vGEX" },
+                            { k: "oi_vs_vol", lbl: "OI vs. Intraday Vol" },
                             { k: "vanna", lbl: "Vanna (VEX)" },
                             { k: "charm", lbl: "Charm (CEX)" },
                           ].map((tab) => (
@@ -593,74 +624,88 @@ export default function OptionsLabPage() {
                               {tab.lbl}
                             </button>
                           ))}
-                          <button
-                            onClick={() => setExpandChart1A((prev) => !prev)}
-                            title={expandChart1A ? "Collapse to 50% width" : "Expand Chart 1A full-width"}
-                            className="p-1 rounded border border-slate-700 bg-slate-900 text-slate-300 hover:text-white ml-1"
-                          >
-                            {expandChart1A ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                          </button>
                         </div>
                       </div>
 
-                      <div className="w-full h-[340px]">
-                        <ResponsiveContainer width="100%" height={340}>
+                      <div className="w-full h-[380px]">
+                        <ResponsiveContainer width="100%" height={380}>
                           <ComposedChart
+                            key={`${selectedTicker}-${chart1AMode}-${zoomPct}-${activeLadder.length}`}
                             data={activeLadder}
                             stackOffset={chart1AMode === "split_gex" ? "sign" : "none"}
-                            barCategoryGap="12%"
-                            margin={{ top: 18, right: 12, left: -12, bottom: 0 }}
+                            barCategoryGap="10%"
+                            margin={{ top: 22, right: 16, left: -8, bottom: 0 }}
                           >
                             <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                             <XAxis
                               dataKey="strike"
-                              type="number"
-                              domain={["dataMin", "dataMax"]}
-                              tickCount={9}
-                              padding={{ left: 10, right: 10 }}
+                              interval="preserveStartEnd"
+                              minTickGap={22}
                               tickFormatter={(v) => `$${Math.round(Number(v))}`}
                               tick={{ fill: "#94a3b8", fontSize: 10 }}
                             />
-                            <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} />
+                            <YAxis
+                              yAxisId="left"
+                              tick={{ fill: "#94a3b8", fontSize: 10 }}
+                              tickFormatter={(v) =>
+                                chart1AMode === "oi_vs_vol"
+                                  ? `${Math.round(Number(v) / 1000)}k`
+                                  : `${Number(v).toFixed(0)}M`
+                              }
+                            />
+                            {chart1AMode === "oi_vs_vgex" && (
+                              <YAxis
+                                yAxisId="right"
+                                orientation="right"
+                                tick={{ fill: "#fbbf24", fontSize: 10 }}
+                                tickFormatter={(v) => `${Number(v).toFixed(0)}M`}
+                              />
+                            )}
                             <Tooltip content={<StrikeLadderTooltip />} />
                             <Legend wrapperStyle={{ fontSize: "10px" }} />
-                            <ReferenceLine y={0} stroke="#475569" />
-                            {liveSpot != null && liveSpot >= minK && liveSpot <= maxK && (
-                              <ReferenceLine x={liveSpot} stroke="#ffffff" strokeDasharray="4 4" label={{ value: "Spot", position: "top", fill: "#ffffff", fontSize: 10 }} />
+                            <ReferenceLine yAxisId="left" y={0} stroke="#475569" />
+                            {spotRef != null && (
+                              <ReferenceLine yAxisId="left" x={spotRef} stroke="#ffffff" strokeDasharray="4 4" label={{ value: "Spot", position: "top", fill: "#ffffff", fontSize: 10 }} />
                             )}
-                            {c1.gamma_flip != null && c1.gamma_flip >= minK && c1.gamma_flip <= maxK && (
-                              <ReferenceLine x={c1.gamma_flip} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: "Flip", position: "top", fill: "#fbbf24", fontSize: 10 }} />
+                            {flipRef != null && (
+                              <ReferenceLine yAxisId="left" x={flipRef} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: "Flip", position: "top", fill: "#fbbf24", fontSize: 10 }} />
                             )}
-                            {c1.call_wall != null && c1.call_wall >= minK && c1.call_wall <= maxK && (
-                              <ReferenceLine x={c1.call_wall} stroke="#10b981" strokeDasharray="2 3" label={{ value: "Call Wall", position: "top", fill: "#34d399", fontSize: 10 }} />
+                            {callWallRef != null && (
+                              <ReferenceLine yAxisId="left" x={callWallRef} stroke="#10b981" strokeDasharray="2 3" label={{ value: "Call Wall", position: "top", fill: "#34d399", fontSize: 10 }} />
                             )}
-                            {c1.put_wall != null && c1.put_wall >= minK && c1.put_wall <= maxK && (
-                              <ReferenceLine x={c1.put_wall} stroke="#f43f5e" strokeDasharray="2 3" label={{ value: "Put Wall", position: "top", fill: "#fb7185", fontSize: 10 }} />
+                            {putWallRef != null && (
+                              <ReferenceLine yAxisId="left" x={putWallRef} stroke="#f43f5e" strokeDasharray="2 3" label={{ value: "Put Wall", position: "top", fill: "#fb7185", fontSize: 10 }} />
                             )}
 
                             {chart1AMode === "split_gex" && (
                               <>
-                                <Bar dataKey="call_gex_m" stackId="gex" name="Call GEX (+)" fill="#10b981" maxBarSize={18} />
-                                <Bar dataKey="put_gex_m" stackId="gex" name="Put GEX (−)" fill="#f43f5e" maxBarSize={18} />
-                                <Line type="monotone" dataKey="net_gex_m" name="Net GEX" stroke="#e2e8f0" strokeWidth={1.8} dot={false} />
+                                <Bar yAxisId="left" dataKey="call_gex_m" stackId="gex" name="Call GEX (+)" fill="#10b981" maxBarSize={20} isAnimationActive={false} />
+                                <Bar yAxisId="left" dataKey="put_gex_m" stackId="gex" name="Put GEX (−)" fill="#f43f5e" maxBarSize={20} isAnimationActive={false} />
+                                <Line yAxisId="left" type="monotone" dataKey="net_gex_m" name="Net GEX" stroke="#e2e8f0" strokeWidth={1.8} dot={false} isAnimationActive={false} />
                               </>
                             )}
                             {chart1AMode === "oi_vs_vgex" && (
                               <>
-                                <Bar dataKey="net_gex_m" name="Installed OI GEX ($M)" fill="#38bdf8" fillOpacity={0.38} maxBarSize={18} />
-                                <Bar dataKey="net_vgex_m" name="Intraday vGEX Flow ($M)" fill="#f59e0b" maxBarSize={12} />
-                                <Line type="stepAfter" dataKey="net_vgex_m" name="vGEX Flow Overlay" stroke="#fbbf24" strokeWidth={1.6} dot={false} />
+                                <Bar yAxisId="left" dataKey="net_gex_m" name="Installed OI GEX (Left $M)" fill="#38bdf8" fillOpacity={0.7} maxBarSize={14} isAnimationActive={false} />
+                                <Bar yAxisId="right" dataKey="net_vgex_m" name="Intraday vGEX Flow (Right $M)" fill="#f59e0b" maxBarSize={14} isAnimationActive={false} />
+                                <Line yAxisId="right" type="monotone" dataKey="net_vgex_m" name="vGEX Flow Line (Right)" stroke="#fbbf24" strokeWidth={1.6} dot={false} isAnimationActive={false} />
+                              </>
+                            )}
+                            {chart1AMode === "oi_vs_vol" && (
+                              <>
+                                <Bar yAxisId="left" dataKey="total_oi" name="Total Open Interest" fill="#38bdf8" maxBarSize={14} isAnimationActive={false} />
+                                <Bar yAxisId="left" dataKey="total_vol" name="Intraday Volume" fill="#f59e0b" maxBarSize={14} isAnimationActive={false} />
                               </>
                             )}
                             {chart1AMode === "vanna" && (
-                              <Bar dataKey="net_vanna_m" name="Net Vanna (VEX $M)" maxBarSize={18}>
+                              <Bar yAxisId="left" dataKey="net_vanna_m" name="Net Vanna (VEX $M)" maxBarSize={20} isAnimationActive={false}>
                                 {activeLadder.map((entry: any, idx: number) => (
                                   <Cell key={`vanna-${idx}`} fill={Number(entry.net_vanna_m || 0) >= 0 ? "#22d3ee" : "#fb7185"} />
                                 ))}
                               </Bar>
                             )}
                             {chart1AMode === "charm" && (
-                              <Bar dataKey="net_charm_m" name="Net Charm (CEX $M)" maxBarSize={18}>
+                              <Bar yAxisId="left" dataKey="net_charm_m" name="Net Charm (CEX $M)" maxBarSize={20} isAnimationActive={false}>
                                 {activeLadder.map((entry: any, idx: number) => (
                                   <Cell key={`charm-${idx}`} fill={Number(entry.net_charm_m || 0) >= 0 ? "#a855f7" : "#fb7185"} />
                                 ))}
@@ -678,8 +723,8 @@ export default function OptionsLabPage() {
                       </div>
                     </div>
 
-                    {/* Chart 1B: Breeden-Litzenberger OPEX Density */}
-                    <div className={`${expandChart1A ? "xl:col-span-2" : ""} p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3`}>
+                    {/* Chart 1B: Breeden-Litzenberger OPEX Density (Always Full Width) */}
+                    <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-mono font-bold text-slate-200 uppercase">
                           Chart 1B &bull; <MetricTip term="BREEDEN-LITZENBERGER">Breeden-Litzenberger OPEX Density</MetricTip> ({c1.next_monthly_opex})
@@ -690,15 +735,15 @@ export default function OptionsLabPage() {
                       </div>
 
                       {bl?.available && activeDensity.length > 0 ? (
-                        <div className="w-full h-[340px]">
-                          <ResponsiveContainer width="100%" height={340}>
-                            <AreaChart data={activeDensity} margin={{ top: 18, right: 12, left: -12, bottom: 0 }}>
+                        <div className="w-full h-[300px]">
+                          <ResponsiveContainer width="100%" height={300}>
+                            <AreaChart data={activeDensity} margin={{ top: 20, right: 16, left: -8, bottom: 0 }}>
                               <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                               <XAxis
                                 dataKey="strike"
                                 type="number"
                                 domain={["dataMin", "dataMax"]}
-                                tickCount={9}
+                                tickCount={11}
                                 tickFormatter={(v) => `$${Math.round(Number(v))}`}
                                 tick={{ fill: "#94a3b8", fontSize: 10 }}
                               />
@@ -721,12 +766,13 @@ export default function OptionsLabPage() {
                                 stroke="#22d3ee"
                                 fill="#0891b2"
                                 fillOpacity={0.35}
+                                isAnimationActive={false}
                               />
                             </AreaChart>
                           </ResponsiveContainer>
                         </div>
                       ) : (
-                        <div className="h-[340px] flex items-center justify-center text-xs font-mono text-slate-500 border border-dashed border-slate-800 rounded-lg">
+                        <div className="h-[300px] flex items-center justify-center text-xs font-mono text-slate-500 border border-dashed border-slate-800 rounded-lg">
                           Insufficient bid/ask call strikes on {c1.next_monthly_opex} to fit Breeden-Litzenberger spline.
                         </div>
                       )}
