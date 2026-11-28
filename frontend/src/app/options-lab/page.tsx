@@ -520,17 +520,53 @@ export default function OptionsLabPage() {
                 total_vol: 0,
                 vol_to_oi_ratio: 0,
               }));
+              const safeNum = (v: any): number => {
+                const n = Number(v);
+                return Number.isFinite(n) ? n : 0;
+              };
               const normalizedLadder = rawLadder.map((r: any) => ({
                 ...r,
-                strike: Number(r.strike),
-                total_oi: r.total_oi ?? (Number(r.call_oi || 0) + Number(r.put_oi || 0)),
-                total_vol: r.total_vol ?? (Number(r.call_vol || 0) + Number(r.put_vol || 0)),
+                strike: safeNum(r.strike),
+                dist_from_spot_pct: safeNum(r.dist_from_spot_pct),
+                call_gex_m: safeNum(r.call_gex_m),
+                put_gex_m: safeNum(r.put_gex_m),
+                net_gex_m: safeNum(r.net_gex_m),
+                call_vgex_m: safeNum(r.call_vgex_m),
+                put_vgex_m: safeNum(r.put_vgex_m),
+                net_vgex_m: safeNum(r.net_vgex_m),
+                net_vanna_m: safeNum(r.net_vanna_m),
+                net_charm_m: safeNum(r.net_charm_m),
+                call_oi: safeNum(r.call_oi),
+                put_oi: safeNum(r.put_oi),
+                total_oi: safeNum(r.total_oi ?? (safeNum(r.call_oi) + safeNum(r.put_oi))),
+                call_vol: safeNum(r.call_vol),
+                put_vol: safeNum(r.put_vol),
+                total_vol: safeNum(r.total_vol ?? (safeNum(r.call_vol) + safeNum(r.put_vol))),
+                vol_to_oi_ratio: safeNum(r.vol_to_oi_ratio),
               }));
               const zoomedLadder = normalizedLadder.filter((item) => {
                 const dist = item.dist_from_spot_pct ?? (liveSpot ? ((item.strike - liveSpot) / liveSpot) * 100 : 0);
                 return Math.abs(dist) <= zoomPct;
               });
               const activeLadder = zoomedLadder.length >= 3 ? zoomedLadder : normalizedLadder;
+              const dynamicBarSize = Math.max(4, Math.min(14, Math.floor(320 / Math.max(1, activeLadder.length))));
+              const formatLeftAxis = (v: any): string => {
+                const num = Number(v);
+                if (!Number.isFinite(num)) return "0";
+                if (chart1AMode === "oi_vs_vol") {
+                  return Math.abs(num) >= 1000 ? `${(num / 1000).toFixed(num % 1000 === 0 ? 0 : 1)}k` : `${Math.round(num)}`;
+                }
+                const absN = Math.abs(num);
+                const sgn = num < 0 ? "-" : "";
+                return `${sgn}$${absN >= 10 ? absN.toFixed(0) : absN.toFixed(1)}M`;
+              };
+              const formatRightAxis = (v: any): string => {
+                const num = Number(v);
+                if (!Number.isFinite(num)) return "0";
+                const absN = Math.abs(num);
+                const sgn = num < 0 ? "-" : "";
+                return `${sgn}$${absN >= 10 ? absN.toFixed(0) : absN.toFixed(1)}M`;
+              };
               const minK = activeLadder.length ? activeLadder[0].strike : (liveSpot ? liveSpot * (1 - zoomPct / 100) : 0);
               const maxK = activeLadder.length ? activeLadder[activeLadder.length - 1].strike : (liveSpot ? liveSpot * (1 + zoomPct / 100) : 1000);
 
@@ -634,11 +670,12 @@ export default function OptionsLabPage() {
                             data={activeLadder}
                             stackOffset={chart1AMode === "split_gex" ? "sign" : "none"}
                             barCategoryGap="10%"
-                            margin={{ top: 22, right: 16, left: -8, bottom: 0 }}
+                            margin={{ top: 28, right: 16, left: 4, bottom: 0 }}
                           >
                             <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                             <XAxis
                               dataKey="strike"
+                              type="category"
                               interval="preserveStartEnd"
                               minTickGap={22}
                               tickFormatter={(v) => `$${Math.round(Number(v))}`}
@@ -646,66 +683,73 @@ export default function OptionsLabPage() {
                             />
                             <YAxis
                               yAxisId="left"
+                              width={58}
+                              domain={["auto", "auto"]}
                               tick={{ fill: "#94a3b8", fontSize: 10 }}
-                              tickFormatter={(v) =>
-                                chart1AMode === "oi_vs_vol"
-                                  ? `${Math.round(Number(v) / 1000)}k`
-                                  : `${Number(v).toFixed(0)}M`
-                              }
+                              tickFormatter={formatLeftAxis}
                             />
                             {chart1AMode === "oi_vs_vgex" && (
                               <YAxis
                                 yAxisId="right"
                                 orientation="right"
+                                width={58}
+                                domain={["auto", "auto"]}
                                 tick={{ fill: "#fbbf24", fontSize: 10 }}
-                                tickFormatter={(v) => `${Number(v).toFixed(0)}M`}
+                                tickFormatter={formatRightAxis}
                               />
                             )}
                             <Tooltip content={<StrikeLadderTooltip />} />
                             <Legend wrapperStyle={{ fontSize: "10px" }} />
                             <ReferenceLine yAxisId="left" y={0} stroke="#475569" />
                             {spotRef != null && (
-                              <ReferenceLine yAxisId="left" x={spotRef} stroke="#ffffff" strokeDasharray="4 4" label={{ value: "Spot", position: "top", fill: "#ffffff", fontSize: 10 }} />
+                              <ReferenceLine yAxisId="left" x={spotRef} stroke="#ffffff" strokeDasharray="4 4" label={{ value: "Spot", position: "insideTop", dy: 10, fill: "#ffffff", fontSize: 10 }} />
                             )}
                             {flipRef != null && (
-                              <ReferenceLine yAxisId="left" x={flipRef} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: "Flip", position: "top", fill: "#fbbf24", fontSize: 10 }} />
+                              <ReferenceLine yAxisId="left" x={flipRef} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: "Flip", position: "insideTop", dy: 24, fill: "#fbbf24", fontSize: 10 }} />
                             )}
                             {callWallRef != null && (
-                              <ReferenceLine yAxisId="left" x={callWallRef} stroke="#10b981" strokeDasharray="2 3" label={{ value: "Call Wall", position: "top", fill: "#34d399", fontSize: 10 }} />
+                              <ReferenceLine yAxisId="left" x={callWallRef} stroke="#10b981" strokeDasharray="2 3" label={{ value: "Call Wall", position: "insideTop", dy: 10, fill: "#34d399", fontSize: 10 }} />
                             )}
                             {putWallRef != null && (
-                              <ReferenceLine yAxisId="left" x={putWallRef} stroke="#f43f5e" strokeDasharray="2 3" label={{ value: "Put Wall", position: "top", fill: "#fb7185", fontSize: 10 }} />
+                              <ReferenceLine yAxisId="left" x={putWallRef} stroke="#f43f5e" strokeDasharray="2 3" label={{ value: "Put Wall", position: "insideTop", dy: 10, fill: "#fb7185", fontSize: 10 }} />
                             )}
 
                             {chart1AMode === "split_gex" && (
-                              <>
-                                <Bar yAxisId="left" dataKey="call_gex_m" stackId="gex" name="Call GEX (+)" fill="#10b981" maxBarSize={20} isAnimationActive={false} />
-                                <Bar yAxisId="left" dataKey="put_gex_m" stackId="gex" name="Put GEX (−)" fill="#f43f5e" maxBarSize={20} isAnimationActive={false} />
-                                <Line yAxisId="left" type="monotone" dataKey="net_gex_m" name="Net GEX" stroke="#e2e8f0" strokeWidth={1.8} dot={false} isAnimationActive={false} />
-                              </>
+                              <Bar yAxisId="left" dataKey="call_gex_m" stackId="gex" name="Call GEX (+)" fill="#10b981" barSize={dynamicBarSize} isAnimationActive={false} />
+                            )}
+                            {chart1AMode === "split_gex" && (
+                              <Bar yAxisId="left" dataKey="put_gex_m" stackId="gex" name="Put GEX (−)" fill="#f43f5e" barSize={dynamicBarSize} isAnimationActive={false} />
+                            )}
+                            {chart1AMode === "split_gex" && (
+                              <Line yAxisId="left" type="monotone" dataKey="net_gex_m" name="Net GEX" stroke="#e2e8f0" strokeWidth={1.8} dot={false} isAnimationActive={false} />
+                            )}
+
+                            {chart1AMode === "oi_vs_vgex" && (
+                              <Bar yAxisId="left" dataKey="net_gex_m" name="Installed OI GEX (Left $M)" fill="#38bdf8" fillOpacity={0.75} barSize={dynamicBarSize} isAnimationActive={false} />
                             )}
                             {chart1AMode === "oi_vs_vgex" && (
-                              <>
-                                <Bar yAxisId="left" dataKey="net_gex_m" name="Installed OI GEX (Left $M)" fill="#38bdf8" fillOpacity={0.7} maxBarSize={14} isAnimationActive={false} />
-                                <Bar yAxisId="right" dataKey="net_vgex_m" name="Intraday vGEX Flow (Right $M)" fill="#f59e0b" maxBarSize={14} isAnimationActive={false} />
-                                <Line yAxisId="right" type="monotone" dataKey="net_vgex_m" name="vGEX Flow Line (Right)" stroke="#fbbf24" strokeWidth={1.6} dot={false} isAnimationActive={false} />
-                              </>
+                              <Bar yAxisId="right" dataKey="net_vgex_m" name="Intraday vGEX Flow (Right $M)" fill="#f59e0b" barSize={dynamicBarSize} isAnimationActive={false} />
+                            )}
+                            {chart1AMode === "oi_vs_vgex" && (
+                              <Line yAxisId="right" type="monotone" dataKey="net_vgex_m" name="vGEX Flow Line (Right)" stroke="#fbbf24" strokeWidth={1.6} dot={false} isAnimationActive={false} />
+                            )}
+
+                            {chart1AMode === "oi_vs_vol" && (
+                              <Bar yAxisId="left" dataKey="total_oi" name="Total Open Interest" fill="#38bdf8" barSize={dynamicBarSize} isAnimationActive={false} />
                             )}
                             {chart1AMode === "oi_vs_vol" && (
-                              <>
-                                <Bar yAxisId="left" dataKey="total_oi" name="Total Open Interest" fill="#38bdf8" maxBarSize={14} isAnimationActive={false} />
-                                <Bar yAxisId="left" dataKey="total_vol" name="Intraday Volume" fill="#f59e0b" maxBarSize={14} isAnimationActive={false} />
-                              </>
+                              <Bar yAxisId="left" dataKey="total_vol" name="Intraday Volume" fill="#f59e0b" barSize={dynamicBarSize} isAnimationActive={false} />
                             )}
+
                             {chart1AMode === "vanna" && (
-                              <Bar yAxisId="left" dataKey="net_vanna_m" name="Net Vanna (VEX $M)" maxBarSize={20} isAnimationActive={false}>
+                              <Bar yAxisId="left" dataKey="net_vanna_m" name="Net Vanna (VEX $M)" barSize={dynamicBarSize} isAnimationActive={false}>
                                 {activeLadder.map((entry: any, idx: number) => (
                                   <Cell key={`vanna-${idx}`} fill={Number(entry.net_vanna_m || 0) >= 0 ? "#22d3ee" : "#fb7185"} />
                                 ))}
                               </Bar>
                             )}
                             {chart1AMode === "charm" && (
-                              <Bar yAxisId="left" dataKey="net_charm_m" name="Net Charm (CEX $M)" maxBarSize={20} isAnimationActive={false}>
+                              <Bar yAxisId="left" dataKey="net_charm_m" name="Net Charm (CEX $M)" barSize={dynamicBarSize} isAnimationActive={false}>
                                 {activeLadder.map((entry: any, idx: number) => (
                                   <Cell key={`charm-${idx}`} fill={Number(entry.net_charm_m || 0) >= 0 ? "#a855f7" : "#fb7185"} />
                                 ))}

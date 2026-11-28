@@ -77,6 +77,30 @@ def is_vol_history_refresh_running() -> bool:
     return bool(_HIST_ASYNC_LOCK is not None and _HIST_ASYNC_LOCK.locked())
 
 
+def safe_float(val: Any, default: float = 0.0, digits: int = 3) -> float:
+    if val is None:
+        return default
+    try:
+        fv = float(val)
+        if math.isnan(fv) or math.isinf(fv):
+            return default
+        return round(fv, digits)
+    except Exception:
+        return default
+
+
+def safe_int(val: Any, default: int = 0) -> int:
+    if val is None:
+        return default
+    try:
+        fv = float(val)
+        if math.isnan(fv) or math.isinf(fv):
+            return default
+        return int(round(fv))
+    except Exception:
+        return default
+
+
 def _sanitize(obj: Any) -> Any:
     if isinstance(obj, float):
         return None if (math.isnan(obj) or math.isinf(obj)) else obj
@@ -740,22 +764,22 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
                         "put_vol": 0.0,
                     }
                     strike_map[kf] = slot
-                gv = float(gex_arr[idx_k])
-                vgv = float(vgex_arr[idx_k])
+                gv = safe_float(gex_arr[idx_k], 0.0, 6)
+                vgv = safe_float(vgex_arr[idx_k], 0.0, 6)
                 slot["net_gex_m"] += gv
                 slot["vgex_m"] += vgv
-                slot["vex_m"] += float(vex_arr[idx_k])
-                slot["cex_m"] += float(cex_arr[idx_k])
+                slot["vex_m"] += safe_float(vex_arr[idx_k], 0.0, 6)
+                slot["cex_m"] += safe_float(cex_arr[idx_k], 0.0, 6)
                 if is_call:
                     slot["call_gex"] += gv
                     slot["call_vgex"] += vgv
-                    slot["call_oi"] += float(OI[idx_k])
-                    slot["call_vol"] += float(VOL[idx_k])
+                    slot["call_oi"] += safe_float(OI[idx_k], 0.0, 2)
+                    slot["call_vol"] += safe_float(VOL[idx_k], 0.0, 2)
                 else:
                     slot["put_gex"] += gv
                     slot["put_vgex"] += vgv
-                    slot["put_oi"] += float(OI[idx_k])
-                    slot["put_vol"] += float(VOL[idx_k])
+                    slot["put_oi"] += safe_float(OI[idx_k], 0.0, 2)
+                    slot["put_vol"] += safe_float(VOL[idx_k], 0.0, 2)
 
         total_gex_m += exp_net
         total_abs_gex += exp_abs
@@ -811,25 +835,29 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
             row = strike_map[k]
             if (row["call_oi"] + row["put_oi"] + row["call_vol"] + row["put_vol"]) <= 0:
                 continue
+            c_oi = safe_int(row.get("call_oi"))
+            p_oi = safe_int(row.get("put_oi"))
+            c_vol = safe_int(row.get("call_vol"))
+            p_vol = safe_int(row.get("put_vol"))
             strike_ladder.append({
-                "strike": round(float(k), 2),
-                "dist_from_spot_pct": round(((k - spot) / spot) * 100.0, 2),
-                "call_gex_m": round(row["call_gex"], 3),
-                "put_gex_m": round(row["put_gex"], 3),
-                "net_gex_m": round(row["call_gex"] + row["put_gex"], 3),
-                "call_vgex_m": round(row["call_vgex"], 3),
-                "put_vgex_m": round(row["put_vgex"], 3),
-                "net_vgex_m": round(row["call_vgex"] + row["put_vgex"], 3),
-                "net_vanna_m": round(row["vex_m"], 3),
-                "net_charm_m": round(row["cex_m"], 3),
-                "call_oi": int(row["call_oi"]),
-                "put_oi": int(row["put_oi"]),
-                "total_oi": int(row["call_oi"] + row["put_oi"]),
-                "call_vol": int(row["call_vol"]),
-                "put_vol": int(row["put_vol"]),
-                "total_vol": int(row["call_vol"] + row["put_vol"]),
-                "vol_to_oi_ratio": round(
-                    (row["call_vol"] + row["put_vol"]) / max(1.0, row["call_oi"] + row["put_oi"]), 2
+                "strike": safe_float(k, 0.0, 2),
+                "dist_from_spot_pct": safe_float(((k - spot) / max(1e-6, spot)) * 100.0, 0.0, 2),
+                "call_gex_m": safe_float(row.get("call_gex"), 0.0, 3),
+                "put_gex_m": safe_float(row.get("put_gex"), 0.0, 3),
+                "net_gex_m": safe_float(safe_float(row.get("call_gex"), 0.0, 6) + safe_float(row.get("put_gex"), 0.0, 6), 0.0, 3),
+                "call_vgex_m": safe_float(row.get("call_vgex"), 0.0, 3),
+                "put_vgex_m": safe_float(row.get("put_vgex"), 0.0, 3),
+                "net_vgex_m": safe_float(safe_float(row.get("call_vgex"), 0.0, 6) + safe_float(row.get("put_vgex"), 0.0, 6), 0.0, 3),
+                "net_vanna_m": safe_float(row.get("vex_m"), 0.0, 3),
+                "net_charm_m": safe_float(row.get("cex_m"), 0.0, 3),
+                "call_oi": c_oi,
+                "put_oi": p_oi,
+                "total_oi": c_oi + p_oi,
+                "call_vol": c_vol,
+                "put_vol": p_vol,
+                "total_vol": c_vol + p_vol,
+                "vol_to_oi_ratio": safe_float(
+                    (c_vol + p_vol) / max(1.0, float(c_oi + p_oi)), 0.0, 2
                 ),
             })
 
