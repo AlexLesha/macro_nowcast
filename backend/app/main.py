@@ -155,30 +155,35 @@ def get_fcte_holdings_direct():
 @app.get("/api/42macro/dashboard")
 async def get_42_macro_dashboard(force: bool = False):
     """Returns the complete, schema-validated 42 Macro institutional suite for /42-macro (100% dynamic live builder with DB cache)."""
-    try:
-        from backend.app.db.stock_compressed_store import StockCompressedStore
-        from backend.app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
-    except ImportError:
-        from app.db.stock_compressed_store import StockCompressedStore
-        from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
+    import asyncio
 
-    if not force:
-        cached = StockCompressedStore.get_macro_liquidity_payload("live_42macro_dashboard", max_age_seconds=900)
-        if cached:
-            return cached
+    def _compute():
+        try:
+            from backend.app.db.stock_compressed_store import StockCompressedStore
+            from backend.app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
+        except ImportError:
+            from app.db.stock_compressed_store import StockCompressedStore
+            from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
 
-    return FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=force)
+        if not force:
+            cached = StockCompressedStore.get_macro_liquidity_payload("live_42macro_dashboard", max_age_seconds=900)
+            if cached:
+                return cached
+        return FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=force)
+
+    return await asyncio.to_thread(_compute)
 
 
 @app.get("/api/v1/grid/matrix")
 @app.get("/api/grid/matrix")
 async def get_global_grid_matrix_endpoint(force: bool = False):
     """Returns the comprehensive 18-country historical Global GRID matrix, predictive metrics, and hindsight anomalies."""
+    import asyncio
     try:
         from app.quant_engine.global_grid_engine import GlobalGridEngine
     except ImportError:
         from backend.app.quant_engine.global_grid_engine import GlobalGridEngine
-    return GlobalGridEngine.build_global_grid_payload(force_refresh=force)
+    return await asyncio.to_thread(GlobalGridEngine.build_global_grid_payload, force)
 
 
 @app.get("/api/v1/grid/history")
@@ -189,11 +194,13 @@ async def get_global_grid_history_endpoint(
     is_anomaly: Optional[bool] = None,
 ):
     """Queries individual historical records from PostgreSQL/SQLite with optional filters."""
+    import asyncio
     try:
         from app.db.stock_compressed_store import StockCompressedStore
     except ImportError:
         from backend.app.db.stock_compressed_store import StockCompressedStore
-    return StockCompressedStore.get_global_grid_records(
+    return await asyncio.to_thread(
+        StockCompressedStore.get_global_grid_records,
         country=country,
         frequency=frequency,
         is_anomaly=is_anomaly,
@@ -204,11 +211,12 @@ async def get_global_grid_history_endpoint(
 @app.get("/api/grid/forecast")
 async def get_global_grid_forecast_endpoint(country: Optional[str] = None):
     """Queries 4-quarter forward regime forecasts from PostgreSQL/SQLite."""
+    import asyncio
     try:
         from app.db.stock_compressed_store import StockCompressedStore
     except ImportError:
         from backend.app.db.stock_compressed_store import StockCompressedStore
-    return StockCompressedStore.get_global_grid_forecasts(country=country)
+    return await asyncio.to_thread(StockCompressedStore.get_global_grid_forecasts, country=country)
 
 
 
@@ -682,10 +690,8 @@ def _sanitize_floats(obj: Any) -> Any:
     return obj
 
 
-@app.get("/api/v1/executive-summary")
-@app.get("/api/executive-summary")
-async def get_live_executive_summary(force: bool = False):
-    """Resolves Audit Items #21 & #22: Live KPI 1-5, KISS, RAA, and live SPY GEX strikes for Header & / (DB cached <10ms)."""
+def _compute_live_executive_summary_sync(force: bool = False):
+    """Synchronous worker for executive summary dashboard."""
     if not force:
         try:
             from app.db.stock_compressed_store import StockCompressedStore
@@ -788,6 +794,20 @@ async def get_live_executive_summary(force: bool = False):
 @app.get("/api/synthesis")
 async def get_live_framework_synthesis(force: bool = False):
     """Resolves Audit Item #23: Returns live 4-Author Synthesis & Contradiction Resolution Matrix (DB cached <10ms)."""
+    import asyncio
+    return await asyncio.to_thread(_compute_live_framework_synthesis_sync, force)
+
+
+@app.get("/api/v1/executive-summary")
+@app.get("/api/executive-summary")
+async def get_live_executive_summary(force: bool = False):
+    """Resolves Audit Items #21 & #22: Live KPI 1-5, KISS, RAA, and live SPY GEX strikes for Header & / (DB cached <10ms)."""
+    import asyncio
+    return await asyncio.to_thread(_compute_live_executive_summary_sync, force)
+
+
+def _compute_live_framework_synthesis_sync(force: bool = False):
+    """Synchronous worker for 4-Author Framework Synthesis & Contradiction Matrix."""
     if not force:
         try:
             from app.db.stock_compressed_store import StockCompressedStore
@@ -820,7 +840,7 @@ async def get_live_framework_synthesis(force: bool = False):
 
     current_quad = gms.get("regime", {}).get("hedgeye_monthly_quad_label", "Quad 4")
     fwd_quad = gms.get("regime", {}).get("hedgeye_forward_1q", "Quad 4").replace("QUAD_", "Quad ")
-    rate_10y = gms.get("volatility_plumbing", {}).get("nominal_10y", 4.30)
+    rate_10y = gms.get("volatility_and_plumbing", {}).get("nominal_10y_yield_pct", 4.30)
     net_liq = gms.get("liquidity", {}).get("net_liquidity_usd_bn", 5844.2)
     roc_4w = gms.get("liquidity", {}).get("monthly_roc_bn", 85.0)
 
@@ -864,6 +884,14 @@ async def get_live_framework_synthesis(force: bool = False):
     return sanitized
 
 
+@app.get("/api/v1/synthesis")
+@app.get("/api/synthesis")
+async def get_live_framework_synthesis(force: bool = False):
+    """Resolves Audit Item #23: Returns live 4-Author Synthesis & Contradiction Resolution Matrix (DB cached <10ms)."""
+    import asyncio
+    return await asyncio.to_thread(_compute_live_framework_synthesis_sync, force)
+
+
 @app.get("/api/v1/liquidity-allocation")
 @app.get("/api/liquidity-allocation")
 @app.get("/api/v1/liquidity/dashboard")
@@ -896,12 +924,13 @@ async def get_portfolio_optimization(force: bool = False):
 @app.get("/api/scenarios")
 async def get_live_4q_scenarios(force: bool = False):
     """Generates dynamic rolling 4-quarter macro scenarios, live triggers, real rates, and central bank sentiment."""
+    import asyncio
     try:
         from app.quant_engine.scenarios_engine import ScenariosEngine
     except ImportError:
         from backend.app.quant_engine.scenarios_engine import ScenariosEngine
 
-    payload = ScenariosEngine.build_scenarios_payload(force=force)
+    payload = await asyncio.to_thread(ScenariosEngine.build_scenarios_payload, force)
     return _sanitize_floats(payload)
 
 
@@ -909,24 +938,26 @@ async def get_live_4q_scenarios(force: bool = False):
 @app.get("/api/central-bank/speeches")
 async def get_central_bank_speeches_main():
     """Returns the central bank speeches ledger and 8-week sentiment consensus matrix."""
+    import asyncio
     try:
         from app.quant_engine.scenarios_engine import ScenariosEngine
     except ImportError:
         from backend.app.quant_engine.scenarios_engine import ScenariosEngine
 
-    return _sanitize_floats(ScenariosEngine.get_central_bank_sentiment_ledger())
+    return _sanitize_floats(await asyncio.to_thread(ScenariosEngine.get_central_bank_sentiment_ledger))
 
 
 @app.get("/api/v1/macro/real-rates")
 @app.get("/api/macro/real-rates")
 async def get_macro_real_rates_main():
     """Returns sovereign real interest rate comparisons, r - g spread, and debt sustainability."""
+    import asyncio
     try:
         from app.quant_engine.scenarios_engine import ScenariosEngine
     except ImportError:
         from backend.app.quant_engine.scenarios_engine import ScenariosEngine
 
-    return _sanitize_floats(ScenariosEngine.compute_real_interest_rates_and_debt_squeeze())
+    return _sanitize_floats(await asyncio.to_thread(ScenariosEngine.compute_real_interest_rates_and_debt_squeeze))
 
 
 # ==============================================================================

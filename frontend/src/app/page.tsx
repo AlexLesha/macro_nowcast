@@ -102,13 +102,13 @@ export default function UnifiedNowcastDashboard() {
 
   // Baseline values synchronized across Executive Summary, Regime Snapshot, and 42 Macro Live Engine
   const rawMonthlyQuad = String(
-    execData?.kpi_1_us_quad?.active_quad || regime?.us_monthly_quad || "QUAD_3"
+    execData?.kpi_1_us_quad?.active_quad || regime?.us_monthly_quad || "SYNCING"
   )
     .toUpperCase()
     .replace("QUAD ", "QUAD_");
   const monthlyQuad = rawMonthlyQuad;
   const quarterlyQuad = String(
-    regime?.us_quarterly_quad || execData?.kpi_1_us_quad?.active_quad || "QUAD_3"
+    regime?.us_quarterly_quad || execData?.kpi_1_us_quad?.active_quad || "SYNCING"
   )
     .toUpperCase()
     .replace("QUAD ", "QUAD_");

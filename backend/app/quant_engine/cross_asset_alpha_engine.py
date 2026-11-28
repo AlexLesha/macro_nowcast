@@ -462,11 +462,11 @@ class CrossAssetAlphaEngine:
             # 1. Batch-load Tier 0, Tier 1, Tier 2 from Postgres in a single query
             cached_batch: Dict[str, Any] = {}
             try:
-                cached_batch = StockCompressedStore.get_macro_liquidity_payloads_batch([
-                    (TIER0_ARCHIVE_KEY, TIER0_TTL_SEC),
-                    (TIER1_PRIORS_KEY, TIER1_TTL_SEC),
-                    (TIER2_DAILY_KEY, TIER2_TTL_SEC),
-                ])
+                cached_batch = StockCompressedStore.get_macro_liquidity_payloads_batch({
+                    TIER0_ARCHIVE_KEY: TIER0_TTL_SEC,
+                    TIER1_PRIORS_KEY: TIER1_TTL_SEC,
+                    TIER2_DAILY_KEY: TIER2_TTL_SEC,
+                })
             except Exception as e:
                 logger.debug(f"[CrossAssetAlpha] Batch DB read notice: {e}")
 

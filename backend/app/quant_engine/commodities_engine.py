@@ -1052,10 +1052,10 @@ class CommoditiesAndAlternativesEngine:
         slow_cache: Optional[Dict[str, Any]] = None
         if not force:
             try:
-                batch = StockCompressedStore.get_macro_liquidity_payloads_batch([
-                    ("live_commodities_alternatives", _DASHBOARD_COMMODITIES_TTL_SEC),
-                    (_SLOW_COMMODITIES_CACHE_KEY, _SLOW_COMMODITIES_TTL_SEC),
-                ])
+                batch = StockCompressedStore.get_macro_liquidity_payloads_batch({
+                    "live_commodities_alternatives": _DASHBOARD_COMMODITIES_TTL_SEC,
+                    _SLOW_COMMODITIES_CACHE_KEY: _SLOW_COMMODITIES_TTL_SEC,
+                })
                 cached = batch.get("live_commodities_alternatives")
                 if cached and cached.get("macro_regime", {}).get("plain_english_verdict"):
                     logger.info("[CommoditiesEngine] Fast-path DB cache hit (<15ms).")

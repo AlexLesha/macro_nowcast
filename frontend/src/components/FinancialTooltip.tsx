@@ -1118,6 +1118,34 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "Front Futures Price < 3-Month Deferred Price (Annualized Roll Yield < 0%)",
     explanation: "Indicates ample near-term supply and storage cost; passive futures ETFs bleed performance on every roll, favoring physical producer equities instead.",
   },
+  "WALCL": {
+    formula: "Federal Reserve Total Balance Sheet Assets ($Bn / $Tn Weekly H.4.1 Release)",
+    explanation: "Primary numerator in US Net Liquidity. Quantitative Tightening shrinks WALCL while emergency facilities or reserve purchases expand it.",
+  },
+  "ENGLE-GRANGER": {
+    formula: "Two-Step Cointegration Test: OLS Hedge Ratio y_t − β·x_t → ADF Stationary Spread Test",
+    explanation: "Statistical test proving two asset prices share a stable long-run equilibrium relationship so temporary divergences mean-revert reliably.",
+  },
+  "ORNSTEIN-UHLENBECK": {
+    formula: "dX_t = θ(μ − X_t)dt + σdW_t (Half-Life t½ = ln(2) / θ)",
+    explanation: "Continuous-time mean-reversion process measuring how quickly a dislocated statistical-arbitrage spread snaps back halfway toward fair value.",
+  },
+  "GEX": {
+    formula: "Dealer Net Gamma Exposure = Sign × Gamma × OI × 100 × Spot² × 0.01 ÷ 1e6 ($M per 1% Move)",
+    explanation: "Measures how many millions of dollars of stock market-makers must buy/sell for every 1% market move. Positive GEX suppresses swings; negative GEX amplifies selloffs.",
+  },
+  "DEALER GAMMA": {
+    formula: "Aggregate Dealer Net GEX Position Relative to Spot & Gamma Flip Strike",
+    explanation: "When Spot > Gamma Flip, dealers stabilize dips and fade spikes; when Spot < Gamma Flip, dealers chase momentum in both directions.",
+  },
+  "DFII10": {
+    formula: "10-Year US Treasury Inflation-Indexed Security Yield (10Y Real TIPS Rate %)",
+    explanation: "Inflation-adjusted cost of long-term US sovereign capital. Rising real yields above +2.0% mechanically compress long-duration tech multiples and housing affordability.",
+  },
+  "R - G": {
+    formula: "10-Year Real Interest Rate (r) − Trend Real GDP Growth Rate (g)",
+    explanation: "Sovereign debt sustainability snowball spread. When r > g persistently, debt interest compounds faster than national income, elevating fiscal dominance risk.",
+  },
 };
 
 export interface MetricTipProps {

@@ -23,12 +23,12 @@ function safeArray<T>(val: unknown, fallback: T[] = []): T[] {
 const FALLBACK_DATA = {
   as_of_date: new Date().toISOString().split("T")[0],
   project_alignment: {
-    forty_two_macro_regime: "DEFLATION",
-    hedgeye_us_quad: "QUAD_3",
-    net_liquidity_usd_bn: 5745.7,
-    net_liquidity_4w_roc_bn: -120.0,
-    accord_2_0_prob: 72.0,
-    synthesis_consensus: "3 of 4 Authors Cautious / Reflationary Overhang",
+    forty_two_macro_regime: "SYNCING",
+    hedgeye_us_quad: "SYNCING",
+    net_liquidity_usd_bn: 0,
+    net_liquidity_4w_roc_bn: 0,
+    accord_2_0_prob: 0,
+    synthesis_consensus: "Syncing live consensus...",
     liquidity_allocation_link: "/liquidity-allocation",
     synthesis_link: "/synthesis",
   },
@@ -214,8 +214,8 @@ export default function FortyTwoMacroSubPage() {
   const [selectedBucket, setSelectedBucket] = useState<string>("ALL");
   const [selectedStance, setSelectedStance] = useState<string>("ALL");
   const [gridRegionFilter, setGridRegionFilter] = useState<"ALL" | "G7" | "EM">("ALL");
-  const [apiStatus, setApiStatus] = useState<"synced" | "cached" | "fallback">("fallback");
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [apiStatus, setApiStatus] = useState<"loading" | "synced" | "cached" | "fallback">("loading");
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(true);
 
   const fetch42Macro = (force: boolean = false) => {
     if (force) setIsRefreshing(true);
@@ -354,13 +354,13 @@ export default function FortyTwoMacroSubPage() {
               42 Macro: <strong>{matrix.active_regime_label || "DEFLATION"}</strong>
             </span>
             <span className="px-2.5 py-1 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">
-              Hedgeye Quad: <strong>{alignment.hedgeye_us_quad || "QUAD 3"}</strong>
+              Hedgeye Quad: <strong>{alignment.hedgeye_us_quad || "SYNCING"}</strong>
             </span>
             <span className="px-2.5 py-1 rounded-md bg-purple-500/20 border border-purple-500/40 text-purple-300">
-              Net Liquidity: <strong>${alignment.net_liquidity_usd_bn ? Number(alignment.net_liquidity_usd_bn).toLocaleString() : "5,745.7"}B</strong>
+              Net Liquidity: <strong>{alignment.net_liquidity_usd_bn ? `$${Number(alignment.net_liquidity_usd_bn).toLocaleString()}B` : "Syncing..."}</strong>
             </span>
             <span className="px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-300">
-              Consensus: <strong>{alignment.synthesis_consensus || "3/4 Authors Cautious"}</strong>
+              Consensus: <strong>{alignment.synthesis_consensus || "Syncing..."}</strong>
             </span>
           </div>
 
@@ -402,11 +402,13 @@ export default function FortyTwoMacroSubPage() {
                   : "border-amber-500/40 bg-amber-950/40 text-amber-300"
               }`}
             >
-              {apiStatus === "synced"
+              {apiStatus === "loading"
+                ? "⟳ Syncing Live..."
+                : apiStatus === "synced"
                 ? "● Live Sync"
                 : apiStatus === "cached"
                 ? "⚡ DB Cached (<15ms)"
-                : "● Verified Snapshot"}
+                : "● Fallback Snapshot"}
             </span>
             <span className="px-3 py-1 rounded-full bg-blue-500/20 border border-blue-500/40 text-blue-300 font-semibold">
               REGIME: {matrix.active_regime_label || "DEFLATION"}

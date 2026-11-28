@@ -1061,10 +1061,12 @@ class StockCompressedStore:
         return None
 
     @classmethod
-    def get_macro_liquidity_payloads_batch(cls, keys_max_age: Dict[str, int]) -> Dict[str, Dict[str, Any]]:
+    def get_macro_liquidity_payloads_batch(cls, keys_max_age: Any) -> Dict[str, Dict[str, Any]]:
         """Batch-fetches multiple macro_liquidity_cache keys in a single DB round-trip."""
         if not keys_max_age:
             return {}
+        if not isinstance(keys_max_age, dict):
+            keys_max_age = dict(keys_max_age)
         db_url = cls.get_db_url()
         now_dt = datetime.now(timezone.utc)
         keys = list(keys_max_age.keys())
