@@ -38,6 +38,25 @@ import {
 
 const SUPPORTED_TICKERS = ["SPY", "QQQ", "IWM", "NVDA", "AAPL", "GLD", "TLT", "IBIT"];
 
+const GREEK_BADGE_STYLES: Record<string, string> = {
+  GRAY: "bg-slate-800/90 text-slate-300 border-slate-600/60",
+  YELLOW: "bg-amber-950/70 text-amber-300 border-amber-500/50",
+  RED: "bg-rose-950/80 text-rose-300 border-rose-500/60 font-semibold",
+};
+
+const VOLUME_BADGE_STYLES: Record<string, string> = {
+  BLUE: "bg-blue-950/70 text-blue-300 border-blue-500/50",
+  GRAY: "bg-slate-800/90 text-slate-300 border-slate-600/60",
+  RED: "bg-rose-950/80 text-rose-300 border-rose-500/60 font-semibold",
+};
+
+function formatAdvUsdM(usdM: number | null | undefined): string {
+  if (usdM == null || !Number.isFinite(Number(usdM))) return "—";
+  const v = Number(usdM);
+  if (v >= 1000) return `$${(v / 1000).toFixed(1)}B`;
+  return `$${v.toFixed(0)}M`;
+}
+
 function biasBadgeStyle(bias: string) {
   switch (bias) {
     case "BULLISH_DRIFT":
@@ -449,56 +468,163 @@ export default function OptionsLabPage() {
               </span>
             </div>
 
-            {/* 5 Clock 1 KPI Cards */}
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3 font-mono text-xs">
-              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800">
-                <div className="text-slate-400 text-[11px]">Next Monthly OPEX</div>
-                <div className="text-sm font-black text-cyan-300 mt-1">
-                  {c1.next_monthly_opex} ({c1.days_to_opex}d)
+            {/* 6 Clock 1 KPI Cards (with ADV-Normalized Strength Badges + Volume Regime Card) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 font-mono text-xs">
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between">
+                <div>
+                  <div className="text-slate-400 text-[11px]">Next Monthly OPEX</div>
+                  <div className="text-sm font-black text-cyan-300 mt-1">
+                    {c1.next_monthly_opex} ({c1.days_to_opex}d)
+                  </div>
                 </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">
+                <div className="text-[10px] text-slate-500 mt-1">
                   {c1.is_quarterly_opex ? "Quarterly Witching" : "Monthly OPEX"} &bull; Wkly: {c1.next_weekly_exp} ({c1.days_to_weekly}d)
                 </div>
               </div>
 
-              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800">
-                <div className="text-slate-400 text-[11px]">Net GEX Regime</div>
-                <div className={`text-sm font-black mt-1 ${c1.net_gex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                  {c1.net_gex_m >= 0 ? "+" : ""}{c1.net_gex_m}M <span className="text-[10px] text-slate-400">/ 1%</span>
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-slate-400 text-[11px]">Net GEX Regime</span>
+                    {c1.gex_strength && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded border text-[10px] leading-none ${
+                          GREEK_BADGE_STYLES[c1.gex_strength.color] || GREEK_BADGE_STYLES.GRAY
+                        }`}
+                      >
+                        {c1.gex_strength.label}
+                      </span>
+                    )}
+                  </div>
+                  <div className={`text-sm font-black mt-1 ${c1.net_gex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                    {c1.net_gex_m >= 0 ? "+" : ""}{c1.net_gex_m}M <span className="text-[10px] text-slate-400">/ 1%</span>
+                  </div>
                 </div>
-                <div className="text-[10px] text-slate-400 mt-0.5">
-                  Flip ${c1.gamma_flip} &bull; ${c1.put_wall}–${c1.call_wall}
+                <div className="text-[10px] text-slate-400 mt-1 space-y-0.5">
+                  <div>Flip ${c1.gamma_flip} &bull; ${c1.put_wall}–${c1.call_wall}</div>
+                  {c1.gex_strength && (
+                    <div className="text-slate-500">
+                      {c1.gex_strength.pct_of_adv}% of 20d ADV &bull; {c1.gex_strength.dte_used} DTE
+                    </div>
+                  )}
                 </div>
               </div>
 
-              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800">
-                <div className="text-slate-400 text-[11px]">
-                  <MetricTip term="VEX">Vanna Flow (VEX)</MetricTip>
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-slate-400 text-[11px]">
+                      <MetricTip term="VEX">Vanna Flow (VEX)</MetricTip>
+                    </span>
+                    {c1.vanna_strength && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded border text-[10px] leading-none ${
+                          GREEK_BADGE_STYLES[c1.vanna_strength.color] || GREEK_BADGE_STYLES.GRAY
+                        }`}
+                      >
+                        {c1.vanna_strength.label}
+                      </span>
+                    )}
+                  </div>
+                  <div className={`text-sm font-black mt-1 ${c1.total_vex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                    {c1.total_vex_m >= 0 ? "+" : ""}{c1.total_vex_m}M
+                  </div>
                 </div>
-                <div className={`text-sm font-black mt-1 ${c1.total_vex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                  {c1.total_vex_m >= 0 ? "+" : ""}{c1.total_vex_m}M
+                <div className="text-[10px] text-slate-500 mt-1 space-y-0.5">
+                  <div>Delta / −1% IV crush</div>
+                  {c1.vanna_strength && (
+                    <div>
+                      {c1.vanna_strength.pct_of_adv}% of 20d ADV &bull; {c1.vanna_strength.dte_used} DTE
+                    </div>
+                  )}
                 </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">Delta / −1% IV crush</div>
               </div>
 
-              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800">
-                <div className="text-slate-400 text-[11px]">
-                  <MetricTip term="CEX">Daily Charm Drift (CEX)</MetricTip>
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-slate-400 text-[11px]">
+                      <MetricTip term="CEX">Daily Charm Drift (CEX)</MetricTip>
+                    </span>
+                    {c1.charm_strength && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded border text-[10px] leading-none ${
+                          GREEK_BADGE_STYLES[c1.charm_strength.color] || GREEK_BADGE_STYLES.GRAY
+                        }`}
+                      >
+                        {c1.charm_strength.label}
+                      </span>
+                    )}
+                  </div>
+                  <div className={`text-sm font-black mt-1 ${c1.total_cex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                    {c1.total_cex_m >= 0 ? "+" : ""}{c1.total_cex_m}M
+                  </div>
                 </div>
-                <div className={`text-sm font-black mt-1 ${c1.total_cex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                  {c1.total_cex_m >= 0 ? "+" : ""}{c1.total_cex_m}M
+                <div className="text-[10px] text-slate-500 mt-1 space-y-0.5">
+                  <div>Mechanical flow / day</div>
+                  {c1.charm_strength && (
+                    <div>
+                      {c1.charm_strength.pct_of_adv}% of 20d ADV &bull; {c1.charm_strength.dte_used} DTE
+                    </div>
+                  )}
                 </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">Mechanical flow / day</div>
               </div>
 
-              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 col-span-2 md:col-span-1">
-                <div className="text-slate-400 text-[11px]">OPEX Unpinning Risk</div>
-                <div className="text-sm font-black text-amber-300 mt-1">
-                  {c1.opex_gamma_share_pct}% <span className="text-[10px] text-slate-400">Expiring |GEX|</span>
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between">
+                <div>
+                  <div className="text-slate-400 text-[11px]">OPEX Unpinning Risk</div>
+                  <div className="text-sm font-black text-amber-300 mt-1">
+                    {c1.opex_gamma_share_pct}% <span className="text-[10px] text-slate-400">Expiring |GEX|</span>
+                  </div>
                 </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">
+                <div className="text-[10px] text-slate-500 mt-1">
                   OPEX Net GEX: {c1.opex_net_gex_m >= 0 ? "+" : ""}{c1.opex_net_gex_m}M
                 </div>
+              </div>
+
+              {/* Card 6: Volume Regime vs. Historical ADV */}
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-slate-400 text-[11px]">Volume Regime</span>
+                    {c1.volume_context?.available && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded border text-[10px] leading-none ${
+                          VOLUME_BADGE_STYLES[c1.volume_context.volume_regime_color] || VOLUME_BADGE_STYLES.GRAY
+                        }`}
+                      >
+                        {c1.volume_context.volume_regime_label}
+                      </span>
+                    )}
+                  </div>
+                  {c1.volume_context?.available ? (
+                    <>
+                      <div className="text-sm font-black text-white mt-1">
+                        20d ADV: {formatAdvUsdM(c1.volume_context.adv_20d_usd_m)}{" "}
+                        <span className="text-[10px] font-normal text-slate-500">
+                          (60d: {formatAdvUsdM(c1.volume_context.adv_60d_usd_m)})
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-300 mt-1 space-y-0.5">
+                        <div>
+                          Last ({c1.volume_context.last_session_date}):{" "}
+                          <strong className="text-cyan-300">{c1.volume_context.yesterday_vs_adv_pct}%</strong> of ADV
+                        </div>
+                        <div>
+                          Last Week Avg (5d):{" "}
+                          <strong className="text-cyan-300">{c1.volume_context.last_week_vs_adv_pct}%</strong> of ADV
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-xs text-slate-500 mt-2">OHLCV ADV unavailable</div>
+                  )}
+                </div>
+                {c1.volume_context?.available && (
+                  <div className="text-[10px] text-slate-400 mt-1.5 pt-1 border-t border-slate-800/80 leading-tight">
+                    {c1.volume_context.dealer_dominance_note}
+                  </div>
+                )}
               </div>
             </div>
 

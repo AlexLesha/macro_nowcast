@@ -663,16 +663,131 @@ def _extract_true_25d_skew_and_atm(
     return skew_25d, atm_iv
 
 
+def compute_volume_context(df_ohlcv: pd.DataFrame) -> Dict[str, Any]:
+    """
+    Computes 20d & 60d Average Daily Dollar Volume (ADV in $M) and compares
+    last completed session & last 5-session (1-week) daily average against 20d ADV.
+    Uses completed trading sessions so weekend/early-morning views stay accurate.
+    """
+    if df_ohlcv is None or df_ohlcv.empty:
+        return {"available": False}
+    df = df_ohlcv.copy()
+    df.columns = [str(c).lower() for c in df.columns]
+    if "close" not in df.columns or "volume" not in df.columns:
+        return {"available": False}
+    df = df[df["volume"] > 0].dropna(subset=["close", "volume"])
+    if len(df) < 10:
+        return {"available": False}
+
+    # If US market is currently open (13:30-20:00 UTC Mon-Fri) and today's bar is partial,
+    # exclude the incomplete current-day bar for completed-session comparisons
+    now_utc = datetime.now(timezone.utc)
+    if now_utc.weekday() < 5 and 13 <= now_utc.hour < 20:
+        try:
+            if df.index[-1].date() == now_utc.date() and len(df) > 10:
+                df = df.iloc[:-1]
+        except Exception:
+            pass
+
+    dollar_vol_m = (df["close"] * df["volume"]) / 1e6
+    share_vol = df["volume"]
+
+    adv_20d_m = float(dollar_vol_m.tail(20).mean())
+    adv_60d_m = float(dollar_vol_m.tail(60).mean()) if len(df) >= 30 else adv_20d_m
+
+    last_day_m = float(dollar_vol_m.iloc[-1])
+    last_day_date = (
+        df.index[-1].strftime("%Y-%m-%d")
+        if hasattr(df.index[-1], "strftime")
+        else str(df.index[-1])[:10]
+    )
+    last_week_avg_m = float(dollar_vol_m.tail(5).mean())
+
+    yesterday_vs_adv_pct = safe_float((last_day_m / max(adv_20d_m, 1e-6)) * 100.0, 100.0, 1)
+    last_week_vs_adv_pct = safe_float((last_week_avg_m / max(adv_20d_m, 1e-6)) * 100.0, 100.0, 1)
+    adv_20_vs_60_pct = safe_float((adv_20d_m / max(adv_60d_m, 1e-6)) * 100.0, 100.0, 1)
+
+    composite_vol_pct = 0.6 * yesterday_vs_adv_pct + 0.4 * last_week_vs_adv_pct
+    if composite_vol_pct < 80.0:
+        vol_label, vol_color = "Weak", "BLUE"
+        dealer_dominance = "Dealer Plumbing Dominates (High Pin / Charm Drift Reliability)"
+    elif composite_vol_pct > 125.0:
+        vol_label, vol_color = "Strong", "RED"
+        dealer_dominance = "Cash Flow Overriding Dealers (Breakout / Breakdown Risk)"
+    else:
+        vol_label, vol_color = "Usual", "GRAY"
+        dealer_dominance = "Balanced Cash & Dealer Flow"
+
+    return {
+        "available": True,
+        "last_session_date": last_day_date,
+        "adv_20d_usd_m": safe_float(adv_20d_m, 0.0, 1),
+        "adv_60d_usd_m": safe_float(adv_60d_m, 0.0, 1),
+        "last_session_usd_m": safe_float(last_day_m, 0.0, 1),
+        "last_week_avg_usd_m": safe_float(last_week_avg_m, 0.0, 1),
+        "last_session_shares": safe_int(share_vol.iloc[-1], 0),
+        "adv_20d_shares": safe_int(share_vol.tail(20).mean(), 0),
+        "yesterday_vs_adv_pct": yesterday_vs_adv_pct,
+        "last_week_vs_adv_pct": last_week_vs_adv_pct,
+        "adv_20_vs_60_pct": adv_20_vs_60_pct,
+        "volume_regime_label": vol_label,
+        "volume_regime_color": vol_color,
+        "dealer_dominance_note": dealer_dominance,
+    }
+
+
+def classify_greek_strength(
+    metric: str, abs_flow_m: float, adv_20d_m: float, days_to_opex: int
+) -> Dict[str, Any]:
+    """
+    Returns dynamic Weak (GRAY) / Moderate (YELLOW) / Strong (RED) badge
+    normalized by instrument 20d ADV and Days to Monthly OPEX (DTE).
+    """
+    pct_of_adv = safe_float((abs(abs_flow_m) / max(adv_20d_m, 1e-6)) * 100.0, 0.0, 2)
+
+    if metric == "charm":
+        if days_to_opex > 14 and pct_of_adv < 1.5:
+            label, color = "Weak", "GRAY"
+        elif pct_of_adv >= 1.5 or (days_to_opex <= 5 and pct_of_adv >= 1.0):
+            label, color = "Strong", "RED"
+        elif pct_of_adv >= 0.5:
+            label, color = "Moderate", "YELLOW"
+        else:
+            label, color = "Weak", "GRAY"
+    elif metric == "vanna":
+        if pct_of_adv >= 1.5 or (days_to_opex <= 7 and pct_of_adv >= 1.0):
+            label, color = "Strong", "RED"
+        elif pct_of_adv >= 0.5:
+            label, color = "Moderate", "YELLOW"
+        else:
+            label, color = "Weak", "GRAY"
+    else:  # "gex" ($M per 1% spot move as % of ADV)
+        if pct_of_adv >= 5.0 or (days_to_opex <= 5 and pct_of_adv >= 3.5):
+            label, color = "Strong", "RED"
+        elif pct_of_adv >= 1.5:
+            label, color = "Moderate", "YELLOW"
+        else:
+            label, color = "Weak", "GRAY"
+
+    return {
+        "label": label,
+        "color": color,
+        "pct_of_adv": pct_of_adv,
+        "dte_used": int(days_to_opex),
+    }
+
+
 # ==============================================================================
 # MAIN COMPUTATION ENGINE: CLOCK 1 + CLOCK 2 + PERSISTENT CACHE
 # ==============================================================================
 def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
     sym = ticker.strip().upper()
     tk_obj = yf.Ticker(sym)
-    hist_px = tk_obj.history(period="5d")
+    hist_px = tk_obj.history(period="3mo")
     if hist_px is None or hist_px.empty or "Close" not in hist_px.columns:
         raise RuntimeError(f"LIVE_SPOT_UNAVAILABLE for {sym}")
     spot = float(hist_px["Close"].dropna().iloc[-1])
+    volume_context = compute_volume_context(hist_px)
 
     expirations = list(tk_obj.options or [])
     if not expirations:
@@ -923,8 +1038,10 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
         r=r,
     )
 
+    adv_20d_m = float(volume_context.get("adv_20d_usd_m") or 1000.0)
+
     clock1 = {
-        "wall_schema_version": 2,
+        "wall_schema_version": 3,
         "next_weekly_exp": next_weekly_str,
         "days_to_weekly": weekly_dte,
         "next_monthly_opex": next_opex_str,
@@ -934,6 +1051,10 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
         "total_vgex_m": round(total_vgex_m, 2),
         "total_vex_m": round(total_vex_m, 2),
         "total_cex_m": round(total_cex_m, 2),
+        "gex_strength": classify_greek_strength("gex", total_gex_m, adv_20d_m, opex_dte),
+        "vanna_strength": classify_greek_strength("vanna", total_vex_m, adv_20d_m, opex_dte),
+        "charm_strength": classify_greek_strength("charm", total_cex_m, adv_20d_m, opex_dte),
+        "volume_context": volume_context,
         "gex_regime": "POSITIVE_GAMMA_CUSHION" if (spot >= gamma_flip and total_gex_m >= 0) else "NEGATIVE_GAMMA_ACCELERATOR",
         "gamma_flip": round(gamma_flip, 2),
         "call_wall": round(call_wall, 2),
@@ -1174,7 +1295,7 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
         mem = _MEM_DUAL_CLOCK.get(sym)
         if mem and (time.time() - mem[0]) < _MEM_TTL_SEC:
             mem_c1 = (mem[1] or {}).get("clock1_opex") or {}
-            if "strike_ladder" in mem_c1 and "vgex_divergence" in mem_c1 and mem_c1.get("wall_schema_version") == 2:
+            if "strike_ladder" in mem_c1 and "vgex_divergence" in mem_c1 and mem_c1.get("wall_schema_version") == 3:
                 out = dict(mem[1])
                 out["source_status"] = "CACHED"
                 return out
@@ -1184,7 +1305,7 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
                 rec = db.query(OptionsDualClockCache).filter_by(ticker=sym).first()
                 if rec and _is_cache_fresh(rec.as_of_utc, now_utc):
                     c1_loaded = json.loads(rec.clock1_json)
-                    if "strike_ladder" in c1_loaded and "vgex_divergence" in c1_loaded and c1_loaded.get("wall_schema_version") == 2:
+                    if "strike_ladder" in c1_loaded and "vgex_divergence" in c1_loaded and c1_loaded.get("wall_schema_version") == 3:
                         payload = {
                             "ticker": sym,
                             "spot_price": rec.spot_price,
