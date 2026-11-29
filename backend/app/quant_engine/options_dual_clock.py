@@ -624,7 +624,11 @@ def _compute_breeden_litzenberger_density(
     T_years: float,
     r: float,
 ) -> Dict[str, Any]:
-    """Extracts risk-neutral PDF f(K) = e^{rT} * d2C/dK2 from Next Monthly OPEX calls."""
+    """
+    Extracts smooth arbitrage-free risk-neutral PDF f(K) = e^{rT} * d2C/dK2 from Next Monthly OPEX calls.
+    Uses Shimko/Malz quadratic IV-smile projection in log-moneyness space so noisy/wide quotes never
+    collapse the cubic spline into a straight-line 2nd derivative.
+    """
     empty_out = {
         "available": False,
         "implied_mode_price": round(spot, 2),
@@ -634,7 +638,7 @@ def _compute_breeden_litzenberger_density(
         "tail_prob_up_5pct": 0.0,
         "density_curve": [],
     }
-    if calls is None or calls.empty or T_years <= 0:
+    if calls is None or calls.empty or T_years <= 0 or spot <= 0:
         return empty_out
 
     df = calls[(calls["strike"] >= spot * 0.80) & (calls["strike"] <= spot * 1.20)].copy()
@@ -649,7 +653,6 @@ def _compute_breeden_litzenberger_density(
         df["mid"] = 0.5 * (df["bid"].to_numpy(dtype=float) + df["ask"].to_numpy(dtype=float))
         price_source = "LIVE_MID_BID_ASK"
     else:
-        # Weekend / off-hours fallback to lastPrice on live option chain
         lp = df["lastPrice"].fillna(0.0).to_numpy(dtype=float) if "lastPrice" in df.columns else np.zeros(len(df))
         if int((lp > 0.0).sum()) >= 8:
             df = df[lp > 0.0].copy()
@@ -664,51 +667,99 @@ def _compute_breeden_litzenberger_density(
     if len(K) < 8:
         return empty_out
 
-    # Enforce monotonic non-increasing call price C(K) prior to spline fit
+    # Enforce monotonic non-increasing call price C(K)
     C_mono = np.minimum.accumulate(C)
     if np.all(C_mono == C_mono[0]):
         return empty_out
 
-    eval_lo = max(float(K[0]), spot * 0.90)
-    eval_hi = min(float(K[-1]), spot * 1.10)
-    if eval_hi <= eval_lo:
-        eval_lo, eval_hi = float(K[0]), float(K[-1])
+    eval_lo = spot * 0.90
+    eval_hi = spot * 1.10
     grid = np.linspace(eval_lo, eval_hi, 60)
-    try:
-        smooth_s = max(1e-4, len(K) * ((0.0025 * spot) ** 2))
-        spline = UnivariateSpline(K, C_mono, k=3, s=smooth_s)
-        d2c = spline.derivative(n=2)(grid)
-        pdf_raw = np.exp(r * T_years) * d2c
-        pdf = np.maximum(0.0, pdf_raw)
-        area = _trapz(pdf, grid)
-        if area <= 1e-8 or math.isnan(area):
-            raise ValueError("Degenerate spline area")
-        pdf = pdf / area
-    except Exception:
-        # Fallback: smooth finite-difference 2nd derivative on interpolated curve
-        c_interp = np.interp(grid, K, C_mono)
-        dk = grid[1] - grid[0]
-        d2 = np.zeros_like(grid)
-        d2[1:-1] = (c_interp[2:] - 2.0 * c_interp[1:-1] + c_interp[:-2]) / (dk ** 2)
-        pdf = np.maximum(0.0, np.exp(r * T_years) * d2)
-        area = _trapz(pdf, grid)
-        if area <= 1e-8 or math.isnan(area):
-            return empty_out
-        pdf = pdf / area
 
-    # Cumulative distribution via trapezoidal rule
-    cdf = np.zeros_like(grid)
-    for i in range(1, len(grid)):
-        cdf[i] = cdf[i - 1] + 0.5 * (pdf[i] + pdf[i - 1]) * (grid[i] - grid[i - 1])
+    # Full-support dense grid for Shimko/Malz IV-smile Breeden-Litzenberger differentiation
+    full_lo = spot * 0.78
+    full_hi = spot * 1.22
+    full_grid = np.linspace(full_lo, full_hi, 160)
+    full_pdf: Optional[np.ndarray] = None
+    bl_method = "IV_SMILE_SHIMKO"
+
+    if "impliedVolatility" in df.columns:
+        ivs = df["impliedVolatility"].fillna(0.0).to_numpy(dtype=float)
+        # Focus smile fit on near-ATM band where quotes carry reliable liquidity
+        iv_mask = (K >= spot * 0.84) & (K <= spot * 1.16) & (ivs > 0.04) & (ivs < 2.2)
+        if int(iv_mask.sum()) >= 6:
+            try:
+                k_fit = K[iv_mask]
+                iv_fit = ivs[iv_mask]
+                fwd = spot * math.exp(r * T_years)
+                x_fit = np.log(k_fit / fwd)
+                # Gaussian weights prioritize ATM/inner-wing liquid strikes
+                weights = np.exp(-0.5 * (x_fit / 0.12) ** 2)
+                coeffs = np.polyfit(x_fit, iv_fit, deg=2, w=weights)
+                x_grid = np.log(full_grid / fwd)
+                iv_smooth = np.clip(np.polyval(coeffs, x_grid), 0.04, 2.2)
+
+                sqrt_t = math.sqrt(T_years)
+                d1 = (np.log(spot / full_grid) + (r + 0.5 * iv_smooth ** 2) * T_years) / (iv_smooth * sqrt_t)
+                d2 = d1 - iv_smooth * sqrt_t
+                c_smooth = spot * norm.cdf(d1) - full_grid * math.exp(-r * T_years) * norm.cdf(d2)
+
+                dk = full_grid[1] - full_grid[0]
+                d2c = np.zeros_like(full_grid)
+                d2c[1:-1] = (c_smooth[2:] - 2.0 * c_smooth[1:-1] + c_smooth[:-2]) / (dk ** 2)
+                d2c[0] = max(0.0, d2c[1] * 0.5)
+                d2c[-1] = max(0.0, d2c[-2] * 0.5)
+                pdf_tmp = np.maximum(0.0, math.exp(r * T_years) * d2c)
+                area = _trapz(pdf_tmp, full_grid)
+                if area > 1e-6 and not math.isnan(area):
+                    full_pdf = pdf_tmp / area
+            except Exception:
+                full_pdf = None
+
+    if full_pdf is None:
+        # Tight direct-price spline fallback (scaled to avoid polynomial flattening)
+        bl_method = "PRICE_SPLINE_FALLBACK"
+        eval_lo_sp = max(float(K[0]), spot * 0.90)
+        eval_hi_sp = min(float(K[-1]), spot * 1.10)
+        if eval_hi_sp > eval_lo_sp:
+            grid = np.linspace(eval_lo_sp, eval_hi_sp, 60)
+        full_grid = grid
+        try:
+            smooth_s = max(1e-5, len(K) * ((0.00018 * spot) ** 2))
+            spline = UnivariateSpline(K, C_mono, k=3, s=smooth_s)
+            d2c = spline.derivative(n=2)(full_grid)
+            pdf_raw = np.maximum(0.0, math.exp(r * T_years) * d2c)
+            area = _trapz(pdf_raw, full_grid)
+            if area <= 1e-8 or math.isnan(area):
+                raise ValueError("Degenerate spline area")
+            full_pdf = pdf_raw / area
+        except Exception:
+            c_interp = np.interp(full_grid, K, C_mono)
+            dk = full_grid[1] - full_grid[0]
+            d2 = np.zeros_like(full_grid)
+            d2[1:-1] = (c_interp[2:] - 2.0 * c_interp[1:-1] + c_interp[:-2]) / (dk ** 2)
+            full_pdf = np.maximum(0.0, math.exp(r * T_years) * d2)
+            area = _trapz(full_pdf, full_grid)
+            if area <= 1e-8 or math.isnan(area):
+                return empty_out
+            full_pdf = full_pdf / area
+
+    # Cumulative distribution across full support
+    cdf = np.zeros_like(full_grid)
+    for i in range(1, len(full_grid)):
+        cdf[i] = cdf[i - 1] + 0.5 * (full_pdf[i] + full_pdf[i - 1]) * (full_grid[i] - full_grid[i - 1])
     if cdf[-1] > 0:
         cdf = cdf / cdf[-1]
 
-    mode_px = float(grid[int(np.argmax(pdf))])
-    p16 = float(np.interp(0.16, cdf, grid))
-    p50 = float(np.interp(0.50, cdf, grid))
-    p84 = float(np.interp(0.84, cdf, grid))
-    tail_dn_5 = float(np.interp(spot * 0.95, grid, cdf)) * 100.0
-    tail_up_5 = (1.0 - float(np.interp(spot * 1.05, grid, cdf))) * 100.0
+    mode_px = float(full_grid[int(np.argmax(full_pdf))])
+    p16 = float(np.interp(0.16, cdf, full_grid))
+    p50 = float(np.interp(0.50, cdf, full_grid))
+    p84 = float(np.interp(0.84, cdf, full_grid))
+    tail_dn_5 = float(np.interp(spot * 0.95, full_grid, cdf)) * 100.0
+    tail_up_5 = (1.0 - float(np.interp(spot * 1.05, full_grid, cdf))) * 100.0
+
+    # Sample the +-10% display window cleanly from the full PDF
+    pdf_display = np.interp(grid, full_grid, full_pdf)
 
     density_curve = [
         {
@@ -716,12 +767,12 @@ def _compute_breeden_litzenberger_density(
             "dist_from_spot_pct": round(((float(k_v) - spot) / spot) * 100.0, 2),
             "probability_density": round(float(p_v), 6),
         }
-        for k_v, p_v in zip(grid, pdf)
+        for k_v, p_v in zip(grid, pdf_display)
     ]
 
     return {
         "available": True,
-        "quote_source": price_source,
+        "quote_source": f"{price_source}:{bl_method}",
         "implied_mode_price": round(mode_px, 2),
         "implied_median_price": round(p50, 2),
         "implied_range_1sigma": [round(p16, 2), round(p84, 2)],
@@ -943,6 +994,8 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
     total_vgex_m = 0.0
     total_vex_m = 0.0
     total_cex_m = 0.0
+    total_chain_vol = 0.0
+    near_term_vol = 0.0
 
     for exp_s, (dte, calls, puts) in chains.items():
         T_yr = dte / 365.0
@@ -959,6 +1012,11 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
             OI = sub["openInterest"].fillna(0.0).to_numpy(dtype=float)
             VOL = sub["volume"].fillna(0.0).to_numpy(dtype=float)
             IV = sub["impliedVolatility"].fillna(0.25).to_numpy(dtype=float)
+
+            vol_sum = float(np.nansum(VOL))
+            total_chain_vol += vol_sum
+            if dte <= 7:
+                near_term_vol += vol_sum
 
             _, gamma, vanna, charm_d = compute_bs_greeks_vec(spot, K, T_yr, IV, r=r, is_call=is_call)
 
@@ -1020,19 +1078,19 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
         raise RuntimeError(f"EMPTY_STRIKE_MAP for {sym}")
 
     sorted_k = sorted(strike_map.keys())
-    # Institutional Side-Aware Walls: Put Wall = largest negative Put GEX support at/below spot; Call Wall = largest positive Call GEX resistance at/above spot
-    call_cands = [k for k in sorted_k if spot * 0.995 <= k <= spot * 1.15 and strike_map[k]["call_gex"] > 0]
+    # Strict Side-Aware Walls: Put Wall <= Spot <= Call Wall and strictly Put Wall < Call Wall
+    call_cands = [k for k in sorted_k if spot <= k <= spot * 1.15 and strike_map[k]["call_gex"] > 0]
     if not call_cands:
         call_cands = [k for k in sorted_k if k >= spot] or sorted_k
     call_wall = max(call_cands, key=lambda k: strike_map[k]["call_gex"])
 
-    put_cands = [k for k in sorted_k if spot * 0.85 <= k <= spot * 1.005 and strike_map[k]["put_gex"] < 0]
+    put_cands = [k for k in sorted_k if spot * 0.85 <= k <= spot and strike_map[k]["put_gex"] < 0]
     if not put_cands:
         put_cands = [k for k in sorted_k if k <= spot] or sorted_k
     put_wall = min(put_cands, key=lambda k: strike_map[k]["put_gex"])
 
-    if put_wall > call_wall:
-        below_cw = [k for k in put_cands if k <= call_wall] or [k for k in sorted_k if k <= call_wall]
+    if put_wall >= call_wall:
+        below_cw = [k for k in put_cands if k < call_wall] or [k for k in sorted_k if k < call_wall]
         if below_cw:
             put_wall = min(below_cw, key=lambda k: strike_map[k]["put_gex"])
 
@@ -1091,14 +1149,14 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
                 ),
             })
 
-    # Fresh-Flow Intraday Divergence Detector (Side-Aware OI Walls vs. Intraday vGEX Walls)
+    # Fresh-Flow Intraday Divergence Detector (Strict Side-Aware OI Walls vs. Intraday vGEX Walls)
     active_k = [item["strike"] for item in strike_ladder] or sorted_k
-    vg_call_cands = [k for k in active_k if k >= spot * 0.995 and strike_map.get(k, {}).get("call_vgex", 0.0) > 0]
+    vg_call_cands = [k for k in active_k if k >= spot and strike_map.get(k, {}).get("call_vgex", 0.0) > 0]
     vgex_call_wall = max(vg_call_cands, key=lambda k: strike_map[k]["call_vgex"]) if vg_call_cands else call_wall
-    vg_put_cands = [k for k in active_k if k <= spot * 1.005 and strike_map.get(k, {}).get("put_vgex", 0.0) < 0]
+    vg_put_cands = [k for k in active_k if k <= spot and strike_map.get(k, {}).get("put_vgex", 0.0) < 0]
     vgex_put_wall = min(vg_put_cands, key=lambda k: strike_map[k]["put_vgex"]) if vg_put_cands else put_wall
-    if vgex_put_wall > vgex_call_wall:
-        vg_below = [k for k in vg_put_cands if k <= vgex_call_wall] or [k for k in active_k if k <= vgex_call_wall]
+    if vgex_put_wall >= vgex_call_wall:
+        vg_below = [k for k in vg_put_cands if k < vgex_call_wall] or [k for k in active_k if k < vgex_call_wall]
         if vg_below:
             vgex_put_wall = min(vg_below, key=lambda k: strike_map.get(k, {}).get("put_vgex", 0.0))
 
@@ -1154,10 +1212,12 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
     )
 
     adv_20d_m = float(volume_context.get("adv_20d_usd_m") or 1000.0)
+    near_term_0dte_heat_pct = round((near_term_vol / max(1.0, total_chain_vol)) * 100.0, 1)
 
     clock1 = {
-        "wall_schema_version": 4,
+        "wall_schema_version": 5,
         "spot_5d_return_pct": spot_5d_return_pct,
+        "near_term_0dte_heat_pct": near_term_0dte_heat_pct,
         "next_weekly_exp": next_weekly_str,
         "days_to_weekly": weekly_dte,
         "next_monthly_opex": next_opex_str,
@@ -1478,7 +1538,7 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
             if (
                 "strike_ladder" in mem_c1
                 and "vgex_divergence" in mem_c1
-                and mem_c1.get("wall_schema_version") == 4
+                and mem_c1.get("wall_schema_version") == 5
                 and "intelligence" in (mem[1] or {})
             ):
                 out = dict(mem[1])
@@ -1493,7 +1553,7 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
                     if (
                         "strike_ladder" in c1_loaded
                         and "vgex_divergence" in c1_loaded
-                        and c1_loaded.get("wall_schema_version") == 4
+                        and c1_loaded.get("wall_schema_version") == 5
                         and "_intelligence" in c1_loaded
                     ):
                         intel_loaded = c1_loaded.pop("_intelligence", None)

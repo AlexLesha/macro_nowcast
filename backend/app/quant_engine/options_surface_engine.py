@@ -413,35 +413,14 @@ class OptionsAndVolatilitySurfaceEngine:
         prob_high: float,
         sofr_rate: float = 0.043,
     ) -> Dict[str, Any]:
+        """
+        Single-Source-of-Truth Dealer Microstructure Module:
+        Delegates directly to options_dual_clock.get_or_compute_dual_clock() so GEX, Vanna, Charm,
+        Gamma Flip, and side-aware Put/Call Walls match Clock 1 100% without redundant chain downloads.
+        """
         clean_tk = ticker.strip().upper()
-        tk_obj = yf.Ticker(clean_tk)
-
-        expirations: List[str] = []
-        try:
-            expirations = list(tk_obj.options or [])
-        except Exception:
-            expirations = []
-
         now_dt = datetime.now(timezone.utc).date()
-        strike_gex: Dict[float, float] = {}
-        total_call_gex_bn = 0.0
-        total_put_gex_bn = 0.0
-        total_vanna_notional_mn = 0.0
-        total_charm_notional_mn = 0.0
 
-        near_term_vol = 0.0
-        total_chain_vol = 0.0
-        atm_iv_9d_pct: Optional[float] = None
-        atm_iv_30d_pct = round(rv_21d_pct * 1.12, 2)
-        atm_iv_60d_pct: Optional[float] = None
-        best_9_dist = 999
-        best_30_dist = 999
-        best_60_dist = 999
-        skew_25d_pct = 4.2
-
-        exp_rows: List[Dict[str, Any]] = []
-
-        # Include nearest weekly chains + next monthly 3rd-Friday OpEx + ~45-60D anchor
         next_opex_dt = _third_friday(now_dt.year, now_dt.month)
         if next_opex_dt < now_dt:
             nm = 1 if now_dt.month == 12 else now_dt.month + 1
@@ -449,203 +428,117 @@ class OptionsAndVolatilitySurfaceEngine:
             next_opex_dt = _third_friday(ny, nm)
         next_opex_str = next_opex_dt.isoformat()
 
-        selected_exps: List[str] = list(expirations[:5])
-        if next_opex_str in expirations and next_opex_str not in selected_exps:
-            selected_exps.append(next_opex_str)
-        # Ensure we also grab a ~45-60D expiry if available for 13W cone calibration
-        for exp_s in expirations:
+        total_call_gex_bn = 0.0
+        total_put_gex_bn = 0.0
+        total_vanna_notional_mn = 0.0
+        total_charm_notional_mn = 0.0
+        heat_0dte_pct = 0.0
+        atm_iv_9d_pct = round(rv_21d_pct * 1.05, 2)
+        atm_iv_30d_pct = round(rv_21d_pct * 1.12, 2)
+        atm_iv_60d_pct = round(rv_21d_pct * 1.16, 2)
+        skew_25d_pct = 0.0
+        nearest_exp: Dict[str, Any] = {}
+        monthly_opex_row: Dict[str, Any] = {}
+        exp_rows: List[Dict[str, Any]] = []
+        top_strikes: List[Dict[str, Any]] = []
+
+        dual_ok = False
+        try:
             try:
-                ed = datetime.strptime(exp_s, "%Y-%m-%d").date()
-                dte = (ed - now_dt).days
-                if 42 <= dte <= 70 and exp_s not in selected_exps:
-                    selected_exps.append(exp_s)
-                    break
-            except Exception:
-                continue
+                from backend.app.quant_engine.options_dual_clock import get_or_compute_dual_clock
+            except ImportError:
+                from app.quant_engine.options_dual_clock import get_or_compute_dual_clock
 
-        for exp_str in selected_exps:
-            try:
-                exp_date = datetime.strptime(exp_str, "%Y-%m-%d").date()
-                days_to_exp = max(1, (exp_date - now_dt).days)
-                if days_to_exp > 75:
-                    continue
-                T_yr = days_to_exp / 365.0
+            dc = get_or_compute_dual_clock(clean_tk, force_refresh=False)
+            c1 = dc.get("clock1_opex") or {}
+            c2 = dc.get("clock2_macro_vol") or {}
+            w4 = c2.get("window_4w") or {}
+            w13 = c2.get("window_13w_16w") or {}
 
-                chain = tk_obj.option_chain(exp_str)
-                calls = chain.calls.dropna(subset=["strike"]) if chain.calls is not None else pd.DataFrame()
-                puts = chain.puts.dropna(subset=["strike"]) if chain.puts is not None else pd.DataFrame()
+            spot_dc = float(dc.get("spot_price") or spot_price)
+            if spot_dc > 0:
+                spot_price = spot_dc
+            net_gex_bn = round(float(c1.get("net_gex_m") or 0.0) / 1000.0, 3)
+            gamma_flip = float(c1.get("gamma_flip") or spot_price)
+            call_wall = float(c1.get("call_wall") or prob_high)
+            put_wall = float(c1.get("put_wall") or prob_low)
+            total_vanna_notional_mn = float(c1.get("total_vex_m") or 0.0)
+            total_charm_notional_mn = float(c1.get("total_cex_m") or 0.0)
+            heat_0dte_pct = float(c1.get("near_term_0dte_heat_pct") or 0.0)
 
-                calls = calls[(calls["strike"] >= spot_price * 0.80) & (calls["strike"] <= spot_price * 1.20)]
-                puts = puts[(puts["strike"] >= spot_price * 0.80) & (puts["strike"] <= spot_price * 1.20)]
+            atm_iv_30d_pct = float(w4.get("atm_iv_30d") or atm_iv_30d_pct)
+            atm_iv_9d_pct = float(w4.get("vix9d") or round(atm_iv_30d_pct * 0.95, 2))
+            atm_iv_60d_pct = float(w13.get("atm_iv_90d") or round(atm_iv_30d_pct * 1.04, 2))
+            if w4.get("skew_25d_30d") is not None:
+                skew_25d_pct = float(w4["skew_25d_30d"])
 
-                exp_c_gex = 0.0
-                exp_p_gex = 0.0
-                exp_oi = 0.0
-                exp_vol = 0.0
+            ladder = c1.get("strike_ladder") or []
+            total_call_gex_bn = round(sum(float(r.get("call_gex_m") or 0.0) for r in ladder) / 1000.0, 3)
+            total_put_gex_bn = round(sum(abs(float(r.get("put_gex_m") or 0.0)) for r in ladder) / 1000.0, 3)
 
-                if not calls.empty:
-                    c_k = calls["strike"].to_numpy(dtype=float)
-                    c_oi = calls["openInterest"].fillna(0).to_numpy(dtype=float)
-                    c_vol = calls["volume"].fillna(0).to_numpy(dtype=float)
-                    c_iv = np.where(calls["impliedVolatility"].fillna(0).to_numpy(dtype=float) > 0.01,
-                                    calls["impliedVolatility"].fillna(rv_21d_pct / 100.0).to_numpy(dtype=float),
-                                    rv_21d_pct / 100.0)
-                    c_greeks = cls._bsm_greeks(spot_price, c_k, T_yr, sofr_rate, c_iv, is_call=True)
-
-                    c_gex_arr = (c_oi * c_greeks["gamma"] * 100.0 * (spot_price ** 2) * 0.01) / 1e9
-                    exp_c_gex = float(np.nansum(c_gex_arr))
-                    total_call_gex_bn += exp_c_gex
-                    total_vanna_notional_mn += float(np.nansum(c_oi * c_greeks["vanna"] * 100.0 * spot_price)) / 1e6
-                    total_charm_notional_mn += float(np.nansum(c_oi * c_greeks["charm"] * 100.0 * spot_price)) / 1e6
-
-                    for k_val, g_val in zip(c_k, c_gex_arr):
-                        strike_gex[float(k_val)] = strike_gex.get(float(k_val), 0.0) + float(g_val)
-
-                    vol_sum = float(np.nansum(c_vol))
-                    exp_vol += vol_sum
-                    exp_oi += float(np.nansum(c_oi))
-                    total_chain_vol += vol_sum
-                    if days_to_exp <= 7:
-                        near_term_vol += vol_sum
-
-                if not puts.empty:
-                    p_k = puts["strike"].to_numpy(dtype=float)
-                    p_oi = puts["openInterest"].fillna(0).to_numpy(dtype=float)
-                    p_vol = puts["volume"].fillna(0).to_numpy(dtype=float)
-                    p_iv = np.where(puts["impliedVolatility"].fillna(0).to_numpy(dtype=float) > 0.01,
-                                    puts["impliedVolatility"].fillna(rv_21d_pct / 100.0).to_numpy(dtype=float),
-                                    rv_21d_pct / 100.0)
-                    p_greeks = cls._bsm_greeks(spot_price, p_k, T_yr, sofr_rate, p_iv, is_call=False)
-
-                    p_gex_arr = (p_oi * p_greeks["gamma"] * 100.0 * (spot_price ** 2) * 0.01) / 1e9
-                    exp_p_gex = float(np.nansum(p_gex_arr))
-                    total_put_gex_bn += exp_p_gex
-                    total_vanna_notional_mn -= float(np.nansum(p_oi * p_greeks["vanna"] * 100.0 * spot_price)) / 1e6
-                    total_charm_notional_mn -= float(np.nansum(p_oi * p_greeks["charm"] * 100.0 * spot_price)) / 1e6
-
-                    for k_val, g_val in zip(p_k, p_gex_arr):
-                        strike_gex[float(k_val)] = strike_gex.get(float(k_val), 0.0) - float(g_val)
-
-                    vol_sum_p = float(np.nansum(p_vol))
-                    exp_vol += vol_sum_p
-                    exp_oi += float(np.nansum(p_oi))
-                    total_chain_vol += vol_sum_p
-                    if days_to_exp <= 7:
-                        near_term_vol += vol_sum_p
-
-                is_m_opex = (exp_date == _third_friday(exp_date.year, exp_date.month))
-                exp_rows.append({
-                    "expiration": exp_str,
-                    "days_to_expiry": days_to_exp,
-                    "is_monthly_opex": is_m_opex,
-                    "is_quarterly_opex": is_m_opex and exp_date.month in (3, 6, 9, 12),
-                    "net_gex_bn": round(exp_c_gex - exp_p_gex, 4),
-                    "abs_gex_bn": round(exp_c_gex + exp_p_gex, 4),
-                    "total_oi": int(exp_oi),
-                    "total_vol": int(exp_vol),
+            sorted_by_abs = sorted(ladder, key=lambda r: abs(float(r.get("net_gex_m") or 0.0)), reverse=True)[:6]
+            sorted_by_abs.sort(key=lambda r: float(r.get("strike") or 0.0))
+            for row in sorted_by_abs:
+                sk = round(float(row.get("strike") or 0.0), 2)
+                ng_bn = round(float(row.get("net_gex_m") or 0.0) / 1000.0, 3)
+                top_strikes.append({
+                    "strike": sk,
+                    "net_gex_bn": ng_bn,
+                    "role": (
+                        "CALL WALL (Magnetic Resistance)" if abs(sk - call_wall) < 0.01 else
+                        ("PUT WALL (Structural Support)" if abs(sk - put_wall) < 0.01 else
+                         ("POSITIVE GEX PIN" if ng_bn >= 0 else "NEGATIVE GEX ZONE"))
+                    ),
                 })
 
-                # Multi-horizon ATM IV & 25-Delta Skew calibration
-                if not calls.empty and not puts.empty:
-                    atm_c_idx = (calls["strike"] - spot_price).abs().idxmin()
-                    atm_p_idx = (puts["strike"] - spot_price).abs().idxmin()
-                    c_atm = float(calls.loc[atm_c_idx, "impliedVolatility"] or 0.0) * 100.0
-                    p_atm = float(puts.loc[atm_p_idx, "impliedVolatility"] or 0.0) * 100.0
-                    valid_ivs = [v for v in (c_atm, p_atm) if 5.0 < v < 220.0]
-                    if valid_ivs:
-                        mid_iv = round(sum(valid_ivs) / len(valid_ivs), 2)
-                        if abs(days_to_exp - 9) < best_9_dist and days_to_exp <= 16:
-                            atm_iv_9d_pct = mid_iv
-                            best_9_dist = abs(days_to_exp - 9)
-                        d30 = abs(days_to_exp - 30) + (0 if 14 <= days_to_exp <= 45 else 100)
-                        if d30 < best_30_dist:
-                            atm_iv_30d_pct = mid_iv
-                            best_30_dist = d30
-                        if abs(days_to_exp - 60) < best_60_dist and days_to_exp >= 40:
-                            atm_iv_60d_pct = mid_iv
-                            best_60_dist = abs(days_to_exp - 60)
+            next_weekly_str = str(c1.get("next_weekly_exp") or next_opex_str)
+            weekly_dte = int(c1.get("days_to_weekly") or 0)
+            monthly_str = str(c1.get("next_monthly_opex") or next_opex_str)
+            monthly_dte = int(c1.get("days_to_opex") or max(0, (next_opex_dt - now_dt).days))
+            opex_share = float(c1.get("opex_gamma_share_pct") or 0.0)
+            opex_net_bn = round(float(c1.get("opex_net_gex_m") or 0.0) / 1000.0, 4)
 
-                    if 14 <= days_to_exp <= 45:
-                        otm_put_idx = (puts["strike"] - spot_price * 0.95).abs().idxmin()
-                        otm_call_idx = (calls["strike"] - spot_price * 1.05).abs().idxmin()
-                        iv_p25 = float(puts.loc[otm_put_idx, "impliedVolatility"] or 0.0) * 100.0
-                        iv_c25 = float(calls.loc[otm_call_idx, "impliedVolatility"] or 0.0) * 100.0
-                        if iv_p25 > 1.0 and iv_c25 > 1.0:
-                            skew_25d_pct = round(iv_p25 - iv_c25, 2)
-            except Exception:
-                continue
+            nearest_exp = {
+                "expiration": next_weekly_str,
+                "days_to_expiry": weekly_dte,
+                "share_of_total_abs_gex_pct": round(max(0.0, 100.0 - opex_share), 1),
+            }
+            monthly_opex_row = {
+                "expiration": monthly_str,
+                "days_to_expiry": monthly_dte,
+                "is_monthly_opex": True,
+                "is_quarterly_opex": bool(c1.get("is_quarterly_opex", False)),
+                "share_of_total_abs_gex_pct": opex_share,
+                "share_of_total_oi_pct": opex_share,
+                "net_gex_bn": opex_net_bn,
+            }
+            exp_rows = [nearest_exp, monthly_opex_row]
+            dual_ok = True
+        except Exception as dc_err:
+            logger.debug(f"[OptionsEngine] DualClock delegation notice for {clean_tk}: {dc_err}")
 
-        # Share of Expiring GEX / OI across scanned chains
-        tot_abs_gex = max(1e-6, sum(r["abs_gex_bn"] for r in exp_rows))
-        tot_exp_oi = max(1, sum(r["total_oi"] for r in exp_rows))
-        for r in exp_rows:
-            r["share_of_total_abs_gex_pct"] = round((r["abs_gex_bn"] / tot_abs_gex) * 100.0, 1)
-            r["share_of_total_oi_pct"] = round((r["total_oi"] / tot_exp_oi) * 100.0, 1)
-        exp_rows.sort(key=lambda x: x["days_to_expiry"])
-
-        nearest_exp = exp_rows[0] if exp_rows else {}
-        monthly_opex_row = next((r for r in exp_rows if r["is_monthly_opex"]), None) or (
-            exp_rows[-1] if exp_rows else {}
-        )
-
-        # Database Fallback Check if live option chain was closed/unavailable
-        if not strike_gex:
+        if not dual_ok:
+            # DB Fallback only when live DualClock option chain itself is unreachable
             try:
                 db_snap = StockCompressedStore.get_latest_options_microstructure(clean_tk)
             except Exception:
                 db_snap = None
 
             if db_snap:
-                net_gex_bn = round(float(db_snap.get("total_gex", 450.0)) / 1000.0, 3)
-                gamma_flip = float(db_snap.get("gamma_flip_level", round(spot_price * 0.985, 2)))
-                call_wall = float(db_snap.get("call_wall", round(prob_high, 0)))
-                put_wall = float(db_snap.get("put_wall", round(prob_low, 0)))
-                skew_25d_pct = float(db_snap.get("skew_25d", 4.1))
-                heat_0dte_pct = round(float(db_snap.get("zero_dte_heat_ratio", 0.44)) * 100.0, 1)
+                net_gex_bn = round(float(db_snap.get("total_gex") or 0.0) / 1000.0, 3)
+                gamma_flip = float(db_snap.get("gamma_flip_level") or round(spot_price * 0.99, 2))
+                call_wall = float(db_snap.get("call_wall") or round(prob_high, 0))
+                put_wall = float(db_snap.get("put_wall") or round(prob_low, 0))
+                if put_wall >= call_wall:
+                    put_wall = round(min(spot_price * 0.97, call_wall * 0.97), 2)
+                skew_25d_pct = float(db_snap.get("skew_25d") or 0.0)
+                heat_0dte_pct = round(float(db_snap.get("zero_dte_heat_ratio") or 0.0) * 100.0, 1)
             else:
-                call_wall = round(prob_high, 0)
-                put_wall = round(prob_low, 0)
-                gamma_flip = round(spot_price * 0.985, 2)
-                net_gex_bn = round(0.45 if spot_price >= gamma_flip else -0.35, 2)
-                heat_0dte_pct = 44.5
-
-            top_strikes = [
-                {"strike": put_wall, "net_gex_bn": -0.62, "role": "PUT WALL (Structural Support / Trap)"},
-                {"strike": gamma_flip, "net_gex_bn": 0.0, "role": "GAMMA FLIP PIVOT"},
-                {"strike": round(spot_price, 0), "net_gex_bn": 0.28, "role": "SPOT PIN (Mean-Reverting)"},
-                {"strike": call_wall, "net_gex_bn": 0.84, "role": "CALL WALL (Magnetic Resistance)"},
-            ]
-        else:
-            net_gex_bn = round(total_call_gex_bn - total_put_gex_bn, 3)
-            pos_strikes = {k: v for k, v in strike_gex.items() if v > 0}
-            neg_strikes = {k: v for k, v in strike_gex.items() if v < 0}
-            call_wall = max(pos_strikes, key=pos_strikes.get) if pos_strikes else round(prob_high, 2)
-            put_wall = min(neg_strikes, key=neg_strikes.get) if neg_strikes else round(prob_low, 2)
-
-            sorted_k = sorted(strike_gex.keys())
-            gamma_flip = round(0.5 * (call_wall + put_wall), 2)
-            for idx in range(len(sorted_k) - 1):
-                k1, k2 = sorted_k[idx], sorted_k[idx + 1]
-                g1, g2 = strike_gex[k1], strike_gex[k2]
-                if (g1 <= 0 <= g2 or g2 <= 0 <= g1) and (spot_price * 0.90 <= k1 <= spot_price * 1.10):
-                    gamma_flip = round(0.5 * (k1 + k2), 2)
-                    break
-
-            heat_0dte_pct = round((near_term_vol / max(1.0, total_chain_vol)) * 100.0, 1)
-            sorted_by_abs = sorted(strike_gex.items(), key=lambda x: abs(x[1]), reverse=True)[:6]
-            sorted_by_abs.sort(key=lambda x: x[0])
-            top_strikes = [
-                {
-                    "strike": round(k, 2),
-                    "net_gex_bn": round(v, 3),
-                    "role": (
-                        "CALL WALL (Magnetic Resistance)" if k == call_wall else
-                        ("PUT WALL (Structural Support / Trap)" if k == put_wall else
-                         ("POSITIVE GEX PIN" if v > 0 else "NEGATIVE GEX ZONE"))
-                    ),
-                }
-                for k, v in sorted_by_abs
-            ]
+                call_wall = round(max(spot_price * 1.02, prob_high), 2)
+                put_wall = round(min(spot_price * 0.98, prob_low), 2)
+                gamma_flip = round(spot_price, 2)
+                net_gex_bn = 0.0
+                heat_0dte_pct = 0.0
 
         wall_span = max(0.01, call_wall - put_wall)
         wall_pos_pct = round(max(0.0, min(100.0, ((spot_price - put_wall) / wall_span) * 100.0)), 1)
@@ -680,7 +573,7 @@ class OptionsAndVolatilitySurfaceEngine:
                 f"Action: Do NOT sell naked puts; switch equity overlay to uncapped 30-45D Long Put protection (or raise $USFR cash) until ${clean_tk} reclaims ${gamma_flip:,.2f}."
             )
             complement = (
-                "Cross-check Module 3 (`MOVE` vs `VIX` Co-Signer) below and `/42-macro` + `/vp-radar` to confirm whether negative gamma is backed by macro bond stress."
+                "Cross-check Module 2 (Cross-Asset Volatility Co-Signer) below and `/42-macro` + `/vp-radar` to confirm whether negative gamma is backed by macro bond stress."
             )
         elif wall_pos_pct >= 80.0:
             signal_status = "ACTIONABLE_BEARISH"
@@ -714,7 +607,7 @@ class OptionsAndVolatilitySurfaceEngine:
             )
             complement = (
                 "WHERE TO LOOK NEXT: When the broad index is pinned by positive dealer gamma, alpha shifts to single-stock & sector rotation. "
-                "Look at Module 2 (Sector Dispersion) below, `/trade-ideas`, and `/vp-radar` Capital Cycle leaders."
+                "Look at Module 4 (Sector Dispersion) below, `/trade-ideas`, and `/vp-radar` Capital Cycle leaders."
             )
 
         return {
@@ -730,9 +623,9 @@ class OptionsAndVolatilitySurfaceEngine:
             "near_term_0dte_heat_pct": heat_0dte_pct,
             "vanna_notional_mn": round(total_vanna_notional_mn, 1),
             "charm_notional_mn": round(total_charm_notional_mn, 1),
-            "atm_iv_9d_pct": atm_iv_9d_pct or round(atm_iv_30d_pct * 0.95, 2),
+            "atm_iv_9d_pct": atm_iv_9d_pct,
             "atm_iv_30d_pct": atm_iv_30d_pct,
-            "atm_iv_60d_pct": atm_iv_60d_pct or round(atm_iv_30d_pct * 1.04, 2),
+            "atm_iv_60d_pct": atm_iv_60d_pct,
             "skew_25d_pct": skew_25d_pct,
             "nearest_expiry_date": nearest_exp.get("expiration", next_opex_str),
             "nearest_expiry_dte": nearest_exp.get("days_to_expiry", max(0, (next_opex_dt - now_dt).days)),
@@ -1569,7 +1462,7 @@ class OptionsAndVolatilitySurfaceEngine:
         force_slow: bool = False,
     ) -> Dict[str, Any]:
         clean_tk = (target_ticker or "SPY").strip().upper()
-        cache_key = f"options_lab_{clean_tk}"
+        cache_key = f"options_lab_v5_{clean_tk}"
         now = time.time()
 
         # Tier 3A: In-Memory Hot Cache (5 min)

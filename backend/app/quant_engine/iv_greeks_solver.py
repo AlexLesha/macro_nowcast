@@ -395,17 +395,17 @@ def compute_daily_chain_metrics(
             slot["put_vol"] += safe_float(vol[i], 0.0, 2)
 
     sorted_k = sorted(strike_map.keys())
-    call_cands = [k for k in sorted_k if s_val * 0.995 <= k <= s_val * 1.15 and strike_map[k]["call_gex"] > 0]
+    call_cands = [k for k in sorted_k if s_val <= k <= s_val * 1.15 and strike_map[k]["call_gex"] > 0]
     if not call_cands:
         call_cands = [k for k in sorted_k if k >= s_val] or sorted_k
     call_wall = max(call_cands, key=lambda k: strike_map[k]["call_gex"])
 
-    put_cands = [k for k in sorted_k if s_val * 0.85 <= k <= s_val * 1.005 and strike_map[k]["put_gex"] < 0]
+    put_cands = [k for k in sorted_k if s_val * 0.85 <= k <= s_val and strike_map[k]["put_gex"] < 0]
     if not put_cands:
         put_cands = [k for k in sorted_k if k <= s_val] or sorted_k
     put_wall = min(put_cands, key=lambda k: strike_map[k]["put_gex"])
-    if put_wall > call_wall:
-        below_cw = [k for k in put_cands if k <= call_wall] or [k for k in sorted_k if k <= call_wall]
+    if put_wall >= call_wall:
+        below_cw = [k for k in put_cands if k < call_wall] or [k for k in sorted_k if k < call_wall]
         if below_cw:
             put_wall = min(below_cw, key=lambda k: strike_map[k]["put_gex"])
 
@@ -452,12 +452,12 @@ def compute_daily_chain_metrics(
             })
 
     active_k = [item["strike"] for item in strike_ladder] or sorted_k
-    vg_call_cands = [k for k in active_k if k >= s_val * 0.995 and strike_map.get(k, {}).get("call_vgex", 0.0) > 0]
+    vg_call_cands = [k for k in active_k if k >= s_val and strike_map.get(k, {}).get("call_vgex", 0.0) > 0]
     vgex_call_wall = max(vg_call_cands, key=lambda k: strike_map[k]["call_vgex"]) if vg_call_cands else call_wall
-    vg_put_cands = [k for k in active_k if k <= s_val * 1.005 and strike_map.get(k, {}).get("put_vgex", 0.0) < 0]
+    vg_put_cands = [k for k in active_k if k <= s_val and strike_map.get(k, {}).get("put_vgex", 0.0) < 0]
     vgex_put_wall = min(vg_put_cands, key=lambda k: strike_map[k]["put_vgex"]) if vg_put_cands else put_wall
-    if vgex_put_wall > vgex_call_wall:
-        vg_below = [k for k in vg_put_cands if k <= vgex_call_wall] or [k for k in active_k if k <= vgex_call_wall]
+    if vgex_put_wall >= vgex_call_wall:
+        vg_below = [k for k in vg_put_cands if k < vgex_call_wall] or [k for k in active_k if k < vgex_call_wall]
         if vg_below:
             vgex_put_wall = min(vg_below, key=lambda k: strike_map.get(k, {}).get("put_vgex", 0.0))
 
