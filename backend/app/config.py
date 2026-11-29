@@ -87,6 +87,7 @@ class Settings:
     COINGECKO_API_KEY: str = (os.getenv("COINGECKO_API_KEY") or "").strip()
     EIA_API_KEY: str = (os.getenv("EIA_API_KEY") or "").strip()
     ALPHA_API_KEY: str = (os.getenv("ALPHA_API_KEY") or os.getenv("ALPHAVANTAGE_API_KEY") or "").strip()
+    MARKETDATA_API_TOKEN: str = (os.getenv("MARKETDATA_API_TOKEN") or "").strip()
 
     # Email Alert & Cron Notification Dispatcher Settings
     SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()

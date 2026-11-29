@@ -2256,6 +2256,65 @@ async def trigger_macro_cross_asset_alpha_refresh(
     return {"status": "started", "refreshing": True, "force": force}
 
 
+# ------------------------------------------------------------------
+# Historical Options Analysis & Postmortem Replay (/options-replay)
+# ------------------------------------------------------------------
+@api_router.get("/v1/options-replay/backfill-status/{ticker}")
+@api_router.get("/options-replay/backfill-status/{ticker}")
+async def get_options_replay_backfill_status(ticker: str):
+    """Returns live background backfill progress for a ticker."""
+    try:
+        from app.quant_engine.options_replay_engine import get_backfill_status
+    except ImportError:
+        from backend.app.quant_engine.options_replay_engine import get_backfill_status
+    return _sanitize_floats(get_backfill_status(ticker))
+
+
+@api_router.post("/v1/options-replay/backfill/{ticker}")
+@api_router.post("/options-replay/backfill/{ticker}")
+async def trigger_options_replay_backfill(
+    ticker: str,
+    days: int = Query(252, ge=5, le=504),
+    force: bool = Query(False, description="Force re-fetch of existing MARKETDATA_HIST days"),
+):
+    """Triggers non-blocking 1Y historical option chain backfill via asyncio.create_task."""
+    try:
+        from app.quant_engine.options_replay_engine import start_backfill_task
+    except ImportError:
+        from backend.app.quant_engine.options_replay_engine import start_backfill_task
+    return _sanitize_floats(start_backfill_task(ticker, days=days, force=force))
+
+
+@api_router.get("/v1/options-replay/{ticker}/strikes/{trade_date}")
+@api_router.get("/options-replay/{ticker}/strikes/{trade_date}")
+async def get_options_replay_strike_ladder(ticker: str, trade_date: str):
+    """Decompresses historical +-10% strike ladder for a specific trade_date (<15ms)."""
+    import asyncio
+    try:
+        from app.quant_engine.options_replay_engine import get_strike_ladder_for_date
+    except ImportError:
+        from backend.app.quant_engine.options_replay_engine import get_strike_ladder_for_date
+    payload = await asyncio.to_thread(get_strike_ladder_for_date, ticker, trade_date)
+    return _sanitize_floats(payload)
+
+
+@api_router.get("/v1/options-replay/{ticker}")
+@api_router.get("/options-replay/{ticker}")
+async def get_options_replay_timeline(
+    ticker: str,
+    days: int = Query(252, ge=20, le=1260),
+):
+    """Returns full 252-day historical options replay ledger, macro-vol context, tags & postmortem (<60ms)."""
+    import asyncio
+    try:
+        from app.quant_engine.options_replay_engine import get_replay_payload
+    except ImportError:
+        from backend.app.quant_engine.options_replay_engine import get_replay_payload
+    payload = await asyncio.to_thread(get_replay_payload, ticker, days)
+    return _sanitize_floats(payload)
+
+
+
 
 
 

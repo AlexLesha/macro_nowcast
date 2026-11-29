@@ -33,6 +33,7 @@ from scipy.stats import norm
 from sqlalchemy import func
 
 try:
+    from app.config import fetch_fred_series_live
     from app.db import SessionLocal
     from app.db.stock_compressed_store import StockCompressedStore
     from app.models.db_models import (
@@ -43,6 +44,7 @@ try:
         VPRadarSnapshot,
     )
 except ImportError:
+    from backend.app.config import fetch_fred_series_live
     from backend.app.db import SessionLocal
     from backend.app.db.stock_compressed_store import StockCompressedStore
     from backend.app.models.db_models import (
@@ -56,7 +58,7 @@ except ImportError:
 logger = logging.getLogger("macropulse.options_dual_clock")
 
 VOL_HISTORY_TICKERS = [
-    "^VIX", "^VIX9D", "^VIX3M", "^VIX6M", "^SKEW", "^COR1M",
+    "^VIX", "^VIX9D", "^VIX3M", "^VIX6M", "^SKEW", "^COR1M", "^MOVE",
     "SPY", "SQQQ", "SOXS", "SPXS", "TQQQ", "SOXL", "SPXL",
 ]
 
@@ -268,12 +270,29 @@ def refresh_options_vol_history(force_full: bool = False) -> Dict[str, Any]:
                         "^VIX6M": r.vix6m,
                         "^SKEW": r.cboe_skew,
                         "^COR1M": r.cor1m,
+                        "^MOVE": r.move_index,
+                        "DGS3MO": r.rf_rate_3m,
                     }
                     for r in reversed(tail_rows)
                 ]
                 prev_df = pd.DataFrame(hist_records).set_index("Date")
                 closes = prev_df.combine_first(closes).sort_index()
                 closes = closes[~closes.index.duplicated(keep="last")]
+
+        # Fetch FRED DGS3MO 3-month Treasury yield (%) for exact historical Black-Scholes IV inversion
+        rf_series = pd.Series(np.nan, index=closes.index)
+        try:
+            rf_raw = fetch_fred_series_live("DGS3MO", limit=1500 if need_full else 45)
+            if rf_raw is not None and not rf_raw.empty:
+                rf_clean = rf_raw.copy()
+                rf_clean.index = pd.to_datetime(rf_clean.index).tz_localize(None)
+                rf_clean = rf_clean[~rf_clean.index.duplicated(keep="last")].sort_index()
+                rf_aligned = rf_clean.reindex(closes.index.union(rf_clean.index)).sort_index().ffill().reindex(closes.index)
+                rf_series = rf_aligned.combine_first(
+                    closes["DGS3MO"] if "DGS3MO" in closes.columns else pd.Series(np.nan, index=closes.index)
+                )
+        except Exception as rf_err:
+            logger.debug(f"[DualClock] DGS3MO fetch notice: {rf_err}")
 
         spy = closes["SPY"].astype(float)
         log_ret = np.log(spy / spy.shift(1))
@@ -284,6 +303,7 @@ def refresh_options_vol_history(force_full: bool = False) -> Dict[str, Any]:
         vix6m = closes["^VIX6M"].astype(float) if "^VIX6M" in closes.columns else pd.Series(np.nan, index=closes.index)
         skew = closes["^SKEW"].astype(float) if "^SKEW" in closes.columns else pd.Series(np.nan, index=closes.index)
         cor1m = closes["^COR1M"].astype(float) if "^COR1M" in closes.columns else pd.Series(np.nan, index=closes.index)
+        move_ser = closes["^MOVE"].astype(float) if "^MOVE" in closes.columns else pd.Series(np.nan, index=closes.index)
 
         vrp_spread = vix - spy_rv_21d
         vrp_mean = vrp_spread.rolling(252, min_periods=60).mean()
@@ -339,6 +359,12 @@ def refresh_options_vol_history(force_full: bool = False) -> Dict[str, Any]:
                 ratio_v = _fval(inv_ratio, ts)
                 if ratio_v is not None or rec.inverse_etf_vol_ratio is None:
                     rec.inverse_etf_vol_ratio = ratio_v
+                move_v = _fval(move_ser, ts)
+                if move_v is not None or rec.move_index is None:
+                    rec.move_index = move_v
+                rf_v = _fval(rf_series, ts)
+                if rf_v is not None or rec.rf_rate_3m is None:
+                    rec.rf_rate_3m = rf_v
                 rec.updated_at = now_dt
             db.commit()
 
@@ -388,6 +414,8 @@ def get_latest_vol_history_row() -> Optional[Dict[str, Any]]:
                 "vrp_z_252d": r.vrp_z_252d,
                 "term_slope_30_93": r.term_slope_30_93,
                 "inverse_etf_vol_ratio": r.inverse_etf_vol_ratio,
+                "move_index": r.move_index,
+                "rf_rate_3m": r.rf_rate_3m,
             }
 
     row = _read()
@@ -433,6 +461,8 @@ def get_vol_term_structure_history(days: int = 252) -> Dict[str, Any]:
             "vrp_z_252d": round(r.vrp_z_252d, 2) if r.vrp_z_252d is not None else None,
             "term_slope_30_93": round(r.term_slope_30_93, 3) if r.term_slope_30_93 is not None else None,
             "inverse_etf_vol_ratio": round(r.inverse_etf_vol_ratio, 1) if r.inverse_etf_vol_ratio is not None else None,
+            "move_index": round(r.move_index, 2) if r.move_index is not None else None,
+            "rf_rate_3m": round(r.rf_rate_3m, 3) if r.rf_rate_3m is not None else None,
         }
         for r in rows
     ]
@@ -457,6 +487,85 @@ def get_vol_term_structure_history(days: int = 252) -> Dict[str, Any]:
         "term_curve": term_curve,
         "history": history,
     })
+
+
+def ensure_move_and_rf_backfilled(lookback_days: int = 320) -> Dict[str, Any]:
+    """
+    Populates OptionsVolHistory.move_index (^MOVE) and OptionsVolHistory.rf_rate_3m (FRED DGS3MO)
+    across existing rows when missing without triggering a full 5Y reload of all other series.
+    """
+    with _HIST_THREAD_LOCK:
+        with SessionLocal() as db:
+            rows = (
+                db.query(OptionsVolHistory)
+                .order_by(OptionsVolHistory.trade_date.desc())
+                .limit(lookback_days)
+                .all()
+            )
+            if not rows:
+                refresh_options_vol_history(force_full=True)
+                return {"status": "bootstrapped_full"}
+
+            missing_move = sum(1 for r in rows if r.move_index is None)
+            missing_rf = sum(1 for r in rows if r.rf_rate_3m is None)
+            if missing_move < 15 and missing_rf < 15:
+                return {"status": "already_populated", "checked": len(rows)}
+
+            move_series = pd.Series(dtype=float)
+            if missing_move >= 15:
+                try:
+                    raw_m = yf.download("^MOVE", period="2y", interval="1d", progress=False, auto_adjust=True)
+                    if raw_m is not None and not raw_m.empty:
+                        if isinstance(raw_m.columns, pd.MultiIndex):
+                            c = raw_m["Close"].iloc[:, 0] if "Close" in raw_m.columns.levels[0] else raw_m.iloc[:, 0]
+                        else:
+                            c = raw_m["Close"] if "Close" in raw_m.columns else raw_m.iloc[:, 0]
+                        c = c.dropna()
+                        c.index = pd.to_datetime(c.index).tz_localize(None)
+                        move_series = c[~c.index.duplicated(keep="last")].sort_index()
+                except Exception as err:
+                    logger.debug(f"[DualClock] ^MOVE backfill warning: {err}")
+
+            rf_series = pd.Series(dtype=float)
+            if missing_rf >= 15:
+                try:
+                    rf_raw = fetch_fred_series_live("DGS3MO", limit=600)
+                    if rf_raw is not None and not rf_raw.empty:
+                        rf_clean = rf_raw.dropna().copy()
+                        rf_clean.index = pd.to_datetime(rf_clean.index).tz_localize(None)
+                        rf_series = rf_clean[~rf_clean.index.duplicated(keep="last")].sort_index()
+                except Exception as err:
+                    logger.debug(f"[DualClock] DGS3MO backfill warning: {err}")
+
+            updated = 0
+            idx_dates = pd.DatetimeIndex([pd.Timestamp(r.trade_date) for r in reversed(rows)])
+            move_aligned = (
+                move_series.reindex(idx_dates.union(move_series.index)).sort_index().ffill(limit=3).reindex(idx_dates)
+                if not move_series.empty
+                else pd.Series(np.nan, index=idx_dates)
+            )
+            rf_aligned = (
+                rf_series.reindex(idx_dates.union(rf_series.index)).sort_index().ffill(limit=7).reindex(idx_dates)
+                if not rf_series.empty
+                else pd.Series(np.nan, index=idx_dates)
+            )
+
+            now_dt = datetime.now(timezone.utc)
+            for r in reversed(rows):
+                ts = pd.Timestamp(r.trade_date)
+                changed = False
+                if r.move_index is None and ts in move_aligned.index and pd.notna(move_aligned.loc[ts]):
+                    r.move_index = round(float(move_aligned.loc[ts]), 3)
+                    changed = True
+                if r.rf_rate_3m is None and ts in rf_aligned.index and pd.notna(rf_aligned.loc[ts]):
+                    r.rf_rate_3m = round(float(rf_aligned.loc[ts]), 4)
+                    changed = True
+                if changed:
+                    r.updated_at = now_dt
+                    updated += 1
+            if updated > 0:
+                db.commit()
+            return {"status": "backfilled", "updated_rows": updated}
 
 
 # ==============================================================================

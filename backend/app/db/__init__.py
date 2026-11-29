@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 try:
     from app.config import settings
@@ -44,6 +44,26 @@ def get_db():
         db.close()
 
 
+def _ensure_schema_migrations():
+    """Applies lightweight idempotent ADD COLUMN migrations for extended existing tables."""
+    try:
+        inspector = inspect(engine)
+        if inspector.has_table("options_vol_history"):
+            existing_cols = {col["name"] for col in inspector.get_columns("options_vol_history")}
+            col_type = "FLOAT" if settings.DATABASE_URL.startswith("sqlite") else "DOUBLE PRECISION"
+            stmts = []
+            if "move_index" not in existing_cols:
+                stmts.append(f"ALTER TABLE options_vol_history ADD COLUMN move_index {col_type}")
+            if "rf_rate_3m" not in existing_cols:
+                stmts.append(f"ALTER TABLE options_vol_history ADD COLUMN rf_rate_3m {col_type}")
+            if stmts:
+                with engine.begin() as conn:
+                    for sql in stmts:
+                        conn.execute(text(sql))
+    except Exception:
+        pass
+
+
 def init_db():
     """Initializes all database tables registered with Base."""
     try:
@@ -51,6 +71,7 @@ def init_db():
     except ImportError:
         import backend.app.models.db_models
     Base.metadata.create_all(bind=engine)
+    _ensure_schema_migrations()
     try:
         from app.models.gics_seed import seed_gics_industries
     except ImportError:

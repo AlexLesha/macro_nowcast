@@ -78,6 +78,12 @@ class AdaptiveDataRefresher:
         except Exception as opt_err:
             logger.warning(f"[Refresher] OptionsVolHistory daily sync notice: {opt_err}")
 
+        # 1.5 Daily Options Replay incremental D-1 MarketData.app + OHLCV accumulation
+        try:
+            await cls.run_daily_options_replay_sync()
+        except Exception as rep_err:
+            logger.warning(f"[Refresher] Options Replay daily sync notice: {rep_err}")
+
         # 2. Check for freshly filed earnings if in active season
         updates_count = 0
         if active_season:
@@ -95,6 +101,15 @@ class AdaptiveDataRefresher:
             "elapsed_seconds": elapsed,
             "executed_at_utc": datetime.now(timezone.utc).isoformat(),
         }
+
+    @classmethod
+    async def run_daily_options_replay_sync(cls) -> Dict[str, Any]:
+        """Post-close incremental options replay accumulation across the 10 Base-Layer drivers."""
+        try:
+            from app.quant_engine.options_replay_engine import sync_daily_base_layer_async
+        except ImportError:
+            from backend.app.quant_engine.options_replay_engine import sync_daily_base_layer_async
+        return await sync_daily_base_layer_async()
 
     @classmethod
     async def run_weekly_fundamental_refresh(cls) -> Dict[str, Any]:
@@ -134,4 +149,26 @@ class AdaptiveDataRefresher:
             "elapsed_seconds": elapsed,
             "executed_at_utc": datetime.now(timezone.utc).isoformat(),
         }
+
+
+async def options_replay_daily_loop() -> None:
+    """
+    Lightweight background scheduler triggering incremental 10-ticker Options Replay sync
+    once per weekday after NYSE close at 21:30 UTC.
+    """
+    last_run_date = None
+    while True:
+        try:
+            now_utc = datetime.now(timezone.utc)
+            if now_utc.weekday() < 5 and (now_utc.hour, now_utc.minute) >= (21, 30):
+                if last_run_date != now_utc.date():
+                    logger.info("[OptionsReplayScheduler] Running 21:30 UTC post-close base-layer accumulation...")
+                    await AdaptiveDataRefresher.run_daily_options_replay_sync()
+                    last_run_date = now_utc.date()
+        except asyncio.CancelledError:
+            break
+        except Exception as err:
+            logger.warning(f"[OptionsReplayScheduler] Loop notice: {err}")
+        await asyncio.sleep(900)
+
 

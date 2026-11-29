@@ -1146,6 +1146,22 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "10-Year Real Interest Rate (r) − Trend Real GDP Growth Rate (g)",
     explanation: "Sovereign debt sustainability snowball spread. When r > g persistently, debt interest compounds faster than national income, elevating fiscal dominance risk.",
   },
+  "POSTMORTEM VERDICT": {
+    formula: "Compare T-1 Dealer GEX / Macro-Vol Setup vs. Day T Realized Candle & Cash Volume",
+    explanation: "Deterministic grading of yesterday's predictive signal: CONFIRMED (pin held or -GEX swing realized), OVERRIDDEN (institutional cash flow broke OI walls), or WHIPSAW (violent two-way reversal).",
+  },
+  "BL OPEX MAGNET": {
+    formula: "f(K) = e^(rT) × ∂²C / ∂K² smoothed on Next Monthly OPEX Calls",
+    explanation: "Risk-neutral probability peak (mode) extracted from Monthly OPEX call prices using the Breeden-Litzenberger theorem — acts as the expiration price magnet.",
+  },
+  "VGEX REPRICING": {
+    formula: "Compare Intraday Volume-Weighted GEX (vGEX) Walls vs. Settled D-1 OI Walls",
+    explanation: "Tracks where fresh today's option volume is concentrating relative to yesterday's OCC open interest — an early detector of breakout/breakdown repricing before tomorrow's OI updates.",
+  },
+  "CASH VOLUME ADV": {
+    formula: "Dollar Volume ($M) ÷ 20-Day Average Daily Dollar Volume (ADV)",
+    explanation: "Identifies Weak (<80% ADV, dealers pin price), Usual (80-125% ADV), or Strong (>125% ADV, institutional cash flow overrides GEX walls) liquidity regimes.",
+  },
 };
 
 export interface MetricTipProps {

@@ -30,6 +30,7 @@ export const MAIN_NAV_ITEMS: NavItem[] = [
   { label: "Global GRID Matrix", href: "/global-grid" },
   { label: "Commodities & Alts", href: "/commodities-alternatives" },
   { label: "Options & Vol Lab", href: "/options-lab" },
+  { label: "Options Replay", href: "/options-replay" },
   { label: "Share Buybacks", href: "/buybacks" },
   { label: "VP Bubble & Cycle Radar", href: "/vp-radar" },
   { label: "Cross-Asset Alpha", href: "/cross-asset-alpha" },

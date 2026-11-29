@@ -1,6 +1,7 @@
 from datetime import datetime, date, timezone
 from typing import Optional, Dict, Any
 from sqlalchemy import (
+    Boolean,
     Column,
     String,
     Float,
@@ -9,6 +10,7 @@ from sqlalchemy import (
     Text,
     BigInteger,
     Integer,
+    LargeBinary,
     Index,
     PrimaryKeyConstraint,
 )
@@ -628,7 +630,168 @@ class OptionsVolHistory(Base):
     vrp_z_252d = Column(Float, nullable=True)          # Rolling 252d Z-score (strictly dynamic)
     term_slope_30_93 = Column(Float, nullable=True)    # vix / vix3m (>1.0 = backwardation)
     inverse_etf_vol_ratio = Column(Float, nullable=True)  # (SQQQ+SOXS+SPXS) / Total Leveraged Vol (%)
+    move_index = Column(Float, nullable=True)          # ^MOVE bond-vol co-signer from yfinance
+    rf_rate_3m = Column(Float, nullable=True)          # FRED DGS3MO 3-month Treasury yield (%)
     updated_at = Column(DateTime, default=utc_now)
+
+
+class OptionsDailyReplayLedger(Base):
+    """Historical & daily rolling ledger of OHLCV, OPEX calendar, dealer plumbing, predictive state & postmortem."""
+    __tablename__ = "options_daily_replay_ledger"
+
+    ticker = Column(String(32), nullable=False, index=True)
+    trade_date = Column(Date, nullable=False, index=True)
+
+    # Price & Real-Money Cash Volume
+    open = Column(Float, nullable=True)
+    high = Column(Float, nullable=True)
+    low = Column(Float, nullable=True)
+    close = Column(Float, nullable=True)
+    daily_return_pct = Column(Float, nullable=True)
+    share_volume = Column(BigInteger, nullable=True)
+    cash_volume_usd_m = Column(Float, nullable=True)
+    adv_20d_usd_m = Column(Float, nullable=True)
+    vol_vs_adv_pct = Column(Float, nullable=True)
+    vol_regime_label = Column(String(16), nullable=True)  # Weak | Usual | Strong
+
+    # OPEX Calendar
+    is_monthly_opex = Column(Boolean, default=False)
+    is_quarterly_opex = Column(Boolean, default=False)
+    is_post_opex_unpin = Column(Boolean, default=False)
+    days_to_opex = Column(Integer, nullable=True)
+
+    # Dealer Plumbing (MarketData.app EOD or yfinance EOD)
+    chain_source = Column(String(32), default="NONE")  # MARKETDATA_HIST | YFINANCE_EOD | NONE
+    net_gex_m = Column(Float, nullable=True)
+    gex_adv_pct = Column(Float, nullable=True)
+    gex_strength = Column(String(16), nullable=True)
+    oi_call_wall = Column(Float, nullable=True)
+    oi_put_wall = Column(Float, nullable=True)
+    gamma_flip = Column(Float, nullable=True)
+    vgex_call_wall = Column(Float, nullable=True)
+    vgex_put_wall = Column(Float, nullable=True)
+    oi_vs_vgex_status = Column(String(40), nullable=True)
+    net_vanna_m = Column(Float, nullable=True)
+    vanna_adv_pct = Column(Float, nullable=True)
+    vanna_strength = Column(String(16), nullable=True)
+    net_charm_m = Column(Float, nullable=True)
+    charm_adv_pct = Column(Float, nullable=True)
+    charm_strength = Column(String(16), nullable=True)
+    zero_dte_vol_share = Column(Float, nullable=True)
+    pc_vol_ratio = Column(Float, nullable=True)
+    put_call_oi_ratio = Column(Float, nullable=True)
+    atm_iv_30d = Column(Float, nullable=True)
+    skew_25d_30d = Column(Float, nullable=True)
+    skew_25d_90d = Column(Float, nullable=True)
+    bl_opex_mode = Column(Float, nullable=True)
+    bl_range_1s_low = Column(Float, nullable=True)
+    bl_range_1s_high = Column(Float, nullable=True)
+    bl_tail_down_5pct = Column(Float, nullable=True)
+    bl_tail_up_5pct = Column(Float, nullable=True)
+
+    # Synthesized Daily Predictive State
+    scenario_code = Column(Integer, nullable=True)  # 1-8
+    scenario_label = Column(String(64), nullable=True)
+    dominant_driver = Column(String(64), nullable=True)
+    predictive_bias = Column(String(32), nullable=True)  # BULLISH | BEARISH | PIN_RANGE | VOL_EXPANSION
+    structure_tags_json = Column(Text, nullable=True)
+
+    # Deterministic Hindsight Postmortem
+    fwd_1d_return_pct = Column(Float, nullable=True)
+    fwd_5d_return_pct = Column(Float, nullable=True)
+    fwd_5d_max_dd_pct = Column(Float, nullable=True)
+    fwd_5d_rv = Column(Float, nullable=True)
+    is_high_impact_day = Column(Boolean, default=False)
+    prev_day_verdict = Column(String(24), nullable=True)  # CONFIRMED | OVERRIDDEN | WHIPSAW | NEUTRAL
+    prev_day_postmortem = Column(Text, nullable=True)
+    fwd_5d_postmortem = Column(Text, nullable=True)
+
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("ticker", "trade_date", name="pk_options_daily_replay_ledger"),
+        Index("idx_options_replay_ticker_date", "ticker", "trade_date"),
+    )
+
+    def to_dict(self) -> Dict[str, Any]:
+        import json as _json
+        tags = []
+        if self.structure_tags_json:
+            try:
+                tags = _json.loads(self.structure_tags_json)
+            except Exception:
+                tags = []
+        return {
+            "ticker": self.ticker,
+            "date": self.trade_date.isoformat() if self.trade_date else None,
+            "open": self.open,
+            "high": self.high,
+            "low": self.low,
+            "close": self.close,
+            "daily_return_pct": self.daily_return_pct,
+            "share_volume": self.share_volume,
+            "cash_volume_usd_m": self.cash_volume_usd_m,
+            "adv_20d_usd_m": self.adv_20d_usd_m,
+            "vol_vs_adv_pct": self.vol_vs_adv_pct,
+            "vol_regime_label": self.vol_regime_label,
+            "is_monthly_opex": bool(self.is_monthly_opex),
+            "is_quarterly_opex": bool(self.is_quarterly_opex),
+            "is_post_opex_unpin": bool(self.is_post_opex_unpin),
+            "days_to_opex": self.days_to_opex,
+            "chain_source": self.chain_source or "NONE",
+            "net_gex_m": self.net_gex_m,
+            "gex_adv_pct": self.gex_adv_pct,
+            "gex_strength": self.gex_strength,
+            "oi_call_wall": self.oi_call_wall,
+            "oi_put_wall": self.oi_put_wall,
+            "gamma_flip": self.gamma_flip,
+            "vgex_call_wall": self.vgex_call_wall,
+            "vgex_put_wall": self.vgex_put_wall,
+            "oi_vs_vgex_status": self.oi_vs_vgex_status,
+            "net_vanna_m": self.net_vanna_m,
+            "vanna_adv_pct": self.vanna_adv_pct,
+            "vanna_strength": self.vanna_strength,
+            "net_charm_m": self.net_charm_m,
+            "charm_adv_pct": self.charm_adv_pct,
+            "charm_strength": self.charm_strength,
+            "zero_dte_vol_share": self.zero_dte_vol_share,
+            "pc_vol_ratio": self.pc_vol_ratio,
+            "put_call_oi_ratio": self.put_call_oi_ratio,
+            "atm_iv_30d": self.atm_iv_30d,
+            "skew_25d_30d": self.skew_25d_30d,
+            "skew_25d_90d": self.skew_25d_90d,
+            "bl_opex_mode": self.bl_opex_mode,
+            "bl_range_1s_low": self.bl_range_1s_low,
+            "bl_range_1s_high": self.bl_range_1s_high,
+            "bl_tail_down_5pct": self.bl_tail_down_5pct,
+            "bl_tail_up_5pct": self.bl_tail_up_5pct,
+            "scenario_code": self.scenario_code,
+            "scenario_label": self.scenario_label,
+            "dominant_driver": self.dominant_driver,
+            "predictive_bias": self.predictive_bias,
+            "structure_tags": tags,
+            "fwd_1d_return_pct": self.fwd_1d_return_pct,
+            "fwd_5d_return_pct": self.fwd_5d_return_pct,
+            "fwd_5d_max_dd_pct": self.fwd_5d_max_dd_pct,
+            "fwd_5d_rv": self.fwd_5d_rv,
+            "is_high_impact_day": bool(self.is_high_impact_day),
+            "prev_day_verdict": self.prev_day_verdict,
+            "prev_day_postmortem": self.prev_day_postmortem,
+            "fwd_5d_postmortem": self.fwd_5d_postmortem,
+        }
+
+
+class OptionsStrikeDailyArchive(Base):
+    """Zlib-compressed +-10% strike ladder per ticker:YYYY-MM-DD for <15ms historical drilldown."""
+    __tablename__ = "options_strike_daily_archive"
+
+    id = Column(String(64), primary_key=True)  # "{TICKER}:{YYYY-MM-DD}"
+    ticker = Column(String(32), index=True, nullable=False)
+    trade_date = Column(Date, index=True, nullable=False)
+    spot_price = Column(Float, nullable=True)
+    chain_source = Column(String(32), default="MARKETDATA_HIST")
+    compressed_ladder_zlib = Column(LargeBinary, nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class OptionsSkewHistory(Base):
