@@ -7,7 +7,6 @@ import { MetricTip } from "@/components/FinancialTooltip";
 import {
   ResponsiveContainer,
   ComposedChart,
-  BarChart,
   Bar,
   AreaChart,
   Area,
@@ -24,15 +23,10 @@ import {
 import {
   ShieldCheck,
   Zap,
-  Calendar,
-  Layers,
   CheckCircle2,
-  AlertTriangle,
   ArrowRight,
   Eye,
   Activity,
-  Compass,
-  Cpu,
   RefreshCw,
 } from "lucide-react";
 
@@ -55,21 +49,6 @@ function formatAdvUsdM(usdM: number | null | undefined): string {
   const v = Number(usdM);
   if (v >= 1000) return `$${(v / 1000).toFixed(1)}B`;
   return `$${v.toFixed(0)}M`;
-}
-
-function biasBadgeStyle(bias: string) {
-  switch (bias) {
-    case "BULLISH_DRIFT":
-      return "bg-emerald-950/80 border-emerald-500/50 text-emerald-300";
-    case "CONSTRUCTIVE_PIN":
-      return "bg-cyan-950/80 border-cyan-500/50 text-cyan-300";
-    case "BEARISH_TAIL_RISK":
-      return "bg-rose-950/80 border-rose-500/50 text-rose-300";
-    case "DEFENSIVE_CAUTION":
-      return "bg-amber-950/80 border-amber-500/50 text-amber-300";
-    default:
-      return "bg-slate-900 border-slate-700 text-slate-300";
-  }
 }
 
 function statusBadgeStyle(status: string) {
@@ -426,6 +405,9 @@ export default function OptionsLabPage() {
                 <Link href="/scenarios" className="text-cyan-400 hover:text-cyan-300 transition">
                   &rarr; Forward Scenarios
                 </Link>
+                <Link href="/options-replay" className="text-cyan-400 hover:text-cyan-300 transition">
+                  &rarr; Historical Options Replay
+                </Link>
                 <Link href={`/stock-analysis?ticker=${selectedTicker}`} className="text-amber-400 hover:text-amber-300 transition font-semibold">
                   &rarr; Analyze ${selectedTicker} in Stock Analysis
                 </Link>
@@ -435,14 +417,14 @@ export default function OptionsLabPage() {
         </section>
 
         {/* =====================================================================
-            PANEL 1 — CLOCK 1: EVENT-ANCHORED DEALER MICROSTRUCTURE (NEXT MONTHLY OPEX)
+            MODULE 1 — CLOCK 1: EVENT-ANCHORED DEALER MICROSTRUCTURE (NEXT MONTHLY OPEX)
            ===================================================================== */}
-        {c1 && (
+        {(c1 || m1) && (
           <section className="rounded-xl border border-cyan-500/40 bg-[#111827] p-5 space-y-4 shadow-xl">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
               <div>
                 <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold">
-                  &bull; Event-Anchored Dealer Microstructure (Next Weekly &amp; Monthly OPEX)
+                  Module 1 &bull; Event-Anchored Dealer Microstructure (Next Weekly &amp; Monthly OPEX)
                 </span>
                 <h2 className="text-base font-bold text-white mt-0.5">
                   ${selectedTicker} Dealer <MetricTip term="DEALER GEX">GEX</MetricTip>, <MetricTip term="VGEX">vGEX</MetricTip>,{" "}
@@ -450,17 +432,38 @@ export default function OptionsLabPage() {
                   <MetricTip term="BREEDEN-LITZENBERGER">Breeden-Litzenberger OPEX Density</MetricTip>
                 </h2>
               </div>
-              <span
-                className={`px-3 py-1 rounded-full border text-xs font-mono font-bold ${c1.opex_pin_flag === "HIGH_PINNING_AND_POST_OPEX_UNPIN_RISK"
-                  ? "bg-rose-950/80 border-rose-500/60 text-rose-300"
-                  : c1.opex_pin_flag === "ELEVATED_OPEX_GRAVITY"
-                    ? "bg-amber-950/80 border-amber-500/60 text-amber-300"
-                    : "bg-slate-900 border-slate-700 text-cyan-300"
-                  }`}
-              >
-                {c1.opex_pin_flag?.replace(/_/g, " ")}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {c1 && (
+                  <span
+                    className={`px-3 py-1 rounded-full border text-xs font-mono font-bold ${c1.opex_pin_flag === "HIGH_PINNING_AND_POST_OPEX_UNPIN_RISK"
+                      ? "bg-rose-950/80 border-rose-500/60 text-rose-300"
+                      : c1.opex_pin_flag === "ELEVATED_OPEX_GRAVITY"
+                        ? "bg-amber-950/80 border-amber-500/60 text-amber-300"
+                        : "bg-slate-900 border-slate-700 text-cyan-300"
+                      }`}
+                  >
+                    {c1.opex_pin_flag?.replace(/_/g, " ")}
+                  </span>
+                )}
+                {m1?.gamma_regime_classification && (
+                  <span className="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-xs font-mono text-slate-300">
+                    {m1.gamma_regime_classification}
+                  </span>
+                )}
+                {m1 && (
+                  <span
+                    className={`px-3 py-1 rounded-full border text-xs font-mono font-semibold ${statusBadgeStyle(
+                      m1.signal_status
+                    )}`}
+                  >
+                    {statusLabelText(m1.signal_status)}
+                  </span>
+                )}
+              </div>
             </div>
+
+            {c1 && (
+              <>
 
             {/* 6 Clock 1 KPI Cards (Single Horizontal Row on Desktop w/ Minimal Gap & Padding) */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-1.5 font-mono text-xs">
@@ -953,27 +956,200 @@ export default function OptionsLabPage() {
                 </>
               );
             })()}
+              </>
+            )}
+
+            {/* MERGED FROM LIVE OPTION CHAIN GREEKS: Non-Duplicate Telemetry, Strike Roles & Verdict */}
+            {m1 && (
+              <div className="space-y-3 pt-2 border-t border-slate-800/80">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 font-mono text-xs">
+                  <div className="rounded-lg border border-slate-800 bg-[#090e18] p-2.5 flex items-center justify-between">
+                    <span className="text-slate-400">Wall Corridor Position</span>
+                    <span className="text-sm font-bold text-white">{m1.wall_corridor_pos_pct}%</span>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#090e18] p-2.5 flex items-center justify-between">
+                    <span className="text-slate-400">
+                      <MetricTip term="0DTE HEAT">Near-Term 0DTE Heat</MetricTip>
+                    </span>
+                    <span className="text-sm font-bold text-amber-300">{m1.near_term_0dte_heat_pct}% of Vol</span>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-[#090e18] p-2.5 flex items-center justify-between gap-2">
+                    <span className="text-slate-400 shrink-0">KSPY Overlay Regime</span>
+                    <span className="text-xs font-bold text-cyan-300 truncate">{m1.kspy_overlay_regime}</span>
+                  </div>
+                </div>
+
+                {(m1.top_strike_Ladder || []).length > 0 && (
+                  <div className="overflow-x-auto border border-slate-800 rounded-lg bg-[#090e18]">
+                    <table className="w-full text-left text-xs font-mono">
+                      <thead className="bg-slate-900 text-slate-400 border-b border-slate-800">
+                        <tr>
+                          <th className="py-2 px-3">Option Strike</th>
+                          <th className="py-2 px-3">Net Dealer GEX ($Bn / 1%)</th>
+                          <th className="py-2 px-3">Microstructure Role</th>
+                          <th className="py-2 px-3">Dynamic Overlay Regime</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {(m1.top_strike_Ladder || []).map((row: any, i: number) => (
+                          <tr key={i} className="hover:bg-slate-800/40">
+                            <td className="py-2 px-3 font-bold text-white">${row.strike}</td>
+                            <td
+                              className={`py-2 px-3 font-semibold ${row.net_gex_bn >= 0 ? "text-emerald-400" : "text-rose-400"
+                                }`}
+                            >
+                              {row.net_gex_bn >= 0 ? "+" : ""}
+                              {row.net_gex_bn}B
+                            </td>
+                            <td className="py-2 px-3 text-cyan-300">{row.role}</td>
+                            <td className="py-2 px-3 text-slate-300">{m1.kspy_overlay_regime}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                <div className="rounded-lg border border-slate-700 bg-slate-900/90 p-3.5 space-y-2">
+                  <div className="text-xs font-bold text-white">
+                    ► Plain-English Verdict ({m1.kspy_overlay_regime}):
+                  </div>
+                  <p className="text-xs text-slate-200 leading-relaxed font-sans">
+                    {m1.plain_english_verdict}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800 text-xs font-mono">
+                    <span className="text-cyan-300">
+                      🔗 Model Complement: {m1.model_complement_and_next_step}
+                    </span>
+                    <Link
+                      href={`/stock-analysis?ticker=${m1.ticker}`}
+                      className="text-amber-400 hover:text-amber-300 font-semibold"
+                    >
+                      &rarr; Open ${m1.ticker} Forensic Dossier
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* MERGED FROM INSTITUTIONAL MACRO-TRADER SYNTHESIS: 4 Non-Duplicate Synthesis Barometers */}
+            {(m2 || m3 || m4 || m5) && (
+              <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-amber-400 font-bold">
+                    Cross-Asset Synthesis Barometers (Regime Transmission &amp; Tail Risk)
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-400">
+                    Cross-Asset Signal Arbitrage &bull; Multi-Manager Positioning
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 font-mono text-xs">
+                  <div className="rounded-lg border border-slate-800 bg-[#090e18] p-3 space-y-1.5 flex flex-col justify-between">
+                    <div>
+                      <div className="text-slate-400 text-xs">
+                        <MetricTip term="DISPERSION">Pod-Shop Dispersion</MetricTip>
+                      </div>
+                      <div className="text-sm font-bold text-cyan-300 mt-0.5">
+                        {m2?.implied_sector_corr_pct}% <span className="text-xs font-normal text-slate-400">({m2?.corr_1y_percentile}th pct)</span>
+                      </div>
+                      <div className={`mt-1.5 px-2 py-0.5 rounded border text-[11px] font-semibold inline-block ${(m2?.corr_1y_percentile || 50) <= 18 ? "bg-rose-950/60 border-rose-500/40 text-rose-300" :
+                        (m2?.corr_1y_percentile || 50) >= 82 ? "bg-emerald-950/60 border-emerald-500/40 text-emerald-300" :
+                          "bg-slate-800 border-slate-700 text-slate-300"
+                        }`}>
+                        {(m2?.corr_1y_percentile || 50) <= 18 ? "DE-GROSSING RISK" : (m2?.corr_1y_percentile || 50) >= 82 ? "WASHOUT RALLY" : "BALANCED DISPERSION"}
+                      </div>
+                    </div>
+                    <p className="text-slate-300 font-sans text-xs leading-relaxed pt-1 border-t border-slate-800/80">
+                      11-Sector Sharpe dispersion is {m2?.sector_sharpe_dispersion}. Multi-manager funds are levered long/short.
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-800 bg-[#090e18] p-3 space-y-1.5 flex flex-col justify-between">
+                    <div>
+                      <div className="text-slate-400 text-xs">
+                        <MetricTip term="MOVE INDEX">Volatility Co-Signer</MetricTip>
+                      </div>
+                      <div className="text-sm font-bold text-amber-300 mt-0.5">
+                        MOVE {m3?.move_index} <span className="text-xs font-normal text-slate-400">vs VIX {m3?.vix_index}</span>
+                      </div>
+                      <div className={`mt-1.5 px-2 py-0.5 rounded border text-[11px] font-semibold inline-block ${statusBadgeStyle(m3?.signal_status)}`}>
+                        {m3?.signal_status === "ACTIONABLE_BULLISH" ? "BULLISH CO-SIGNER" :
+                          m3?.signal_status === "ACTIONABLE_BEARISH" ? "RATE AIR-POCKET" : "CO-MOVING REGIME"}
+                      </div>
+                    </div>
+                    <p className="text-slate-300 font-sans text-xs leading-relaxed pt-1 border-t border-slate-800/80">
+                      Z-spread: {m3?.move_minus_vix_z_spread >= 0 ? "+" : ""}{m3?.move_minus_vix_z_spread}σ. Subdued bond vol confirms equity dip buying.
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-800 bg-[#090e18] p-3 space-y-1.5 flex flex-col justify-between">
+                    <div>
+                      <div className="text-slate-400 text-xs">
+                        <MetricTip term="25D SKEW">SKEW / VIX Tail Crash</MetricTip>
+                      </div>
+                      <div className="text-sm font-bold text-rose-300 mt-0.5">
+                        {m4?.skew_to_vix_ratio || 7.8}x <span className="text-xs font-normal text-slate-400">({m4?.skew_to_vix_percentile || 65}th pct)</span>
+                      </div>
+                      <div className={`mt-1.5 px-2 py-0.5 rounded border text-[11px] font-semibold inline-block ${(m4?.skew_to_vix_ratio || 0) >= 8.5 ? "bg-rose-950/60 border-rose-500/40 text-rose-300" :
+                        (m4?.cboe_skew_index || 140) <= 125 ? "bg-amber-950/60 border-amber-500/40 text-amber-300" :
+                          "bg-slate-800 border-slate-700 text-slate-300"
+                        }`}>
+                        {(m4?.skew_to_vix_ratio || 0) >= 8.5 ? "TAIL CRASH ASYMMETRY" : (m4?.cboe_skew_index || 140) <= 125 ? "COMPLACENT UNHEDGED" : "NORMAL TAIL SKEW"}
+                      </div>
+                    </div>
+                    <p className="text-slate-300 font-sans text-xs leading-relaxed pt-1 border-t border-slate-800/80">
+                      CBOE SKEW: {m4?.cboe_skew_index}. Measures extreme OTM crash puts relative to ATM headline vol.
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-800 bg-[#090e18] p-3 space-y-1.5 flex flex-col justify-between">
+                    <div>
+                      <div className="text-slate-400 text-xs">Inverse ETF Capitulation</div>
+                      <div className="text-sm font-bold text-emerald-300 mt-0.5">
+                        {m5?.inverse_etf_vol_share_pct}% <span className="text-xs font-normal text-slate-400">Inverse Vol</span>
+                      </div>
+                      <div className={`mt-1.5 px-2 py-0.5 rounded border text-[11px] font-semibold inline-block ${(m5?.inverse_etf_vol_share_pct || 0) >= 48 ? "bg-emerald-950/60 border-emerald-500/40 text-emerald-300" :
+                        (m5?.inverse_etf_vol_share_pct || 0) <= 19 ? "bg-rose-950/60 border-rose-500/40 text-rose-300" :
+                          "bg-slate-800 border-slate-700 text-slate-300"
+                        }`}>
+                        {(m5?.inverse_etf_vol_share_pct || 0) >= 48 ? "CAPITULATION WASHOUT" :
+                          (m5?.inverse_etf_vol_share_pct || 0) <= 19 ? "LEVERAGED LONG EUPHORIA" : "NEUTRAL BAND"}
+                      </div>
+                    </div>
+                    <p className="text-slate-300 font-sans text-xs leading-relaxed pt-1 border-t border-slate-800/80">
+                      Retail short ETF share (SQQQ+SOXS+SPXS). &gt;48% signals a washout; &lt;19% warns of retail euphoria.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
         )}
 
         {/* =====================================================================
-            PANEL 2 — CLOCK 2: MACRO-VOL SURFACE (4w STRESS & 13w-16w PEAK-VRP)
+            MODULE 2 — CLOCK 2: MACRO-VOL SURFACE (4w STRESS & 13w-16w PEAK-VRP)
            ===================================================================== */}
-        {c2 && (
+        {(c2 || m3 || m4) && (
           <section className="rounded-xl border border-purple-500/30 bg-[#111827] p-5 space-y-4 shadow-xl">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
               <div>
                 <span className="text-xs font-mono uppercase tracking-wider text-purple-300 font-bold">
-                  Clock 2 &bull; Macro-Vol Surface &amp; Empirical Peak-VRP Window
+                  Module 2 &bull; Clock 2: Macro-Vol Surface &amp; Empirical Peak-VRP Window
                 </span>
                 <h2 className="text-base font-bold text-white mt-0.5">
-                  4w Volatility Stress Regime &amp; <MetricTip term="PEAK-VRP 13W-16W">13w–16w Peak-VRP Return Cones</MetricTip>
+                  4w Volatility Stress Regime, Cross-Asset Co-Signers &amp;{" "}
+                  <MetricTip term="PEAK-VRP 13W-16W">13w–16w Peak-VRP Return Cones</MetricTip>
                 </h2>
               </div>
-              <span className="px-3 py-1 rounded-full border border-purple-500/40 bg-purple-950/60 text-purple-200 text-xs font-mono font-bold">
-                4w Regime: {w4?.regime_4w?.replace(/_/g, " ")}
-              </span>
+              {c2 && (
+                <span className="px-3 py-1 rounded-full border border-purple-500/40 bg-purple-950/60 text-purple-200 text-xs font-mono font-bold">
+                  4w Regime: {w4?.regime_4w?.replace(/_/g, " ")}
+                </span>
+              )}
             </div>
+
+            {c2 && (
+              <>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* 4w Stress Card */}
@@ -1132,11 +1308,162 @@ export default function OptionsLabPage() {
                 </div>
               </div>
             )}
+              </>
+            )}
+
+            {/* MERGED FROM MODULES 3 & 4: Cross-Asset Volatility Co-Signer & Tail Crash Asymmetry */}
+            {(m3 || m4) && (
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 pt-2 border-t border-slate-800/80">
+                {/* Merged 3Fourteen Cross-Asset Volatility Co-Signer (^MOVE vs ^VIX & ^VVIX) */}
+                {m3 && (
+                  <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3 flex flex-col justify-between">
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                        <div>
+                          <span className="text-[11px] font-mono text-cyan-400 uppercase block">
+                            3Fourteen Cross-Asset Volatility Co-Signer
+                          </span>
+                          <h3 className="text-xs font-bold text-white mt-0.5">
+                            Treasury Bond Vol (<MetricTip term="MOVE INDEX">^MOVE</MetricTip>) vs. Equity Vol (^VIX &amp; ^VVIX)
+                          </h3>
+                        </div>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full border text-xs font-mono font-semibold ${statusBadgeStyle(
+                            m3.signal_status
+                          )}`}
+                        >
+                          {statusLabelText(m3.signal_status)}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs">
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                          <div className="text-[10px] text-slate-400">
+                            <MetricTip term="MOVE INDEX">^MOVE (Bond Vol)</MetricTip>
+                          </div>
+                          <div className="text-sm font-bold text-amber-300 mt-0.5">
+                            {m3.move_index}{" "}
+                            <span className="text-[10px] text-slate-400">({m3.move_1y_pct}th pct)</span>
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                          <div className="text-[10px] text-slate-400">^VIX (Equity Vol)</div>
+                          <div className="text-sm font-bold text-cyan-300 mt-0.5">
+                            {m3.vix_index}{" "}
+                            <span className="text-[10px] text-slate-400">({m3.vix_1y_pct}th pct)</span>
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                          <div className="text-[10px] text-slate-400">MOVE - VIX Z-Diff</div>
+                          <div className="text-sm font-bold text-white mt-0.5">
+                            {m3.move_minus_vix_z_spread >= 0 ? "+" : ""}
+                            {m3.move_minus_vix_z_spread}σ
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                          <div className="text-[10px] text-slate-400">VVIX / VIX Ratio</div>
+                          <div className="text-sm font-bold text-emerald-300 mt-0.5">
+                            {m3.vvix_to_vix_ratio}x
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-xs font-mono space-y-1">
+                        <div className="text-[11px] text-slate-400">Active Co-Signer Regime State:</div>
+                        <div className="text-amber-300 font-bold">{m3.cosigner_state}</div>
+                        <div className="text-slate-400 text-[11px] font-sans leading-relaxed">
+                          Rule: Equity scares (^VIX &gt; 55th pct) while Bond Vol stays calm (^MOVE &lt; 32nd pct) trigger a high-conviction equity buy. Rising ^MOVE (&gt;72nd pct) while ^VIX is low warns of an impending rate-led equity air-pocket.
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-slate-700 bg-slate-900/90 p-3 space-y-1">
+                      <div className="text-xs font-bold text-white">► Plain-English Verdict:</div>
+                      <p className="text-xs text-slate-200 leading-relaxed font-sans">
+                        {m3.plain_english_verdict}
+                      </p>
+                      <div className="text-xs font-mono text-cyan-300 pt-1 border-t border-slate-800">
+                        🔗 Where to Look Next: {m3.model_complement_and_next_step}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Merged Tail Crash Asymmetry (SKEW / VIX) & Term-Structure Carry State */}
+                {m4 && (
+                  <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3 flex flex-col justify-between">
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                        <div>
+                          <span className="text-[11px] font-mono text-purple-300 uppercase block">
+                            Tail Crash Asymmetry &amp; Term-Structure Carry
+                          </span>
+                          <h3 className="text-xs font-bold text-white mt-0.5">
+                            <MetricTip term="25D SKEW">CBOE SKEW / VIX Ratio</MetricTip>, 25Δ Put Skew &amp; VIX Curve Anchors
+                          </h3>
+                        </div>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full border text-xs font-mono font-semibold ${statusBadgeStyle(
+                            m4.signal_status
+                          )}`}
+                        >
+                          {statusLabelText(m4.signal_status)}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono text-xs">
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                          <div className="text-[10px] text-slate-400">9D / 30D / 3M VIX</div>
+                          <div className="text-xs font-bold text-white mt-0.5">
+                            {m4.vix9d} / {m4.vix_spot} / {m4.vix3m}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                          <div className="text-[10px] text-slate-400">
+                            <MetricTip term="25D SKEW">SKEW / VIX Ratio</MetricTip>
+                          </div>
+                          <div className="text-sm font-bold text-amber-300 mt-0.5">
+                            {m4.skew_to_vix_ratio || 7.8}x{" "}
+                            <span className="text-[10px] text-slate-400">({m4.skew_to_vix_percentile || 65}th)</span>
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                          <div className="text-[10px] text-slate-400">
+                            <MetricTip term="25D SKEW">CBOE SKEW &amp; 25Δ Put</MetricTip>
+                          </div>
+                          <div className="text-xs font-bold text-rose-300 mt-0.5">
+                            {m4.cboe_skew_index} &bull; +{m4.skew_25d_pct}%
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-xs font-mono space-y-1">
+                        <div className="text-[11px] text-slate-400">Term-Structure &amp; Carry State:</div>
+                        <div className="text-cyan-300 font-bold">{m4.term_structure_state}</div>
+                        <div className="text-slate-400 text-[11px] font-sans leading-relaxed">
+                          High SKEW/VIX (&gt;8.5x) while front VIX stays compressed signals quiet institutional tail-crash hedging under a calm surface.
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-slate-700 bg-slate-900/90 p-3 space-y-1">
+                      <div className="text-xs font-bold text-white">► Plain-English Verdict:</div>
+                      <p className="text-xs text-slate-200 leading-relaxed font-sans">
+                        {m4.plain_english_verdict}
+                      </p>
+                      <div className="text-xs font-mono text-cyan-300 pt-1 border-t border-slate-800">
+                        🔗 Where to Look Next: {m4.model_complement_and_next_step}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </section>
         )}
 
         {/* ========================================================================= */}
-        {/* CEM KARSAN / NOEL SMITH OPEX CYCLE TRACKER & 3-REGIME SIGNAL MATRIX */}
+        {/* MODULE 3: CEM KARSAN / NOEL SMITH OPEX CYCLE TRACKER & 3-REGIME MATRIX    */}
         {/* ========================================================================= */}
         <section className="rounded-xl border border-cyan-800/60 bg-gradient-to-r from-[#0a1224] via-[#0f1b33] to-[#0c1527] p-5 shadow-2xl space-y-4">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between border-b border-slate-700/60 pb-3 gap-2">
@@ -1144,7 +1471,7 @@ export default function OptionsLabPage() {
               <ShieldCheck className="h-5 w-5 text-cyan-400 shrink-0" />
               <div>
                 <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold block">
-                  OPTIONS HYDRAULIC VALVE SYSTEM &bull; CEM KARSAN &amp; NOEL SMITH ENGINE
+                  Module 3 &bull; Options Hydraulic Valve System (Cem Karsan &amp; Noel Smith Engine)
                 </span>
                 <h2 className="text-base font-black text-white font-mono">
                   OpEx Cycle Phase: {opexCal.phase_label || "Pre-OpEx Structural Pin (Valves Closed)"}
@@ -1327,286 +1654,16 @@ export default function OptionsLabPage() {
         </section>
 
         {/* =====================================================================
-            INSTITUTIONAL MACRO-TRADER VOLATILITY COCKPIT (THE 5 CORE BAROMETERS)
-           ===================================================================== */}
-        <section className="rounded-xl border border-slate-800 bg-[#111827] p-4 md:p-5 space-y-4 shadow-lg">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono uppercase tracking-wider text-amber-400">
-                  Institutional Macro-Trader Synthesis
-                </span>
-                <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono">
-                  5 Core Volatility &amp; Microstructure Barometers
-                </span>
-              </div>
-              <h2 className="text-base font-bold text-white mt-1">
-                Institutional Macro-Trader Framework Matrix (Regime Transmission &amp; Tail Risk)
-              </h2>
-            </div>
-            <div className="text-xs font-mono text-slate-400">
-              Cross-Asset Signal Arbitrage &bull; Multi-Manager Positioning
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 font-mono text-xs">
-            {/* Barometer 1: Dealer Gamma Modulator */}
-            <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-2 flex flex-col justify-between">
-              <div>
-                <div className="text-slate-400 text-xs">
-                  <MetricTip term="DEALER GAMMA">1. Dealer Gamma (GEX)</MetricTip>
-                </div>
-                <div className="text-sm font-bold text-white mt-0.5">
-                  {m1?.net_gex_bn >= 0 ? "+" : ""}{m1?.net_gex_bn}B <span className="text-xs font-normal text-slate-400">/ 1%</span>
-                </div>
-                <div className={`mt-1.5 px-2 py-0.5 rounded border text-xs font-semibold inline-block ${m1?.net_gex_bn >= 0 ? "bg-emerald-950/60 border-emerald-500/40 text-emerald-300" : "bg-rose-950/60 border-rose-500/40 text-rose-300"
-                  }`}>
-                  {m1?.net_gex_bn >= 0 ? "VOL CUSHION" : "VOL ACCELERATOR"}
-                </div>
-              </div>
-              <p className="text-slate-300 font-sans text-xs leading-relaxed pt-1 border-t border-slate-800/80">
-                {m1?.net_gex_bn >= 0
-                  ? "Dealers mechanically buy dips and sell rallies, dampening macro quad volatility."
-                  : "Dealers are short gamma and must sell futures as market drops, accelerating air pockets."}
-              </p>
-            </div>
-
-            {/* Barometer 2: Pod-Shop Dispersion */}
-            <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-2 flex flex-col justify-between">
-              <div>
-                <div className="text-slate-400 text-xs">
-                  <MetricTip term="DISPERSION">2. Pod-Shop Dispersion</MetricTip>
-                </div>
-                <div className="text-sm font-bold text-cyan-300 mt-0.5">
-                  {m2?.implied_sector_corr_pct}% <span className="text-xs font-normal text-slate-400">({m2?.corr_1y_percentile}th pct)</span>
-                </div>
-                <div className={`mt-1.5 px-2 py-0.5 rounded border text-xs font-semibold inline-block ${(m2?.corr_1y_percentile || 50) <= 18 ? "bg-rose-950/60 border-rose-500/40 text-rose-300" :
-                  (m2?.corr_1y_percentile || 50) >= 82 ? "bg-emerald-950/60 border-emerald-500/40 text-emerald-300" :
-                    "bg-slate-800 border-slate-700 text-slate-300"
-                  }`}>
-                  {(m2?.corr_1y_percentile || 50) <= 18 ? "DE-GROSSING RISK" : (m2?.corr_1y_percentile || 50) >= 82 ? "WASHOUT RALLY" : "BALANCED DISPERSION"}
-                </div>
-              </div>
-              <p className="text-slate-300 font-sans text-xs leading-relaxed pt-1 border-t border-slate-800/80">
-                11-Sector Sharpe dispersion is {m2?.sector_sharpe_dispersion}. Multi-manager funds are levered long/short.
-              </p>
-            </div>
-
-            {/* Barometer 3: 3Fourteen Co-Signer */}
-            <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-2 flex flex-col justify-between">
-              <div>
-                <div className="text-slate-400 text-xs">
-                  <MetricTip term="MOVE INDEX">3. Volatility Co-Signer</MetricTip>
-                </div>
-                <div className="text-sm font-bold text-amber-300 mt-0.5">
-                  MOVE {m3?.move_index} <span className="text-xs font-normal text-slate-400">vs VIX {m3?.vix_index}</span>
-                </div>
-                <div className={`mt-1.5 px-2 py-0.5 rounded border text-xs font-semibold inline-block ${statusBadgeStyle(m3?.signal_status)
-                  }`}>
-                  {m3?.signal_status === "ACTIONABLE_BULLISH" ? "BULLISH CO-SIGNER" :
-                    m3?.signal_status === "ACTIONABLE_BEARISH" ? "RATE AIR-POCKET" : "CO-MOVING REGIME"}
-                </div>
-              </div>
-              <p className="text-slate-300 font-sans text-xs leading-relaxed pt-1 border-t border-slate-800/80">
-                Z-spread: {m3?.move_minus_vix_z_spread >= 0 ? "+" : ""}{m3?.move_minus_vix_z_spread}σ. Subdued bond vol confirms equity dip buying.
-              </p>
-            </div>
-
-            {/* Barometer 4: SKEW / VIX Tail Risk */}
-            <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-2 flex flex-col justify-between">
-              <div>
-                <div className="text-slate-400 text-xs">
-                  <MetricTip term="25D SKEW">4. SKEW / VIX Tail Crash</MetricTip>
-                </div>
-                <div className="text-sm font-bold text-rose-300 mt-0.5">
-                  {m4?.skew_to_vix_ratio || 7.8}x <span className="text-xs font-normal text-slate-400">({m4?.skew_to_vix_percentile || 65}th pct)</span>
-                </div>
-                <div className={`mt-1.5 px-2 py-0.5 rounded border text-xs font-semibold inline-block ${(m4?.skew_to_vix_ratio || 0) >= 8.5 ? "bg-rose-950/60 border-rose-500/40 text-rose-300" :
-                  (m4?.cboe_skew_index || 140) <= 125 ? "bg-amber-950/60 border-amber-500/40 text-amber-300" :
-                    "bg-slate-800 border-slate-700 text-slate-300"
-                  }`}>
-                  {(m4?.skew_to_vix_ratio || 0) >= 8.5 ? "TAIL CRASH ASYMMETRY" : (m4?.cboe_skew_index || 140) <= 125 ? "COMPLACENT UNHEDGED" : "NORMAL TAIL SKEW"}
-                </div>
-              </div>
-              <p className="text-slate-300 font-sans text-xs leading-relaxed pt-1 border-t border-slate-800/80">
-                CBOE SKEW: {m4?.cboe_skew_index}. Measures extreme OTM crash puts relative to ATM headline vol.
-              </p>
-            </div>
-
-            {/* Barometer 5: Leveraged Inverse ETF Share */}
-            <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-2 flex flex-col justify-between">
-              <div>
-                <div className="text-slate-400 text-xs">5. Inverse ETF Capitulation</div>
-                <div className="text-sm font-bold text-emerald-300 mt-0.5">
-                  {m5?.inverse_etf_vol_share_pct}% <span className="text-xs font-normal text-slate-400">Inverse Vol</span>
-                </div>
-                <div className={`mt-1.5 px-2 py-0.5 rounded border text-xs font-semibold inline-block ${(m5?.inverse_etf_vol_share_pct || 0) >= 48 ? "bg-emerald-950/60 border-emerald-500/40 text-emerald-300" :
-                  (m5?.inverse_etf_vol_share_pct || 0) <= 19 ? "bg-rose-950/60 border-rose-500/40 text-rose-300" :
-                    "bg-slate-800 border-slate-700 text-slate-300"
-                  }`}>
-                  {(m5?.inverse_etf_vol_share_pct || 0) >= 48 ? "CAPITULATION WASHOUT" :
-                    (m5?.inverse_etf_vol_share_pct || 0) <= 19 ? "LEVERAGED LONG EUPHORIA" : "NEUTRAL BAND"}
-                </div>
-              </div>
-              <p className="text-slate-300 font-sans text-xs leading-relaxed pt-1 border-t border-slate-800/80">
-                Retail short ETF share (SQQQ+SOXS+SPXS). &gt;48% signals a washout; &lt;19% warns of retail euphoria.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* =====================================================================
-            MODULE 1: DEALER GAMMA EXPOSURE (GEX), VANNA/CHARM & KSPY COLLAR ROUTER
-           ===================================================================== */}
-        <section className="rounded-xl border border-slate-800 bg-[#111827] p-4 md:p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono text-cyan-400 uppercase">
-                  Module 1 &bull; Live Option Chain Greeks (${m1?.ticker || selectedTicker})
-                </span>
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-xs font-mono text-slate-300">
-                  Regime: {m1?.gamma_regime_classification || "POSITIVE_GAMMA_PIN"}
-                </span>
-              </div>
-              <h2 className="text-base font-bold text-white mt-0.5">
-                Dealer Net Gamma (<MetricTip term="DEALER GEX">GEX</MetricTip>),{" "}
-                <MetricTip term="0DTE HEAT">0DTE Heat</MetricTip>,{" "}
-                <MetricTip term="VANNA">Vanna</MetricTip>/<MetricTip term="CHARM">Charm</MetricTip> &amp; KSPY Collar Router
-              </h2>
-            </div>
-            {m1 && (
-              <span
-                className={`px-3 py-1 rounded-full border text-xs font-mono font-semibold ${statusBadgeStyle(
-                  m1.signal_status
-                )}`}
-              >
-                {statusLabelText(m1.signal_status)}
-              </span>
-            )}
-          </div>
-
-          {m1 && (
-            <>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 font-mono text-xs">
-                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                  <div className="text-slate-400">
-                    Live Spot / <MetricTip term="GAMMA FLIP">Flip</MetricTip>
-                  </div>
-                  <div className="text-sm font-bold text-white mt-1">
-                    ${m1.spot_price} /{" "}
-                    <span className="text-amber-300">${m1.gamma_flip_price}</span>
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                  <div className="text-slate-400">
-                    <MetricTip term="DEALER GEX">Net Dealer GEX</MetricTip>
-                  </div>
-                  <div
-                    className={`text-sm font-bold mt-1 ${m1.net_gex_bn >= 0 ? "text-emerald-400" : "text-rose-400"
-                      }`}
-                  >
-                    {m1.net_gex_bn >= 0 ? "+" : ""}
-                    {m1.net_gex_bn}B / 1%
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                  <div className="text-slate-400">
-                    <MetricTip term="PUT WALL">Put Wall</MetricTip> &rarr; <MetricTip term="CALL WALL">Call Wall</MetricTip>
-                  </div>
-                  <div className="text-sm font-bold text-cyan-300 mt-1">
-                    ${m1.put_wall_strike} &rarr; ${m1.call_wall_strike}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                  <div className="text-slate-400">Wall Corridor Pos</div>
-                  <div className="text-sm font-bold text-white mt-1">
-                    {m1.wall_corridor_pos_pct}%
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                  <div className="text-slate-400">
-                    <MetricTip term="0DTE HEAT">Near-Term 0DTE Heat</MetricTip>
-                  </div>
-                  <div className="text-sm font-bold text-amber-300 mt-1">
-                    {m1.near_term_0dte_heat_pct}% of Vol
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                  <div className="text-slate-400">
-                    <MetricTip term="VANNA">Vanna</MetricTip> / <MetricTip term="CHARM">Charm Flow</MetricTip>
-                  </div>
-                  <div className="text-sm font-bold text-slate-200 mt-1">
-                    ${m1.vanna_notional_mn}M / ${m1.charm_notional_mn}M
-                  </div>
-                </div>
-              </div>
-
-              {/* Strike GEX Ladder */}
-              <div className="overflow-x-auto border border-slate-800 rounded-lg">
-                <table className="w-full text-left text-xs font-mono">
-                  <thead className="bg-slate-900 text-slate-400 border-b border-slate-800">
-                    <tr>
-                      <th className="py-2 px-3">Option Strike</th>
-                      <th className="py-2 px-3">Net Dealer GEX ($Bn / 1%)</th>
-                      <th className="py-2 px-3">Microstructure Role</th>
-                      <th className="py-2 px-3">Dynamic Overlay Regime</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60">
-                    {(m1.top_strike_Ladder || []).map((row: any, i: number) => (
-                      <tr key={i} className="hover:bg-slate-800/40">
-                        <td className="py-2 px-3 font-bold text-white">${row.strike}</td>
-                        <td
-                          className={`py-2 px-3 font-semibold ${row.net_gex_bn >= 0 ? "text-emerald-400" : "text-rose-400"
-                            }`}
-                        >
-                          {row.net_gex_bn >= 0 ? "+" : ""}
-                          {row.net_gex_bn}B
-                        </td>
-                        <td className="py-2 px-3 text-cyan-300">{row.role}</td>
-                        <td className="py-2 px-3 text-slate-300">{m1.kspy_overlay_regime}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Critical Plain-English Verdict & Complement Box */}
-              <div className="rounded-lg border border-slate-700 bg-slate-900/90 p-4 space-y-2">
-                <div className="text-xs font-bold text-white">
-                  ► Plain-English Verdict ({m1.kspy_overlay_regime}):
-                </div>
-                <p className="text-xs text-slate-200 leading-relaxed font-sans">
-                  {m1.plain_english_verdict}
-                </p>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800 text-xs font-mono">
-                  <span className="text-cyan-300">
-                    🔗 Model Complement: {m1.model_complement_and_next_step}
-                  </span>
-                  <Link
-                    href={`/stock-analysis?ticker=${m1.ticker}`}
-                    className="text-amber-400 hover:text-amber-300 font-semibold"
-                  >
-                    &rarr; Open ${m1.ticker} Forensic Dossier
-                  </Link>
-                </div>
-              </div>
-            </>
-          )}
-        </section>
-
-        {/* =====================================================================
-            MODULE 2 & MODULE 3 SIDE BY SIDE
+            MODULE 4 & MODULE 5 SIDE BY SIDE
            ===================================================================== */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* MODULE 2: IMPLIED CORRELATION & 11-SECTOR SHARPE DISPERSION */}
+          {/* MODULE 4: IMPLIED CORRELATION & 11-SECTOR SHARPE DISPERSION */}
           <section className="rounded-xl border border-slate-800 bg-[#111827] p-4 md:p-5 space-y-4 flex flex-col justify-between">
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                 <div>
                   <span className="text-xs font-mono text-cyan-400 uppercase">
-                    Module 2 &bull; 42 Macro Dispersion &amp; Pod-Shop Monitor
+                    Module 4 &bull; 42 Macro Dispersion &amp; Pod-Shop Monitor
                   </span>
                   <h2 className="text-base font-bold text-white mt-0.5">
                     Implied/Realized Sector Correlation &amp;{" "}
@@ -1705,190 +1762,6 @@ export default function OptionsLabPage() {
                 </p>
                 <div className="text-xs font-mono text-cyan-300 pt-1 border-t border-slate-800">
                   🔗 Where to Look Next: {m2.model_complement_and_next_step}
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* MODULE 3: CROSS-ASSET VOLATILITY CO-SIGNER (^MOVE vs ^VIX) */}
-          <section className="rounded-xl border border-slate-800 bg-[#111827] p-4 md:p-5 space-y-4 flex flex-col justify-between">
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                <div>
-                  <span className="text-xs font-mono text-cyan-400 uppercase">
-                    Module 3 &bull; 3Fourteen Cross-Asset Volatility Co-Signer
-                  </span>
-                  <h2 className="text-base font-bold text-white mt-0.5">
-                    Treasury Bond Vol (<MetricTip term="MOVE INDEX">^MOVE</MetricTip>) vs. Equity Vol (^VIX &amp; ^VVIX)
-                  </h2>
-                </div>
-                {m3 && (
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full border text-xs font-mono font-semibold ${statusBadgeStyle(
-                      m3.signal_status
-                    )}`}
-                  >
-                    {statusLabelText(m3.signal_status)}
-                  </span>
-                )}
-              </div>
-
-              {m3 && (
-                <>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-xs">
-                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                      <div className="text-slate-400">
-                        <MetricTip term="MOVE INDEX">^MOVE (Bond Vol)</MetricTip>
-                      </div>
-                      <div className="text-sm font-bold text-amber-300 mt-1">
-                        {m3.move_index}{" "}
-                        <span className="text-xs text-slate-400">
-                          ({m3.move_1y_pct}th pct)
-                        </span>
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                      <div className="text-slate-400">^VIX (Equity Vol)</div>
-                      <div className="text-sm font-bold text-cyan-300 mt-1">
-                        {m3.vix_index}{" "}
-                        <span className="text-xs text-slate-400">
-                          ({m3.vix_1y_pct}th pct)
-                        </span>
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                      <div className="text-slate-400">MOVE - VIX Z-Diff</div>
-                      <div className="text-sm font-bold text-white mt-1">
-                        {m3.move_minus_vix_z_spread >= 0 ? "+" : ""}
-                        {m3.move_minus_vix_z_spread}σ
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                      <div className="text-slate-400">VVIX / VIX Ratio</div>
-                      <div className="text-sm font-bold text-emerald-300 mt-1">
-                        {m3.vvix_to_vix_ratio}x
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-xs font-mono space-y-1.5">
-                    <div className="text-slate-400">Active Co-Signer Regime State:</div>
-                    <div className="text-amber-300 font-bold">{m3.cosigner_state}</div>
-                    <div className="text-slate-400 text-xs font-sans leading-relaxed">
-                      Rule: Equity scares (^VIX &gt; 55th pct) while Bond Vol stays calm (^MOVE &lt; 32nd pct) trigger a high-conviction equity buy. Rising ^MOVE (&gt;72nd pct) while ^VIX is low warns of an impending rate-led equity air-pocket.
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-
-            {m3 && (
-              <div className="rounded-lg border border-slate-700 bg-slate-900/90 p-3.5 space-y-1.5">
-                <div className="text-xs font-bold text-white">► Plain-English Verdict:</div>
-                <p className="text-xs text-slate-200 leading-relaxed font-sans">
-                  {m3.plain_english_verdict}
-                </p>
-                <div className="text-xs font-mono text-cyan-300 pt-1 border-t border-slate-800">
-                  🔗 Where to Look Next: {m3.model_complement_and_next_step}
-                </div>
-              </div>
-            )}
-          </section>
-        </div>
-
-        {/* =====================================================================
-            MODULE 4 & MODULE 5 SIDE BY SIDE
-           ===================================================================== */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* MODULE 4: VIX TERM-STRUCTURE (VIX9D / VIX / VIX3M), SKEW & VRP */}
-          <section className="rounded-xl border border-slate-800 bg-[#111827] p-4 md:p-5 space-y-4 flex flex-col justify-between">
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                <div>
-                  <span className="text-xs font-mono text-cyan-400 uppercase">
-                    Module 4 &bull; Term Structure, SKEW/VIX Ratio &amp; VRP Carry
-                  </span>
-                  <h2 className="text-base font-bold text-white mt-0.5">
-                    VIX Curve (^VIX9D / ^VIX / ^VIX3M), Tail Risk &amp;{" "}
-                    <MetricTip term="VRP">VRP</MetricTip>
-                  </h2>
-                </div>
-                {m4 && (
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full border text-xs font-mono font-semibold ${statusBadgeStyle(
-                      m4.signal_status
-                    )}`}
-                  >
-                    {statusLabelText(m4.signal_status)}
-                  </span>
-                )}
-              </div>
-
-              {m4 && (
-                <>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-xs">
-                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                      <div className="text-slate-400">9D / 30D / 3M VIX</div>
-                      <div className="text-xs font-bold text-white mt-1">
-                        {m4.vix9d} / {m4.vix_spot} / {m4.vix3m}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                      <div className="text-slate-400">
-                        <MetricTip term="TERM STRUCTURE CONTANGO">VIX / VIX3M Ratio</MetricTip>
-                      </div>
-                      <div
-                        className={`text-sm font-bold mt-1 ${m4.vix_to_vix3m_ratio >= 1.0 ? "text-rose-400" : "text-emerald-400"
-                          }`}
-                      >
-                        {m4.vix_to_vix3m_ratio}x
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                      <div className="text-slate-400">
-                        <MetricTip term="VRP">VRP (IV30 - RV21)</MetricTip>
-                      </div>
-                      <div className="text-sm font-bold text-cyan-300 mt-1">
-                        {m4.vrp_spread_pts >= 0 ? "+" : ""}
-                        {m4.vrp_spread_pts} pts
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-                      <div className="text-slate-400">
-                        <MetricTip term="25D SKEW">SKEW / VIX Ratio</MetricTip>
-                      </div>
-                      <div className="text-sm font-bold text-amber-300 mt-1">
-                        {m4.skew_to_vix_ratio || 7.8}x
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
-                    <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                      <div className="text-slate-400">Term-Structure &amp; Carry State:</div>
-                      <div className="text-cyan-300 font-bold mt-0.5">{m4.term_structure_state}</div>
-                    </div>
-                    <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                      <div className="text-slate-400">
-                        <MetricTip term="25D SKEW">CBOE SKEW &amp; 25Δ Skew:</MetricTip>
-                      </div>
-                      <div className="text-amber-300 font-bold mt-0.5">
-                        SKEW: {m4.cboe_skew_index} &bull; 25Δ Put Skew: +{m4.skew_25d_pct}%
-                      </div>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-
-            {m4 && (
-              <div className="rounded-lg border border-slate-700 bg-slate-900/90 p-3.5 space-y-1.5">
-                <div className="text-xs font-bold text-white">► Plain-English Verdict:</div>
-                <p className="text-xs text-slate-200 leading-relaxed font-sans">
-                  {m4.plain_english_verdict}
-                </p>
-                <div className="text-xs font-mono text-cyan-300 pt-1 border-t border-slate-800">
-                  🔗 Where to Look Next: {m4.model_complement_and_next_step}
                 </div>
               </div>
             )}
@@ -1996,7 +1869,7 @@ export default function OptionsLabPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
             <div>
               <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold">
-                Systematic Alpha • QuantConnect VRP Harvesting &amp; Hummingbot Gamma Squeezes
+                Module 6 &bull; Systematic Alpha: QuantConnect VRP Harvesting &amp; Hummingbot Gamma Squeezes
               </span>
               <h2 className="text-base font-bold text-white mt-0.5">
                 Volatility Risk Premium (IV30 &minus; RV21) &amp; Dealer Short-Gamma Acceleration
