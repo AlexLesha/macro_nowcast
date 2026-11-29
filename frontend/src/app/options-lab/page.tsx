@@ -303,10 +303,10 @@ export default function OptionsLabPage() {
                 {dualClock?.source_status && (
                   <span
                     className={`px-2 py-0.5 rounded-full border text-[11px] font-mono font-bold ${dualClock.source_status === "LIVE"
-                        ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
-                        : dualClock.source_status === "CACHED"
-                          ? "bg-cyan-500/20 border-cyan-500/40 text-cyan-300"
-                          : "bg-amber-500/20 border-amber-500/40 text-amber-300"
+                      ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
+                      : dualClock.source_status === "CACHED"
+                        ? "bg-cyan-500/20 border-cyan-500/40 text-cyan-300"
+                        : "bg-amber-500/20 border-amber-500/40 text-amber-300"
                       }`}
                   >
                     ● {dualClock.source_status}
@@ -379,11 +379,8 @@ export default function OptionsLabPage() {
           <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold">
-                  Project-Global Macro Regime Alignment
-                </span>
                 <span className="px-2 py-0.5 rounded bg-blue-500/20 border border-blue-500/40 text-blue-300 text-xs font-mono font-semibold">
-                  GRID: {regime?.active_regime_label || w13?.macro_alignment?.grid_regime || "—"} &bull; {regime?.hedgeye_quad || w13?.macro_alignment?.us_monthly_quad || "—"}
+                  GRID: {regime?.active_regime_label || w13?.macro_alignment?.grid_regime || "—"} &amp; {regime?.hedgeye_quad || w13?.macro_alignment?.us_monthly_quad || "—"}
                   {regime?.hedgeye_forward_1q ? ` → Fwd ${regime.hedgeye_forward_1q}` : ""}
                 </span>
                 {(regime?.vp_macro_risk_score ?? w13?.macro_alignment?.vp_macro_risk_score) != null && (
@@ -393,27 +390,26 @@ export default function OptionsLabPage() {
                 )}
                 {regime?.composite_pmi_equiv != null && (
                   <span className="px-2 py-0.5 rounded bg-emerald-950/50 border border-emerald-700/40 text-emerald-200 text-xs font-mono">
-                    75/25 PMI: {regime.composite_pmi_equiv} &bull; Labor: {regime.labor_leading_score}/100
+                    75/25 PMI: {regime.composite_pmi_equiv} &amp; Labor: {regime.labor_leading_score}/100
                   </span>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
                 <span className="text-slate-400">
-                  <MetricTip term="NET LIQUIDITY">Fed Net Liquidity</MetricTip>:{" "}
+                  <MetricTip term="NET LIQUIDITY">Fed Net Liq</MetricTip>:{" "}
                   <strong className="text-emerald-400">
                     {regime?.net_liquidity_usd_bn != null ? `$${regime.net_liquidity_usd_bn}B` : "—"}
                   </strong>{" "}
                   ({regime?.net_liquidity_4w_roc_bn != null ? `${regime.net_liquidity_4w_roc_bn >= 0 ? "+" : ""}${regime.net_liquidity_4w_roc_bn}B 4W` : "—"})
                 </span>
                 <span className="text-slate-400">
-                  <MetricTip term="ACCORD 2.0">Accord 2.0 Prob</MetricTip>:{" "}
+                  <MetricTip term="ACCORD 2.0">Accord Prob</MetricTip>:{" "}
                   <strong className="text-amber-400">{regime?.accord_2_0_prob != null ? `${regime.accord_2_0_prob}%` : "—"}</strong>
                 </span>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-              <span className="text-slate-400">Integrated Models:</span>
               <div className="flex flex-wrap gap-3">
                 <Link href="/42-macro" className="text-cyan-400 hover:text-cyan-300 transition">
                   &rarr; 42 Macro GRID
@@ -446,7 +442,7 @@ export default function OptionsLabPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
               <div>
                 <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold">
-                  Clock 1 &bull; Event-Anchored Dealer Microstructure (Next Weekly &amp; Monthly OPEX)
+                  &bull; Event-Anchored Dealer Microstructure (Next Weekly &amp; Monthly OPEX)
                 </span>
                 <h2 className="text-base font-bold text-white mt-0.5">
                   ${selectedTicker} Dealer <MetricTip term="DEALER GEX">GEX</MetricTip>, <MetricTip term="VGEX">vGEX</MetricTip>,{" "}
@@ -456,10 +452,10 @@ export default function OptionsLabPage() {
               </div>
               <span
                 className={`px-3 py-1 rounded-full border text-xs font-mono font-bold ${c1.opex_pin_flag === "HIGH_PINNING_AND_POST_OPEX_UNPIN_RISK"
-                    ? "bg-rose-950/80 border-rose-500/60 text-rose-300"
-                    : c1.opex_pin_flag === "ELEVATED_OPEX_GRAVITY"
-                      ? "bg-amber-950/80 border-amber-500/60 text-amber-300"
-                      : "bg-slate-900 border-slate-700 text-cyan-300"
+                  ? "bg-rose-950/80 border-rose-500/60 text-rose-300"
+                  : c1.opex_pin_flag === "ELEVATED_OPEX_GRAVITY"
+                    ? "bg-amber-950/80 border-amber-500/60 text-amber-300"
+                    : "bg-slate-900 border-slate-700 text-cyan-300"
                   }`}
               >
                 {c1.opex_pin_flag?.replace(/_/g, " ")}
@@ -486,9 +482,8 @@ export default function OptionsLabPage() {
                     <span className="text-slate-400 text-[10px] leading-tight truncate">Net GEX Regime</span>
                     {c1.gex_strength && (
                       <span
-                        className={`px-1 py-0.5 rounded border text-[9px] leading-none shrink-0 ${
-                          GREEK_BADGE_STYLES[c1.gex_strength.color] || GREEK_BADGE_STYLES.GRAY
-                        }`}
+                        className={`px-1 py-0.5 rounded border text-[9px] leading-none shrink-0 ${GREEK_BADGE_STYLES[c1.gex_strength.color] || GREEK_BADGE_STYLES.GRAY
+                          }`}
                       >
                         {c1.gex_strength.label}
                       </span>
@@ -516,9 +511,8 @@ export default function OptionsLabPage() {
                     </span>
                     {c1.vanna_strength && (
                       <span
-                        className={`px-1 py-0.5 rounded border text-[9px] leading-none shrink-0 ${
-                          GREEK_BADGE_STYLES[c1.vanna_strength.color] || GREEK_BADGE_STYLES.GRAY
-                        }`}
+                        className={`px-1 py-0.5 rounded border text-[9px] leading-none shrink-0 ${GREEK_BADGE_STYLES[c1.vanna_strength.color] || GREEK_BADGE_STYLES.GRAY
+                          }`}
                       >
                         {c1.vanna_strength.label}
                       </span>
@@ -546,9 +540,8 @@ export default function OptionsLabPage() {
                     </span>
                     {c1.charm_strength && (
                       <span
-                        className={`px-1 py-0.5 rounded border text-[9px] leading-none shrink-0 ${
-                          GREEK_BADGE_STYLES[c1.charm_strength.color] || GREEK_BADGE_STYLES.GRAY
-                        }`}
+                        className={`px-1 py-0.5 rounded border text-[9px] leading-none shrink-0 ${GREEK_BADGE_STYLES[c1.charm_strength.color] || GREEK_BADGE_STYLES.GRAY
+                          }`}
                       >
                         {c1.charm_strength.label}
                       </span>
@@ -587,9 +580,8 @@ export default function OptionsLabPage() {
                     <span className="text-slate-400 text-[10px] leading-tight truncate">Volume Regime</span>
                     {c1.volume_context?.available && (
                       <span
-                        className={`px-1 py-0.5 rounded border text-[9px] leading-none shrink-0 ${
-                          VOLUME_BADGE_STYLES[c1.volume_context.volume_regime_color] || VOLUME_BADGE_STYLES.GRAY
-                        }`}
+                        className={`px-1 py-0.5 rounded border text-[9px] leading-none shrink-0 ${VOLUME_BADGE_STYLES[c1.volume_context.volume_regime_color] || VOLUME_BADGE_STYLES.GRAY
+                          }`}
                       >
                         {c1.volume_context.volume_regime_label}
                       </span>
@@ -723,8 +715,8 @@ export default function OptionsLabPage() {
                           key={zp.pct}
                           onClick={() => setZoomPct(zp.pct)}
                           className={`px-2.5 py-1 rounded border transition ${zoomPct === zp.pct
-                              ? "bg-cyan-950 border-cyan-500 text-cyan-200 font-bold"
-                              : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
+                            ? "bg-cyan-950 border-cyan-500 text-cyan-200 font-bold"
+                            : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
                             }`}
                         >
                           {zp.label}
@@ -740,10 +732,10 @@ export default function OptionsLabPage() {
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded border font-bold text-[11px] ${vgStatus === "BREAKOUT_REPRICING_UP"
-                              ? "bg-emerald-950/70 border-emerald-500/50 text-emerald-300"
-                              : vgStatus === "BREAKDOWN_REPRICING_DOWN"
-                                ? "bg-rose-950/70 border-rose-500/50 text-rose-300"
-                                : "bg-slate-900 border-slate-700 text-cyan-300"
+                            ? "bg-emerald-950/70 border-emerald-500/50 text-emerald-300"
+                            : vgStatus === "BREAKDOWN_REPRICING_DOWN"
+                              ? "bg-rose-950/70 border-rose-500/50 text-rose-300"
+                              : "bg-slate-900 border-slate-700 text-cyan-300"
                             }`}
                         >
                           {vgStatus.replace(/_/g, " ")}
@@ -772,8 +764,8 @@ export default function OptionsLabPage() {
                               key={tab.k}
                               onClick={() => setChart1AMode(tab.k as any)}
                               className={`px-2 py-1 rounded border transition ${chart1AMode === tab.k
-                                  ? "bg-cyan-950 border-cyan-600 text-cyan-200 font-bold"
-                                  : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
+                                ? "bg-cyan-950 border-cyan-600 text-cyan-200 font-bold"
+                                : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
                                 }`}
                             >
                               {tab.lbl}
@@ -1030,10 +1022,10 @@ export default function OptionsLabPage() {
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded border text-xs font-mono font-bold ${(w13?.composite_bias_score || 0) >= 20
-                        ? "bg-emerald-950 border-emerald-600 text-emerald-300"
-                        : (w13?.composite_bias_score || 0) <= -20
-                          ? "bg-rose-950 border-rose-600 text-rose-300"
-                          : "bg-slate-800 border-slate-700 text-amber-300"
+                      ? "bg-emerald-950 border-emerald-600 text-emerald-300"
+                      : (w13?.composite_bias_score || 0) <= -20
+                        ? "bg-rose-950 border-rose-600 text-rose-300"
+                        : "bg-slate-800 border-slate-700 text-amber-300"
                       }`}
                   >
                     Bias Score: {w13?.composite_bias_score >= 0 ? "+" : ""}{w13?.composite_bias_score} / 100
@@ -2039,8 +2031,8 @@ export default function OptionsLabPage() {
                     <div
                       key={alert.ticker}
                       className={`rounded-xl border p-4 space-y-2.5 font-mono text-xs transition ${isActive
-                          ? "border-amber-500/60 bg-amber-950/20 shadow-lg shadow-amber-950/40"
-                          : "border-slate-800 bg-slate-900/60"
+                        ? "border-amber-500/60 bg-amber-950/20 shadow-lg shadow-amber-950/40"
+                        : "border-slate-800 bg-slate-900/60"
                         }`}
                     >
                       <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-2">
@@ -2105,8 +2097,8 @@ export default function OptionsLabPage() {
                   <div
                     key={vrp.ticker}
                     className={`rounded-xl border p-4 space-y-2.5 font-mono text-xs transition ${isHighVrp
-                        ? "border-emerald-500/50 bg-[#0C161D] shadow-md hover:border-emerald-400"
-                        : "border-slate-800 bg-slate-900/60 hover:border-slate-700"
+                      ? "border-emerald-500/50 bg-[#0C161D] shadow-md hover:border-emerald-400"
+                      : "border-slate-800 bg-slate-900/60 hover:border-slate-700"
                       }`}
                   >
                     <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-2">
@@ -2122,8 +2114,8 @@ export default function OptionsLabPage() {
 
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold border ${isHighVrp
-                            ? "bg-emerald-950 border-emerald-600 text-emerald-300"
-                            : "bg-slate-800 border-slate-700 text-slate-400"
+                          ? "bg-emerald-950 border-emerald-600 text-emerald-300"
+                          : "bg-slate-800 border-slate-700 text-slate-400"
                           }`}
                       >
                         VRP: {vrp.vrp_spread_pts > 0 ? "+" : ""}{vrp.vrp_spread_pts} pts
