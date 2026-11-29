@@ -895,7 +895,13 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
     hist_px = tk_obj.history(period="3mo")
     if hist_px is None or hist_px.empty or "Close" not in hist_px.columns:
         raise RuntimeError(f"LIVE_SPOT_UNAVAILABLE for {sym}")
-    spot = float(hist_px["Close"].dropna().iloc[-1])
+    closes_hist = hist_px["Close"].dropna()
+    spot = float(closes_hist.iloc[-1])
+    spot_5d_return_pct = (
+        round(((float(closes_hist.iloc[-1]) / max(1e-6, float(closes_hist.iloc[-6]))) - 1.0) * 100.0, 2)
+        if len(closes_hist) >= 6
+        else None
+    )
     volume_context = compute_volume_context(hist_px)
 
     expirations = list(tk_obj.options or [])
@@ -1150,7 +1156,8 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
     adv_20d_m = float(volume_context.get("adv_20d_usd_m") or 1000.0)
 
     clock1 = {
-        "wall_schema_version": 3,
+        "wall_schema_version": 4,
+        "spot_5d_return_pct": spot_5d_return_pct,
         "next_weekly_exp": next_weekly_str,
         "days_to_weekly": weekly_dte,
         "next_monthly_opex": next_opex_str,
@@ -1198,6 +1205,7 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
     # Persist EOD true 25-delta IV skew row + compute dynamic percentile rank
     skew_pct_30 = 50.0
     skew_pct_90 = 50.0
+    skew_history_dicts: List[Dict[str, Any]] = []
     try:
         with SessionLocal() as db:
             row_id = f"{sym}:{today_dt.isoformat()}"
@@ -1219,6 +1227,10 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
                 .limit(252)
                 .all()
             )
+            skew_history_dicts = [
+                {"skew_25d_30d": x.skew_25d_30d, "skew_25d_90d": x.skew_25d_90d}
+                for x in hist_skews
+            ]
             vals_30 = [x.skew_25d_30d for x in hist_skews if x.skew_25d_30d is not None]
             vals_90 = [x.skew_25d_90d for x in hist_skews if x.skew_25d_90d is not None]
             if len(vals_30) >= 30:
@@ -1363,6 +1375,62 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
         },
     }
 
+    # Holistic Intelligence Synthesizer (Evaluates Clock 1 + Clock 2 + DB History in one pass)
+    vol_hist_dicts: List[Dict[str, Any]] = []
+    try:
+        with SessionLocal() as db:
+            vh_rows = (
+                db.query(OptionsVolHistory)
+                .filter(OptionsVolHistory.vix.isnot(None))
+                .order_by(OptionsVolHistory.trade_date.desc())
+                .limit(252)
+                .all()
+            )
+            vol_hist_dicts = [
+                {
+                    "vix9d": r.vix9d,
+                    "vix": r.vix,
+                    "vix3m": r.vix3m,
+                    "vix6m": r.vix6m,
+                    "vrp_z_252d": r.vrp_z_252d,
+                }
+                for r in reversed(vh_rows)
+            ]
+    except Exception:
+        vol_hist_dicts = []
+
+    def _vh_med(k: str) -> Optional[float]:
+        vs = [float(x[k]) for x in vol_hist_dicts if x.get(k) is not None]
+        return round(float(np.median(vs)), 2) if vs else None
+
+    term_curve_synth = [
+        {"tenor": "9D (VIX9D)", "current": round(vix9d_v, 2), "median_1y": _vh_med("vix9d")},
+        {"tenor": "30D (VIX)", "current": round(vix_v, 2), "median_1y": _vh_med("vix")},
+        {"tenor": "93D (VIX3M)", "current": round(vix3m_v, 2), "median_1y": _vh_med("vix3m")},
+        {"tenor": "180D (VIX6M)", "current": round(vix6m_v, 2), "median_1y": _vh_med("vix6m")},
+    ]
+
+    try:
+        from app.quant_engine.options_lab_synthesizer import synthesize_options_lab_intelligence
+    except ImportError:
+        from backend.app.quant_engine.options_lab_synthesizer import synthesize_options_lab_intelligence
+
+    intelligence = synthesize_options_lab_intelligence(
+        ticker=sym,
+        spot=spot,
+        c1=clock1,
+        c2=clock2,
+        term_curve=term_curve_synth,
+        vol_history_rows=vol_hist_dicts,
+        skew_history_rows=skew_history_dicts,
+        macro_regime={
+            "grid_regime": grid_regime,
+            "us_monthly_quad": us_quad,
+            "vp_macro_risk_score": vp_score,
+            "vp_macro_risk_regime": vp_regime,
+        },
+    )
+
     now_utc = datetime.now(timezone.utc)
     result = _sanitize({
         "ticker": sym,
@@ -1372,10 +1440,13 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
         "source_status": "LIVE",
         "clock1_opex": clock1,
         "clock2_macro_vol": clock2,
+        "intelligence": intelligence,
     })
 
-    # Persist to OptionsDualClockCache & in-memory cache
+    # Persist to OptionsDualClockCache & in-memory cache (embed _intelligence inside clock1_json for v4 schema)
     try:
+        c1_to_store = dict(result["clock1_opex"])
+        c1_to_store["_intelligence"] = result["intelligence"]
         with SessionLocal() as db:
             rec = db.query(OptionsDualClockCache).filter_by(ticker=sym).first()
             if rec is None:
@@ -1384,7 +1455,7 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
             rec.as_of_utc = now_utc
             rec.next_monthly_opex = next_opex_dt
             rec.spot_price = float(result["spot_price"])
-            rec.clock1_json = json.dumps(result["clock1_opex"])
+            rec.clock1_json = json.dumps(c1_to_store)
             rec.clock2_json = json.dumps(result["clock2_macro_vol"])
             rec.source_status = "LIVE"
             db.commit()
@@ -1404,7 +1475,12 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
         mem = _MEM_DUAL_CLOCK.get(sym)
         if mem and (time.time() - mem[0]) < _MEM_TTL_SEC:
             mem_c1 = (mem[1] or {}).get("clock1_opex") or {}
-            if "strike_ladder" in mem_c1 and "vgex_divergence" in mem_c1 and mem_c1.get("wall_schema_version") == 3:
+            if (
+                "strike_ladder" in mem_c1
+                and "vgex_divergence" in mem_c1
+                and mem_c1.get("wall_schema_version") == 4
+                and "intelligence" in (mem[1] or {})
+            ):
                 out = dict(mem[1])
                 out["source_status"] = "CACHED"
                 return out
@@ -1414,7 +1490,13 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
                 rec = db.query(OptionsDualClockCache).filter_by(ticker=sym).first()
                 if rec and _is_cache_fresh(rec.as_of_utc, now_utc):
                     c1_loaded = json.loads(rec.clock1_json)
-                    if "strike_ladder" in c1_loaded and "vgex_divergence" in c1_loaded and c1_loaded.get("wall_schema_version") == 3:
+                    if (
+                        "strike_ladder" in c1_loaded
+                        and "vgex_divergence" in c1_loaded
+                        and c1_loaded.get("wall_schema_version") == 4
+                        and "_intelligence" in c1_loaded
+                    ):
+                        intel_loaded = c1_loaded.pop("_intelligence", None)
                         payload = {
                             "ticker": sym,
                             "spot_price": rec.spot_price,
@@ -1423,6 +1505,7 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
                             "source_status": "CACHED",
                             "clock1_opex": c1_loaded,
                             "clock2_macro_vol": json.loads(rec.clock2_json),
+                            "intelligence": intel_loaded,
                         }
                         _MEM_DUAL_CLOCK[sym] = (time.time(), payload)
                         return payload
@@ -1437,13 +1520,16 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
         with SessionLocal() as db:
             rec = db.query(OptionsDualClockCache).filter_by(ticker=sym).first()
             if rec:
+                c1_stale = json.loads(rec.clock1_json)
+                intel_stale = c1_stale.pop("_intelligence", None)
                 return {
                     "ticker": sym,
                     "spot_price": rec.spot_price,
                     "as_of_utc": _ensure_utc(rec.as_of_utc).isoformat(),
                     "next_monthly_opex": rec.next_monthly_opex.isoformat() if rec.next_monthly_opex else None,
                     "source_status": "CACHED_STALE",
-                    "clock1_opex": json.loads(rec.clock1_json),
+                    "clock1_opex": c1_stale,
                     "clock2_macro_vol": json.loads(rec.clock2_json),
+                    "intelligence": intel_stale,
                 }
         raise RuntimeError(f"LIVE_CHAIN_UNAVAILABLE: No live option chain or cached snapshot for {sym}: {live_err}")

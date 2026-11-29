@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { getApiUrl } from "@/lib/api";
-import { MetricTip } from "@/components/FinancialTooltip";
+import { MetricTip, ChartGuideTip } from "@/components/FinancialTooltip";
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -43,6 +43,70 @@ const VOLUME_BADGE_STYLES: Record<string, string> = {
   GRAY: "bg-slate-800/90 text-slate-300 border-slate-600/60",
   RED: "bg-rose-950/80 text-rose-300 border-rose-500/60 font-semibold",
 };
+
+const INTEL_TONE_STYLES: Record<string, string> = {
+  emerald: "bg-emerald-950/75 text-emerald-200 border-emerald-500/50",
+  blue: "bg-blue-950/75 text-blue-200 border-blue-500/50",
+  amber: "bg-amber-950/75 text-amber-200 border-amber-500/50",
+  rose: "bg-rose-950/80 text-rose-200 border-rose-500/55",
+  slate: "bg-slate-800/90 text-slate-300 border-slate-600/60",
+};
+
+function IntelBadgePill({
+  badge,
+  showNote = true,
+  compact = false,
+}: {
+  badge?: { icon?: string; label?: string; tone?: string; relation_note?: string };
+  showNote?: boolean;
+  compact?: boolean;
+}) {
+  if (!badge?.label) return null;
+  const cls = INTEL_TONE_STYLES[badge.tone || "slate"] || INTEL_TONE_STYLES.slate;
+  return (
+    <div className={compact ? "mt-1 space-y-0.5" : "mt-1.5 space-y-0.5"}>
+      <span
+        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-mono leading-tight ${
+          compact ? "text-[9px]" : "text-[10px] font-semibold"
+        } ${cls}`}
+      >
+        {badge.icon && <span>{badge.icon}</span>}
+        <span className="truncate">{badge.label}</span>
+      </span>
+      {showNote && badge.relation_note && (
+        <div className="text-[10px] text-slate-400 font-sans leading-tight">
+          {badge.relation_note}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChartReadoutStrip({
+  insight,
+}: {
+  insight?: { shape_tag?: string; tone?: string; plain_english?: string; actionable_idea?: string };
+}) {
+  if (!insight?.plain_english) return null;
+  const cls = INTEL_TONE_STYLES[insight.tone || "slate"] || INTEL_TONE_STYLES.slate;
+  return (
+    <div className="rounded-lg border border-slate-800 bg-slate-900/85 px-3 py-2.5 space-y-1.5 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        {insight.shape_tag && (
+          <span className={`px-2 py-0.5 rounded border font-mono text-[10px] font-bold ${cls}`}>
+            {insight.shape_tag}
+          </span>
+        )}
+        <span className="text-slate-200 font-sans leading-snug">{insight.plain_english}</span>
+      </div>
+      {insight.actionable_idea && (
+        <div className="text-[11px] font-mono text-cyan-300 border-t border-slate-800/80 pt-1">
+          <strong className="text-emerald-300">Action:</strong> {insight.actionable_idea}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function formatAdvUsdM(usdM: number | null | undefined): string {
   if (usdM == null || !Number.isFinite(Number(usdM))) return "—";
@@ -208,6 +272,10 @@ export default function OptionsLabPage() {
   const bl = c1?.breeden_litzenberger;
   const w4 = c2?.window_4w;
   const w13 = c2?.window_13w_16w;
+  const intel = dualClock?.intelligence;
+  const mv = intel?.master_verdict;
+  const badges = intel?.card_badges || {};
+  const chartInsights = intel?.chart_insights || {};
   const liveSpot = dualClock?.spot_price ?? data?.module_1_gex_and_collar?.spot_price;
 
   const m1 = data?.module_1_gex_and_collar;
@@ -414,6 +482,62 @@ export default function OptionsLabPage() {
               </div>
             </div>
           </div>
+
+          {/* TOP DUAL-CLOCK MASTER VERDICT BANNER */}
+          {mv && (
+            <div className="rounded-xl border border-cyan-500/40 bg-gradient-to-r from-[#091224] via-[#0d1930] to-[#091224] p-4 space-y-2.5 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 pb-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
+                    Dual-Clock Master Verdict (${mv.ticker})
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full border border-cyan-500/40 bg-cyan-950/70 text-cyan-200 text-xs font-mono font-bold">
+                    {mv.scenario_label} &bull; {mv.probability_band} Base Rate
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full border text-xs font-mono font-bold ${
+                      INTEL_TONE_STYLES[mv.alignment_tone || "slate"] || INTEL_TONE_STYLES.slate
+                    }`}
+                  >
+                    {mv.clock_alignment}
+                  </span>
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded border text-xs font-mono font-bold ${
+                    INTEL_TONE_STYLES[mv.dominant_driver_tone || "slate"] || INTEL_TONE_STYLES.slate
+                  }`}
+                >
+                  Driver: {mv.dominant_driver_label}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+                <div className="space-y-1">
+                  <p className="text-slate-200 font-sans leading-relaxed">
+                    <strong className="font-mono text-amber-300">Dominance Override:</strong>{" "}
+                    {mv.dominant_driver_summary}
+                  </p>
+                  <p className="text-slate-300 font-sans leading-relaxed">
+                    <strong className="font-mono text-cyan-300">Cross-Clock Sync:</strong>{" "}
+                    {mv.alignment_note || mv.scenario_summary}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-[#080d17] p-2.5 space-y-1">
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-bold">
+                    Live Actionable Takeaways
+                  </div>
+                  <ul className="space-y-1 text-xs text-slate-200 font-sans">
+                    {(mv.actionable_ideas || []).map((idea: string, idx: number) => (
+                      <li key={idx} className="flex items-start gap-1.5 leading-snug">
+                        <ArrowRight className="h-3 w-3 text-emerald-400 shrink-0 mt-0.5" />
+                        <span>{idea}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* =====================================================================
@@ -469,10 +593,13 @@ export default function OptionsLabPage() {
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-1.5 font-mono text-xs">
               <div className="p-2 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between min-w-0">
                 <div>
-                  <div className="text-slate-400 text-[10px] leading-tight">Next Monthly OPEX</div>
+                  <div className="text-slate-400 text-[10px] leading-tight">
+                    <MetricTip term="OPEX CALENDAR">Next Monthly OPEX</MetricTip>
+                  </div>
                   <div className="text-xs font-black text-cyan-300 mt-0.5 leading-tight">
                     {c1.next_monthly_opex} ({c1.days_to_opex}d)
                   </div>
+                  <IntelBadgePill badge={badges.opex_calendar} showNote={false} compact />
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
                   {c1.is_quarterly_opex ? "Quarterly" : "Monthly"} &bull; Wk: {c1.next_weekly_exp} ({c1.days_to_weekly}d)
@@ -482,7 +609,9 @@ export default function OptionsLabPage() {
               <div className="p-2 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between min-w-0">
                 <div>
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-slate-400 text-[10px] leading-tight truncate">Net GEX Regime</span>
+                    <span className="text-slate-400 text-[10px] leading-tight truncate">
+                      <MetricTip term="NET GEX REGIME">Net GEX Regime</MetricTip>
+                    </span>
                     {c1.gex_strength && (
                       <span
                         className={`px-1 py-0.5 rounded border text-[9px] leading-none shrink-0 ${GREEK_BADGE_STYLES[c1.gex_strength.color] || GREEK_BADGE_STYLES.GRAY
@@ -495,9 +624,12 @@ export default function OptionsLabPage() {
                   <div className={`text-xs font-black mt-0.5 leading-tight ${c1.net_gex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
                     {c1.net_gex_m >= 0 ? "+" : ""}{c1.net_gex_m}M <span className="text-[10px] text-slate-400">/ 1%</span>
                   </div>
+                  <IntelBadgePill badge={badges.net_gex} showNote={Boolean(badges.net_gex?.relation_note?.includes("Override"))} compact />
                 </div>
                 <div className="text-[10px] text-slate-400 mt-0.5 leading-tight">
-                  <div>Flip ${c1.gamma_flip} &bull; ${c1.put_wall}–${c1.call_wall}</div>
+                  <div>
+                    <MetricTip term="GAMMA FLIP">Flip</MetricTip> ${c1.gamma_flip} &bull; ${c1.put_wall}–${c1.call_wall}
+                  </div>
                   {c1.gex_strength && (
                     <div className="text-slate-500">
                       {c1.gex_strength.pct_of_adv}% ADV &bull; {c1.gex_strength.dte_used} DTE
@@ -524,6 +656,7 @@ export default function OptionsLabPage() {
                   <div className={`text-xs font-black mt-0.5 leading-tight ${c1.total_vex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
                     {c1.total_vex_m >= 0 ? "+" : ""}{c1.total_vex_m}M
                   </div>
+                  <IntelBadgePill badge={badges.vanna} showNote={Boolean(badges.vanna?.relation_note?.includes("Catalyst"))} compact />
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
                   <div>Delta / −1% IV crush</div>
@@ -553,6 +686,7 @@ export default function OptionsLabPage() {
                   <div className={`text-xs font-black mt-0.5 leading-tight ${c1.total_cex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
                     {c1.total_cex_m >= 0 ? "+" : ""}{c1.total_cex_m}M
                   </div>
+                  <IntelBadgePill badge={badges.charm} showNote={Boolean(badges.charm?.relation_note?.includes("Faded"))} compact />
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
                   <div>Mechanical flow / day</div>
@@ -566,10 +700,13 @@ export default function OptionsLabPage() {
 
               <div className="p-2 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between min-w-0">
                 <div>
-                  <div className="text-slate-400 text-[10px] leading-tight truncate">OPEX Unpin Risk</div>
+                  <div className="text-slate-400 text-[10px] leading-tight truncate">
+                    <MetricTip term="OPEX UNPIN RISK">OPEX Unpin Risk</MetricTip>
+                  </div>
                   <div className="text-xs font-black text-amber-300 mt-0.5 leading-tight">
                     {c1.opex_gamma_share_pct}% <span className="text-[10px] text-slate-400">|GEX|</span>
                   </div>
+                  <IntelBadgePill badge={badges.opex_unpin} showNote={false} compact />
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
                   OPEX Net: {c1.opex_net_gex_m >= 0 ? "+" : ""}{c1.opex_net_gex_m}M
@@ -580,7 +717,9 @@ export default function OptionsLabPage() {
               <div className="p-2 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between min-w-0">
                 <div>
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-slate-400 text-[10px] leading-tight truncate">Volume Regime</span>
+                    <span className="text-slate-400 text-[10px] leading-tight truncate">
+                      <MetricTip term="VOLUME REGIME">Volume Regime</MetricTip>
+                    </span>
                     {c1.volume_context?.available && (
                       <span
                         className={`px-1 py-0.5 rounded border text-[9px] leading-none shrink-0 ${VOLUME_BADGE_STYLES[c1.volume_context.volume_regime_color] || VOLUME_BADGE_STYLES.GRAY
@@ -598,6 +737,7 @@ export default function OptionsLabPage() {
                           (60d: {formatAdvUsdM(c1.volume_context.adv_60d_usd_m)})
                         </span>
                       </div>
+                      <IntelBadgePill badge={badges.volume_regime} showNote={false} compact />
                       <div className="text-[10px] text-slate-300 mt-0.5 leading-tight">
                         <div>
                           Last ({c1.volume_context.last_session_date?.slice(5)}):{" "}
@@ -731,18 +871,30 @@ export default function OptionsLabPage() {
                     {vgDiv && (
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-slate-400">
-                          Intraday vGEX Walls: <strong className="text-rose-300">${vgDiv.vgex_put_wall}</strong> / <strong className="text-emerald-300">${vgDiv.vgex_call_wall}</strong>
+                          <MetricTip term="VGEX">Intraday vGEX Walls</MetricTip>:{" "}
+                          <strong className="text-rose-300">${vgDiv.vgex_put_wall}</strong> /{" "}
+                          <strong className="text-emerald-300">${vgDiv.vgex_call_wall}</strong>
                         </span>
-                        <span
-                          className={`px-2 py-0.5 rounded border font-bold text-[11px] ${vgStatus === "BREAKOUT_REPRICING_UP"
-                            ? "bg-emerald-950/70 border-emerald-500/50 text-emerald-300"
-                            : vgStatus === "BREAKDOWN_REPRICING_DOWN"
-                              ? "bg-rose-950/70 border-rose-500/50 text-rose-300"
-                              : "bg-slate-900 border-slate-700 text-cyan-300"
+                        {badges.vgex_walls ? (
+                          <span
+                            className={`px-2 py-0.5 rounded border font-bold text-[11px] ${
+                              INTEL_TONE_STYLES[badges.vgex_walls.tone || "slate"] || INTEL_TONE_STYLES.slate
                             }`}
-                        >
-                          {vgStatus.replace(/_/g, " ")}
-                        </span>
+                          >
+                            {badges.vgex_walls.icon} {badges.vgex_walls.label}
+                          </span>
+                        ) : (
+                          <span
+                            className={`px-2 py-0.5 rounded border font-bold text-[11px] ${vgStatus === "BREAKOUT_REPRICING_UP"
+                              ? "bg-emerald-950/70 border-emerald-500/50 text-emerald-300"
+                              : vgStatus === "BREAKDOWN_REPRICING_DOWN"
+                                ? "bg-rose-950/70 border-rose-500/50 text-rose-300"
+                                : "bg-slate-900 border-slate-700 text-cyan-300"
+                              }`}
+                          >
+                            {vgStatus.replace(/_/g, " ")}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -752,9 +904,12 @@ export default function OptionsLabPage() {
                     {/* Chart 1A: Granular Strike Exposure Profile (Always Full Width) */}
                     <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-mono font-bold text-slate-200 uppercase">
-                          Chart 1A &bull; Granular Strike Exposure Profile (${selectedTicker})
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono font-bold text-slate-200 uppercase">
+                            Chart 1A &bull; Granular Strike Exposure Profile (${selectedTicker})
+                          </span>
+                          <ChartGuideTip term="CHART 1A" />
+                        </div>
                         <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
                           {[
                             { k: "split_gex", lbl: "Split GEX (Calls vs Puts)" },
@@ -879,14 +1034,18 @@ export default function OptionsLabPage() {
                         <span>Spot: <strong className="text-white">${liveSpot}</strong></span>
                         <span>OI Call Wall: <strong className="text-emerald-300">${c1.call_wall}</strong></span>
                       </div>
+                      <ChartReadoutStrip insight={chartInsights.chart_1a_strikes} />
                     </div>
 
                     {/* Chart 1B: Breeden-Litzenberger OPEX Density (Always Full Width) */}
                     <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-mono font-bold text-slate-200 uppercase">
-                          Chart 1B &bull; <MetricTip term="BREEDEN-LITZENBERGER">Breeden-Litzenberger OPEX Density</MetricTip> ({c1.next_monthly_opex})
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono font-bold text-slate-200 uppercase">
+                            Chart 1B &bull; <MetricTip term="BREEDEN-LITZENBERGER">Breeden-Litzenberger OPEX Density</MetricTip> ({c1.next_monthly_opex})
+                          </span>
+                          <ChartGuideTip term="CHART 1B" />
+                        </div>
                         <span className="text-[10px] font-mono text-cyan-300">
                           Magnet (Mode): <strong>${bl?.implied_mode_price ?? "—"}</strong>
                         </span>
@@ -951,6 +1110,7 @@ export default function OptionsLabPage() {
                           <strong className="text-emerald-400">{bl?.tail_prob_up_5pct ?? 0}%</strong>
                         </div>
                       </div>
+                      <ChartReadoutStrip insight={chartInsights.chart_1b_bl_density} />
                     </div>
                   </div>
                 </>
@@ -964,7 +1124,9 @@ export default function OptionsLabPage() {
               <div className="space-y-3 pt-2 border-t border-slate-800/80">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 font-mono text-xs">
                   <div className="rounded-lg border border-slate-800 bg-[#090e18] p-2.5 flex items-center justify-between">
-                    <span className="text-slate-400">Wall Corridor Position</span>
+                    <span className="text-slate-400">
+                      <MetricTip term="WALL CORRIDOR">Wall Corridor Position</MetricTip>
+                    </span>
                     <span className="text-sm font-bold text-white">{m1.wall_corridor_pos_pct}%</span>
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-[#090e18] p-2.5 flex items-center justify-between">
@@ -1160,10 +1322,13 @@ export default function OptionsLabPage() {
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 font-mono text-xs">
                   <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
-                    <div className="text-[10px] text-slate-400">VIX / VIX3M Ratio</div>
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="VIX TERM">VIX / VIX3M Ratio</MetricTip>
+                    </div>
                     <div className={`text-sm font-bold mt-0.5 ${(w4?.term_slope_30_93 || 0) > 1.0 ? "text-rose-400" : "text-emerald-400"}`}>
                       {w4?.term_slope_30_93}x
                     </div>
+                    <IntelBadgePill badge={badges.vix_term} />
                   </div>
                   <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
                     <div className="text-[10px] text-slate-400">
@@ -1172,19 +1337,31 @@ export default function OptionsLabPage() {
                     <div className="text-sm font-bold text-amber-300 mt-0.5">
                       {w4?.skew_25d_30d >= 0 ? "+" : ""}{w4?.skew_25d_30d} pts <span className="text-[10px] text-slate-400">({w4?.skew_percentile_30d}th)</span>
                     </div>
+                    <IntelBadgePill badge={badges.skew_25d} />
                   </div>
                   <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
-                    <div className="text-[10px] text-slate-400">^COR1M Implied Corr</div>
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="COR1M">^COR1M Implied Corr</MetricTip>
+                    </div>
                     <div className="text-sm font-bold text-cyan-300 mt-0.5">{w4?.cor1m ?? "N/A"}</div>
+                    <IntelBadgePill badge={badges.cor1m} />
                   </div>
                   <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
-                    <div className="text-[10px] text-slate-400">3Fourteen Inverse ETF Share</div>
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="INVERSE ETF">3Fourteen Inverse ETF Share</MetricTip>
+                    </div>
                     <div className="text-sm font-bold text-slate-100 mt-0.5">{w4?.inverse_etf_vol_ratio}%</div>
+                    <IntelBadgePill badge={badges.inverse_etf} />
                   </div>
                   <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800 col-span-2">
-                    <div className="text-[10px] text-slate-400">4w Implied 1σ Range (±{w4?.implied_move_4w_pct}%)</div>
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="IMPLIED 4W RANGE">4w Implied 1σ Range (±{w4?.implied_move_4w_pct}%)</MetricTip>
+                    </div>
                     <div className="text-sm font-bold text-white mt-0.5">
                       ${w4?.implied_range_4w?.[0]} &harr; ${w4?.implied_range_4w?.[1]}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-sans mt-1">
+                      Options-implied 68% confidence corridor over the next 30 calendar days around Spot (${liveSpot ?? "—"}).
                     </div>
                   </div>
                 </div>
@@ -1196,36 +1373,62 @@ export default function OptionsLabPage() {
                   <span className="text-xs font-mono font-bold text-purple-300 uppercase">
                     <MetricTip term="PEAK-VRP 13W-16W">13w–16w Peak-VRP Return Forecast</MetricTip>
                   </span>
-                  <span
-                    className={`px-2 py-0.5 rounded border text-xs font-mono font-bold ${(w13?.composite_bias_score || 0) >= 20
-                      ? "bg-emerald-950 border-emerald-600 text-emerald-300"
-                      : (w13?.composite_bias_score || 0) <= -20
-                        ? "bg-rose-950 border-rose-600 text-rose-300"
-                        : "bg-slate-800 border-slate-700 text-amber-300"
-                      }`}
-                  >
-                    Bias Score: {w13?.composite_bias_score >= 0 ? "+" : ""}{w13?.composite_bias_score} / 100
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {badges.peak_vrp_13w && (
+                      <span
+                        className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${
+                          INTEL_TONE_STYLES[badges.peak_vrp_13w.tone || "slate"] || INTEL_TONE_STYLES.slate
+                        }`}
+                      >
+                        {badges.peak_vrp_13w.icon} {badges.peak_vrp_13w.label}
+                      </span>
+                    )}
+                    <span
+                      className={`px-2 py-0.5 rounded border text-xs font-mono font-bold ${(w13?.composite_bias_score || 0) >= 20
+                        ? "bg-emerald-950 border-emerald-600 text-emerald-300"
+                        : (w13?.composite_bias_score || 0) <= -20
+                          ? "bg-rose-950 border-rose-600 text-rose-300"
+                          : "bg-slate-800 border-slate-700 text-amber-300"
+                        }`}
+                    >
+                      Bias Score: {w13?.composite_bias_score >= 0 ? "+" : ""}{w13?.composite_bias_score} / 100
+                    </span>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 font-mono text-xs">
                   <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
-                    <div className="text-[10px] text-slate-400">Dynamic VRP 252d Z</div>
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="VRP ZSCORE">Dynamic VRP 252d Z</MetricTip>
+                    </div>
                     <div className="text-sm font-bold text-cyan-300 mt-0.5">
                       {w13?.vrp_z_252d >= 0 ? "+" : ""}{w13?.vrp_z_252d}σ <span className="text-[10px] text-slate-400">({w13?.vrp_spread} pts)</span>
                     </div>
+                    <IntelBadgePill badge={badges.vrp_zscore} />
                   </div>
                   <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
-                    <div className="text-[10px] text-slate-400">True 25Δ Skew (90d)</div>
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="TRUE 25D SKEW">True 25Δ Skew (90d)</MetricTip>
+                    </div>
                     <div className="text-sm font-bold text-amber-300 mt-0.5">
                       {w13?.skew_25d_90d >= 0 ? "+" : ""}{w13?.skew_25d_90d} pts <span className="text-[10px] text-slate-400">({w13?.skew_percentile_90d}th)</span>
                     </div>
+                    <div className="text-[10px] text-slate-400 font-sans mt-1">
+                      90d tail-hedge skew percentile vs ticker history.
+                    </div>
                   </div>
                   <div className="p-2.5 rounded bg-slate-900/70 border border-slate-800">
-                    <div className="text-[10px] text-slate-400">DB Macro Alignment</div>
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="PEAK-VRP 13W-16W">DB Macro Alignment</MetricTip>
+                    </div>
                     <div className="text-xs font-bold text-white mt-0.5">
                       {w13?.macro_alignment?.grid_regime} &bull; VP {w13?.macro_alignment?.vp_macro_risk_score}
                     </div>
+                    {badges.peak_vrp_13w?.relation_note && (
+                      <div className="text-[10px] text-slate-400 font-sans mt-1 leading-tight">
+                        {badges.peak_vrp_13w.relation_note}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1258,9 +1461,12 @@ export default function OptionsLabPage() {
                 {/* Chart 2A: Live VIX Term Structure vs 1Y Median */}
                 <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-mono font-bold text-slate-200 uppercase">
-                      Chart 2A &bull; Live VIX Term Structure (VIX9D &rarr; VIX6M) vs 1Y Median
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-mono font-bold text-slate-200 uppercase">
+                        Chart 2A &bull; Live VIX Term Structure (VIX9D &rarr; VIX6M) vs 1Y Median
+                      </span>
+                      <ChartGuideTip term="CHART 2A" />
+                    </div>
                     <span className="text-[10px] font-mono text-cyan-300">
                       {volTerm.count} DB Days
                     </span>
@@ -1278,14 +1484,18 @@ export default function OptionsLabPage() {
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
+                  <ChartReadoutStrip insight={chartInsights.chart_2a_term_structure} />
                 </div>
 
                 {/* Chart 2B: 252-Day Rolling VRP Z-Score & Stress Thresholds */}
                 <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-mono font-bold text-slate-200 uppercase">
-                      Chart 2B &bull; 252-Day Rolling VRP Z-Score &amp; Stress Thresholds
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-mono font-bold text-slate-200 uppercase">
+                        Chart 2B &bull; 252-Day Rolling VRP Z-Score &amp; Stress Thresholds
+                      </span>
+                      <ChartGuideTip term="CHART 2B" />
+                    </div>
                     <span className="text-[10px] font-mono text-purple-300">
                       Triggers: +2.0σ Crowding / −1.5σ Stress
                     </span>
@@ -1305,6 +1515,7 @@ export default function OptionsLabPage() {
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
+                  <ChartReadoutStrip insight={chartInsights.chart_2b_vrp_history} />
                 </div>
               </div>
             )}

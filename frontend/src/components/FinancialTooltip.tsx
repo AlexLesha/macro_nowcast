@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
+import { OPTIONS_LAB_GLOSSARY, type GlossaryEntry } from "@/lib/optionsLabGlossary";
 
 export interface TooltipDefinition {
   title: string;
@@ -1173,57 +1174,157 @@ export interface MetricTipProps {
   align?: "left" | "center" | "right";
 }
 
+function usePortalPopoverPosition(
+  triggerRef: React.RefObject<HTMLElement | null>,
+  isOpen: boolean,
+  placement: "top" | "bottom" | "auto" = "auto",
+  align: "left" | "center" | "right" = "center",
+  popoverWidth: number = 360
+) {
+  const [coords, setCoords] = useState<{ top: number; left: number; placeAbove: boolean } | null>(null);
+
+  const updatePosition = () => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const w = Math.min(popoverWidth, window.innerWidth - 24);
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    const placeAbove =
+      placement === "top" ||
+      (placement !== "bottom" && spaceBelow < 260 && spaceAbove > spaceBelow);
+
+    const anchorTop = placeAbove
+      ? Math.max(12, rect.top - 8)
+      : Math.min(window.innerHeight - 16, rect.bottom + 8);
+
+    let left = rect.left;
+    if (align === "center") {
+      left = rect.left + rect.width / 2 - w / 2;
+    } else if (align === "right") {
+      left = rect.right - w;
+    }
+    left = Math.max(12, Math.min(left, window.innerWidth - w - 12));
+    setCoords({ top: anchorTop, left, placeAbove });
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    updatePosition();
+    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("resize", updatePosition);
+    return () => {
+      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("resize", updatePosition);
+    };
+  }, [isOpen]);
+
+  return coords;
+}
+
+function PortalGlossaryContent({
+  term,
+  richEntry,
+  effectiveFormula,
+  effectiveExplanation,
+  coords,
+  popoverWidth,
+}: {
+  term: string;
+  richEntry?: GlossaryEntry;
+  effectiveFormula?: string;
+  effectiveExplanation: string;
+  coords: { top: number; left: number; placeAbove: boolean };
+  popoverWidth: number;
+}) {
+  return createPortal(
+    <div
+      role="tooltip"
+      className="fixed p-3.5 rounded-xl bg-[#090e1a]/98 border border-slate-700 text-slate-200 text-xs shadow-2xl shadow-black/95 z-[99999] font-sans normal-case tracking-normal backdrop-blur-md pointer-events-none break-words max-h-[72vh] overflow-y-auto"
+      style={{
+        top: coords.placeAbove ? undefined : `${coords.top}px`,
+        bottom: coords.placeAbove ? `${Math.max(12, window.innerHeight - coords.top)}px` : undefined,
+        left: `${coords.left}px`,
+        width: `min(${popoverWidth}px, calc(100vw - 24px))`,
+        zIndex: 99999,
+      }}
+    >
+      {richEntry ? (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-800">
+            <span className="font-bold text-cyan-300 font-mono text-xs">{richEntry.title}</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/40 text-cyan-300 font-mono shrink-0">
+              PLAIN ENGLISH
+            </span>
+          </div>
+          <div>
+            <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-semibold">
+              What it measures
+            </div>
+            <p className="text-xs text-slate-200 leading-relaxed mt-0.5">{richEntry.whatItMeasures}</p>
+          </div>
+          <div>
+            <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-semibold">
+              What changes &amp; states mean
+            </div>
+            <ul className="mt-1 space-y-1 text-[11px] text-slate-300 leading-snug">
+              {richEntry.statesAndShifts.map((item, idx) => (
+                <li key={idx} className="flex items-start gap-1.5">
+                  <span className="text-amber-400 shrink-0">&bull;</span>
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="pt-1.5 border-t border-slate-800">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-300 font-semibold">
+              Actionable rule
+            </div>
+            <p className="text-[11px] text-emerald-100 leading-snug mt-0.5">{richEntry.howToUse}</p>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex items-center justify-between pb-1 mb-1 border-b border-slate-800">
+            <span className="font-bold text-cyan-400 font-mono text-sm">{term}</span>
+            <span className="text-[10px] text-slate-500 font-mono">GLOSSARY</span>
+          </div>
+          {effectiveFormula && (
+            <div className="font-mono text-[11px] text-amber-300 bg-slate-900/90 px-1.5 py-0.5 rounded border border-slate-800 mb-1.5 break-all">
+              {effectiveFormula}
+            </div>
+          )}
+          <div className="text-xs leading-relaxed text-slate-300">{effectiveExplanation}</div>
+        </>
+      )}
+    </div>,
+    document.body
+  );
+}
+
 export function MetricTip({
   term,
   formula,
   explanation,
   children,
-  placement = "bottom",
+  placement = "auto",
   align = "center",
 }: MetricTipProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [coords, setCoords] = useState<{ top: number; left: number; placeAbove: boolean } | null>(null);
   const containerRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  const gloss = METRIC_GLOSSARY[term.toUpperCase()] || METRIC_GLOSSARY[term] || {};
+  const normTerm = term.toUpperCase();
+  const richEntry = OPTIONS_LAB_GLOSSARY[normTerm] || OPTIONS_LAB_GLOSSARY[term];
+  const gloss = METRIC_GLOSSARY[normTerm] || METRIC_GLOSSARY[term] || {};
   const effectiveFormula = formula || gloss.formula;
   const effectiveExplanation =
     explanation || gloss.explanation || "Financial metric definition and institutional significance.";
-
-  const updatePosition = () => {
-    if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const tooltipWidth = Math.min(320, window.innerWidth - 32);
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const placeAbove = placement === "top" || (spaceBelow < 200 && rect.top > 200);
-
-    const top = placeAbove ? rect.top - 8 : rect.bottom + 8;
-    let left = rect.left;
-    if (align === "center") {
-      left = rect.left + rect.width / 2 - tooltipWidth / 2;
-    } else if (align === "right") {
-      left = rect.right - tooltipWidth;
-    }
-    left = Math.max(16, Math.min(left, window.innerWidth - tooltipWidth - 16));
-    setCoords({ top, left, placeAbove });
-  };
-
-  useEffect(() => {
-    if (isOpen) {
-      updatePosition();
-      window.addEventListener("scroll", updatePosition, true);
-      window.addEventListener("resize", updatePosition);
-      return () => {
-        window.removeEventListener("scroll", updatePosition, true);
-        window.removeEventListener("resize", updatePosition);
-      };
-    }
-  }, [isOpen]);
+  const popoverWidth = richEntry ? 370 : 320;
+  const coords = usePortalPopoverPosition(containerRef, isOpen, placement, align, popoverWidth);
 
   return (
     <span
@@ -1235,32 +1336,66 @@ export function MetricTip({
       onBlur={() => setIsOpen(false)}
     >
       {children}
-      {isOpen && coords && mounted && typeof document !== "undefined" && createPortal(
-        <div
-          role="tooltip"
-          className="fixed p-3 rounded-lg bg-[#0a0f1d]/98 border border-slate-700 text-slate-200 text-sm shadow-2xl shadow-black/90 z-[99999] font-sans normal-case tracking-normal backdrop-blur-md pointer-events-none break-words"
-          style={{
-            top: coords.placeAbove ? undefined : `${coords.top}px`,
-            bottom: coords.placeAbove ? `${window.innerHeight - coords.top}px` : undefined,
-            left: `${coords.left}px`,
-            width: "min(320px, calc(100vw - 32px))",
-            zIndex: 99999,
-          }}
-        >
-          <div className="flex items-center justify-between pb-1 mb-1 border-b border-slate-800">
-            <span className="font-bold text-cyan-400 font-mono text-base">{term}</span>
-            <span className="text-xs text-slate-500 font-mono">GLOSSARY</span>
-          </div>
-          {effectiveFormula && (
-            <div className="font-mono text-xs text-amber-300 bg-slate-900/90 px-1.5 py-0.5 rounded border border-slate-800 mb-1.5 break-all">
-              {effectiveFormula}
-            </div>
-          )}
-          <div className="text-sm leading-relaxed text-slate-300">{effectiveExplanation}</div>
-        </div>,
-        document.body
+      {isOpen && coords && mounted && typeof document !== "undefined" && (
+        <PortalGlossaryContent
+          term={term}
+          richEntry={richEntry}
+          effectiveFormula={effectiveFormula}
+          effectiveExplanation={effectiveExplanation}
+          coords={coords}
+          popoverWidth={popoverWidth}
+        />
       )}
     </span>
+  );
+}
+
+export function ChartGuideTip({
+  term,
+  label = "How to Read",
+  placement = "auto",
+  align = "left",
+}: {
+  term: string;
+  label?: string;
+  placement?: "top" | "bottom" | "auto";
+  align?: "left" | "center" | "right";
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const normTerm = term.toUpperCase();
+  const richEntry = OPTIONS_LAB_GLOSSARY[normTerm] || OPTIONS_LAB_GLOSSARY[term];
+  const coords = usePortalPopoverPosition(buttonRef, isOpen, placement, align, 380);
+
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      onMouseEnter={() => setIsOpen(true)}
+      onMouseLeave={() => setIsOpen(false)}
+      onFocus={() => setIsOpen(true)}
+      onBlur={() => setIsOpen(false)}
+      onClick={() => setIsOpen((v) => !v)}
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-cyan-500/40 bg-cyan-950/60 hover:bg-cyan-900/70 text-[10px] font-mono font-semibold text-cyan-200 transition cursor-help"
+    >
+      <span>{label}</span>
+      <span className="text-cyan-400">ⓘ</span>
+      {isOpen && coords && mounted && typeof document !== "undefined" && (
+        <PortalGlossaryContent
+          term={term}
+          richEntry={richEntry}
+          effectiveExplanation={richEntry?.whatItMeasures || "Plain-English chart guide."}
+          coords={coords}
+          popoverWidth={380}
+        />
+      )}
+    </button>
   );
 }
 
