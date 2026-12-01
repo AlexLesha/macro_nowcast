@@ -608,9 +608,10 @@ export default function OptionsLabPage() {
             {c1 && (
               <>
 
-            {/* 6 Clock 1 KPI Cards (Single Horizontal Row on Desktop w/ Minimal Gap & Padding) */}
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-1.5 font-mono text-xs">
-              <div className="p-2 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between min-w-0">
+            {/* 6 Clock 1 KPI Cards (3 Cards x 2 Rows) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 font-mono text-xs">
+              {/* Row 1, Card 1: Next Monthly OPEX */}
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 h-full flex flex-col justify-between min-w-0">
                 <div>
                   <div className="text-slate-400 text-[10px] leading-tight">
                     <MetricTip term="OPEX CALENDAR">Next Monthly OPEX</MetricTip>
@@ -625,99 +626,8 @@ export default function OptionsLabPage() {
                 </div>
               </div>
 
-              <div className="p-2 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between min-w-0">
-                <div>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-1.5 gap-y-0.5">
-                    <span className="text-slate-400 text-[10px] leading-tight whitespace-normal">
-                      <MetricTip term="NET GEX REGIME">Net GEX Regime</MetricTip>
-                    </span>
-                    {c1.gex_strength && (
-                      <div
-                        className={`text-[10px] font-bold leading-tight whitespace-normal break-words ${SHORT_TAG_TEXT_STYLES[c1.gex_strength.color] || SHORT_TAG_TEXT_STYLES.GRAY
-                          }`}
-                      >
-                        {c1.gex_strength.label}
-                      </div>
-                    )}
-                  </div>
-                  <div className={`text-xs font-black mt-0.5 leading-tight ${c1.net_gex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                    {c1.net_gex_m >= 0 ? "+" : ""}{c1.net_gex_m}M <span className="text-[10px] text-slate-400">/ 1%</span>
-                  </div>
-                  <IntelBadgePill badge={badges.net_gex} showNote={Boolean(badges.net_gex?.relation_note?.includes("Override"))} compact />
-                </div>
-                <div className="text-[10px] text-slate-400 mt-0.5 leading-tight">
-                  <div>
-                    <MetricTip term="GAMMA FLIP">Flip</MetricTip> ${c1.gamma_flip} &bull; ${c1.put_wall}–${c1.call_wall}
-                  </div>
-                  {c1.gex_strength && (
-                    <div className="text-slate-500">
-                      {c1.gex_strength.pct_of_adv}% ADV &bull; {c1.gex_strength.dte_used} DTE
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="p-2 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between min-w-0">
-                <div>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-1.5 gap-y-0.5">
-                    <span className="text-slate-400 text-[10px] leading-tight whitespace-normal">
-                      <MetricTip term="VEX">Vanna (VEX)</MetricTip>
-                    </span>
-                    {c1.vanna_strength && (
-                      <div
-                        className={`text-[10px] font-bold leading-tight whitespace-normal break-words ${SHORT_TAG_TEXT_STYLES[c1.vanna_strength.color] || SHORT_TAG_TEXT_STYLES.GRAY
-                          }`}
-                      >
-                        {c1.vanna_strength.label}
-                      </div>
-                    )}
-                  </div>
-                  <div className={`text-xs font-black mt-0.5 leading-tight ${c1.total_vex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                    {c1.total_vex_m >= 0 ? "+" : ""}{c1.total_vex_m}M
-                  </div>
-                  <IntelBadgePill badge={badges.vanna} showNote={Boolean(badges.vanna?.relation_note?.includes("Catalyst"))} compact />
-                </div>
-                <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                  <div>Delta / −1% IV crush</div>
-                  {c1.vanna_strength && (
-                    <div>
-                      {c1.vanna_strength.pct_of_adv}% ADV &bull; {c1.vanna_strength.dte_used} DTE
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="p-2 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between min-w-0">
-                <div>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-1.5 gap-y-0.5">
-                    <span className="text-slate-400 text-[10px] leading-tight whitespace-normal">
-                      <MetricTip term="CEX">Charm (CEX)</MetricTip>
-                    </span>
-                    {c1.charm_strength && (
-                      <div
-                        className={`text-[10px] font-bold leading-tight whitespace-normal break-words ${SHORT_TAG_TEXT_STYLES[c1.charm_strength.color] || SHORT_TAG_TEXT_STYLES.GRAY
-                          }`}
-                      >
-                        {c1.charm_strength.label}
-                      </div>
-                    )}
-                  </div>
-                  <div className={`text-xs font-black mt-0.5 leading-tight ${c1.total_cex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                    {c1.total_cex_m >= 0 ? "+" : ""}{c1.total_cex_m}M
-                  </div>
-                  <IntelBadgePill badge={badges.charm} showNote={Boolean(badges.charm?.relation_note?.includes("Faded"))} compact />
-                </div>
-                <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                  <div>Mechanical flow / day</div>
-                  {c1.charm_strength && (
-                    <div>
-                      {c1.charm_strength.pct_of_adv}% ADV &bull; {c1.charm_strength.dte_used} DTE
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="p-2 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between min-w-0">
+              {/* Row 1, Card 2: OPEX Unpin Risk */}
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 h-full flex flex-col justify-between min-w-0">
                 <div>
                   <div className="text-slate-400 text-[10px] leading-tight whitespace-normal">
                     <MetricTip term="OPEX UNPIN RISK">OPEX Unpin Risk</MetricTip>
@@ -732,8 +642,8 @@ export default function OptionsLabPage() {
                 </div>
               </div>
 
-              {/* Card 6: Volume Regime vs. Historical ADV */}
-              <div className="p-2 rounded-lg bg-[#090e18] border border-slate-800 flex flex-col justify-between min-w-0">
+              {/* Row 1, Card 3: Volume Regime vs. Historical ADV */}
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 h-full flex flex-col justify-between min-w-0">
                 <div>
                   <div className="flex flex-wrap items-baseline justify-between gap-x-1.5 gap-y-0.5">
                     <span className="text-slate-400 text-[10px] leading-tight whitespace-normal">
@@ -775,6 +685,101 @@ export default function OptionsLabPage() {
                     {c1.volume_context.dealer_dominance_note}
                   </div>
                 )}
+              </div>
+
+              {/* Row 2, Card 1: Net GEX Regime */}
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 h-full flex flex-col justify-between min-w-0">
+                <div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-1.5 gap-y-0.5">
+                    <span className="text-slate-400 text-[10px] leading-tight whitespace-normal">
+                      <MetricTip term="NET GEX REGIME">Net GEX Regime</MetricTip>
+                    </span>
+                    {c1.gex_strength && (
+                      <div
+                        className={`text-[10px] font-bold leading-tight whitespace-normal break-words ${SHORT_TAG_TEXT_STYLES[c1.gex_strength.color] || SHORT_TAG_TEXT_STYLES.GRAY
+                          }`}
+                      >
+                        {c1.gex_strength.label}
+                      </div>
+                    )}
+                  </div>
+                  <div className={`text-xs font-black mt-0.5 leading-tight ${c1.net_gex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                    {c1.net_gex_m >= 0 ? "+" : ""}{c1.net_gex_m}M <span className="text-[10px] text-slate-400">/ 1%</span>
+                  </div>
+                  <IntelBadgePill badge={badges.net_gex} showNote={Boolean(badges.net_gex?.relation_note?.includes("Override"))} compact />
+                </div>
+                <div className="text-[10px] text-slate-400 mt-0.5 leading-tight">
+                  <div>
+                    <MetricTip term="GAMMA FLIP">Flip</MetricTip> ${c1.gamma_flip} &bull; ${c1.put_wall}–${c1.call_wall}
+                  </div>
+                  {c1.gex_strength && (
+                    <div className="text-slate-500">
+                      {c1.gex_strength.pct_of_adv}% ADV &bull; {c1.gex_strength.dte_used} DTE
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Row 2, Card 2: Vanna (VEX) */}
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 h-full flex flex-col justify-between min-w-0">
+                <div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-1.5 gap-y-0.5">
+                    <span className="text-slate-400 text-[10px] leading-tight whitespace-normal">
+                      <MetricTip term="VEX">Vanna (VEX)</MetricTip>
+                    </span>
+                    {c1.vanna_strength && (
+                      <div
+                        className={`text-[10px] font-bold leading-tight whitespace-normal break-words ${SHORT_TAG_TEXT_STYLES[c1.vanna_strength.color] || SHORT_TAG_TEXT_STYLES.GRAY
+                          }`}
+                      >
+                        {c1.vanna_strength.label}
+                      </div>
+                    )}
+                  </div>
+                  <div className={`text-xs font-black mt-0.5 leading-tight ${c1.total_vex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                    {c1.total_vex_m >= 0 ? "+" : ""}{c1.total_vex_m}M
+                  </div>
+                  <IntelBadgePill badge={badges.vanna} showNote={Boolean(badges.vanna?.relation_note?.includes("Catalyst"))} compact />
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                  <div>Delta / −1% IV crush</div>
+                  {c1.vanna_strength && (
+                    <div>
+                      {c1.vanna_strength.pct_of_adv}% ADV &bull; {c1.vanna_strength.dte_used} DTE
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Row 2, Card 3: Charm (CEX) */}
+              <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 h-full flex flex-col justify-between min-w-0">
+                <div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-1.5 gap-y-0.5">
+                    <span className="text-slate-400 text-[10px] leading-tight whitespace-normal">
+                      <MetricTip term="CEX">Charm (CEX)</MetricTip>
+                    </span>
+                    {c1.charm_strength && (
+                      <div
+                        className={`text-[10px] font-bold leading-tight whitespace-normal break-words ${SHORT_TAG_TEXT_STYLES[c1.charm_strength.color] || SHORT_TAG_TEXT_STYLES.GRAY
+                          }`}
+                      >
+                        {c1.charm_strength.label}
+                      </div>
+                    )}
+                  </div>
+                  <div className={`text-xs font-black mt-0.5 leading-tight ${c1.total_cex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                    {c1.total_cex_m >= 0 ? "+" : ""}{c1.total_cex_m}M
+                  </div>
+                  <IntelBadgePill badge={badges.charm} showNote={Boolean(badges.charm?.relation_note?.includes("Faded"))} compact />
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                  <div>Mechanical flow / day</div>
+                  {c1.charm_strength && (
+                    <div>
+                      {c1.charm_strength.pct_of_adv}% ADV &bull; {c1.charm_strength.dte_used} DTE
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
