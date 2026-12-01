@@ -137,6 +137,7 @@ export default function VPRadarPage() {
   const dtw = data?.dtw_analogs || {};
   const sectors: any[] = data?.capital_cycle_vs_crowding || [];
   const globalCtx = data?.global_macro_context || {};
+  const zulaufCycleStrip: any[] = data?.zulauf_cycle_momentum?.tickers || [];
   const guides = data?.plain_english_guides || {};
   const dbTiers = data?.db_cache_tiers || {};
 
@@ -487,6 +488,94 @@ export default function VPRadarPage() {
 
       {/* 1B. GRANULAR LABOR CYCLE WATERFALL & 75/25 SERVICE-WEIGHTED PMI */}
       <LaborPmiScorecard titlePrefix="1B." />
+
+      {/* 1C. ZULAUF MULTI-TIMEFRAME CYCLE MOMENTUM & NON-CONFIRMATION STRIP */}
+      {zulaufCycleStrip.length > 0 && (
+        <section className="p-5 rounded-2xl bg-[#0c121e] border border-slate-800 shadow-xl space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+            <div>
+              <div className="text-xs font-mono text-cyan-400 font-bold uppercase tracking-wider">
+                1C. ZULAUF CYCLE TIMING &bull; WEEKLY DIVERGENCE &amp; RUBBER-BAND ENGINE
+              </div>
+              <p className="text-xs text-slate-400 font-sans mt-0.5">
+                Detects <MetricTip term="BEARISH NON-CONFIRMATION">Bearish Non-Confirmations</MetricTip>,{" "}
+                <MetricTip term="RUBBER-BAND LIQUIDATION">Rubber-Band Liquidation Bottoms</MetricTip>, and{" "}
+                <MetricTip term="MONTHLY COPPOCK">Monthly Coppock Secular Turns</MetricTip> across macro bellwethers.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 font-mono text-xs">
+            {zulaufCycleStrip.map((z: any) => {
+              const toneColor =
+                z.tone === "rose"
+                  ? "text-rose-300"
+                  : z.tone === "amber"
+                    ? "text-amber-300"
+                    : z.tone === "emerald"
+                      ? "text-emerald-300"
+                      : z.tone === "blue"
+                        ? "text-cyan-300"
+                        : "text-slate-300";
+              return (
+                <div key={z.ticker} className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col justify-between space-y-2 min-w-0">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-1">
+                      <span className="text-sm font-black text-white">${z.ticker}</span>
+                      <span className={`text-[10px] font-bold whitespace-normal break-words ${toneColor}`}>
+                        {z.badge_label}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 pt-1 border-t border-slate-800/80 text-[10px]">
+                      <div className="min-w-0">
+                        <div className="text-slate-500">
+                          <MetricTip term="ZULAUF WEEKLY MACD">Wk MACD</MetricTip>
+                        </div>
+                        <div className={`font-bold whitespace-normal break-words ${
+                          z.weekly_macd?.state === "TURNING_UP" || z.weekly_macd?.state === "BULLISH"
+                            ? "text-emerald-400"
+                            : "text-rose-400"
+                        }`}>
+                          {z.weekly_macd?.state?.replace("_", " ")}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-slate-500">
+                          <MetricTip term="MONTHLY COPPOCK">Coppock</MetricTip>
+                        </div>
+                        <div className={`font-bold ${
+                          z.monthly_coppock?.slope === "RISING"
+                            ? "text-emerald-400"
+                            : z.monthly_coppock?.slope === "FALLING"
+                              ? "text-rose-400"
+                              : "text-slate-300"
+                        }`}>
+                          {z.monthly_coppock?.slope || "FLAT"}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-slate-500">
+                          <MetricTip term="20W DEPARTURE Z">20w Z</MetricTip>
+                        </div>
+                        <div className={`font-bold ${
+                          Number(z.departure_z_3y ?? 0) <= -2.0
+                            ? "text-emerald-400"
+                            : Number(z.departure_z_3y ?? 0) >= 2.0
+                              ? "text-rose-400"
+                              : "text-cyan-300"
+                        }`}>
+                          {Number(z.departure_z_3y ?? 0) >= 0 ? "+" : ""}{z.departure_z_3y}σ
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[10px] font-sans text-slate-400 leading-snug">{z.plain_english}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* 2. REAL-TIME LPPL BUBBLE & CRASH CLIMAX SCANNER */}
       {data && (

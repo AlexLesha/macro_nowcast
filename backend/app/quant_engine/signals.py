@@ -867,3 +867,432 @@ def compute_empirical_quad_alignment_score(ticker: str, current_quad: str) -> fl
     return 50.0  # Default neutral for non-indexed tickers
 
 
+# ==============================================================================
+# 4. ZULAUF MULTI-TIMEFRAME DIVERGENCE & "RUBBER-BAND" CYCLE ENGINE (UPGRADE 1)
+# ==============================================================================
+
+_ZULAUF_TICKER_MEM_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_ZULAUF_STRIP_MEM_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+ZULAUF_BELLWETHER_TICKERS: List[str] = ["SPY", "QQQ", "SMH", "TLT", "GLD"]
+
+
+def _zulauf_extract_ohlc(df_daily: pd.DataFrame) -> Tuple[pd.Series, Optional[pd.Series], Optional[pd.Series]]:
+    cols_lower = {str(c).lower(): c for c in df_daily.columns}
+    close_col = cols_lower.get("close") or cols_lower.get("adj close") or df_daily.columns[0]
+    close = pd.to_numeric(df_daily[close_col], errors="coerce").dropna()
+    high = pd.to_numeric(df_daily[cols_lower["high"]], errors="coerce").dropna() if "high" in cols_lower else None
+    low = pd.to_numeric(df_daily[cols_lower["low"]], errors="coerce").dropna() if "low" in cols_lower else None
+    if not isinstance(close.index, pd.DatetimeIndex):
+        close.index = pd.to_datetime(close.index)
+    close = close.sort_index()
+    if high is not None:
+        if not isinstance(high.index, pd.DatetimeIndex):
+            high.index = pd.to_datetime(high.index)
+        high = high.sort_index()
+    if low is not None:
+        if not isinstance(low.index, pd.DatetimeIndex):
+            low.index = pd.to_datetime(low.index)
+        low = low.sort_index()
+    return close, high, low
+
+
+def _zulauf_wma(series: pd.Series, window: int) -> pd.Series:
+    weights = np.arange(1, window + 1, dtype=float)
+    w_sum = weights.sum()
+    return series.rolling(window, min_periods=window).apply(
+        lambda x: float(np.dot(x, weights) / w_sum),
+        raw=True,
+    )
+
+
+def _zulauf_resample_monthly(close: pd.Series) -> pd.Series:
+    try:
+        return close.resample("ME").last().dropna()
+    except (ValueError, KeyError):
+        return close.resample("M").last().dropna()
+
+
+def compute_zulauf_cycle_momentum(
+    df_daily: pd.DataFrame,
+    ticker: str = "SPY",
+    include_series: bool = False,
+) -> Dict[str, Any]:
+    """
+    Zulauf Upgrade 1: Multi-Timeframe Divergence & "Rubber-Band" Engine.
+    - Weekly Friday fast MACD(8, 17, 9)
+    - Monthly Coppock Curve = WMA(10, ROC(14) + ROC(11)) & Monthly MACD(12, 26, 9)
+    - 20-week EMA departure % + 3-year (156w) Z-score
+    - Automated state classifier:
+        BEARISH_NON_CONFIRMATION | RUBBER_BAND_LIQUIDATION | CLIMAX_TOP_WARNING
+    """
+    sym = (ticker or "SPY").strip().upper()
+    empty_res: Dict[str, Any] = {
+        "ticker": sym,
+        "available": False,
+        "weekly_macd": {"line": 0.0, "signal": 0.0, "hist": 0.0, "state": "NEUTRAL"},
+        "monthly_macd": {"line": 0.0, "signal": 0.0, "hist": 0.0, "pct_rank": 50.0},
+        "monthly_coppock": {"value": 0.0, "slope": "FLAT"},
+        "departure_20w_pct": 0.0,
+        "departure_z_3y": 0.0,
+        "single_day_reversal_2atr": False,
+        "cycle_tag": "INSUFFICIENT_DATA",
+        "badge_label": "Insufficient Cycle Data",
+        "tone": "slate",
+        "plain_english": f"Not enough weekly/monthly price history to evaluate {sym} cycle momentum.",
+    }
+    if include_series:
+        empty_res["weekly_series"] = []
+
+    if df_daily is None or df_daily.empty:
+        return empty_res
+
+    close, high, low = _zulauf_extract_ohlc(df_daily)
+    if len(close) < 120:
+        return empty_res
+
+    weekly_close = close.resample("W-FRI").last().dropna()
+    if len(weekly_close) < 35:
+        return empty_res
+
+    # 1. Fast Weekly MACD (Zulauf 8 / 17 / 9)
+    w_ema8 = weekly_close.ewm(span=8, adjust=False).mean()
+    w_ema17 = weekly_close.ewm(span=17, adjust=False).mean()
+    w_macd_line = w_ema8 - w_ema17
+    w_macd_sig = w_macd_line.ewm(span=9, adjust=False).mean()
+    w_macd_hist = w_macd_line - w_macd_sig
+
+    curr_w_line = float(w_macd_line.iloc[-1])
+    curr_w_sig = float(w_macd_sig.iloc[-1])
+    curr_w_hist = float(w_macd_hist.iloc[-1])
+    prev_w_hist = float(w_macd_hist.iloc[-2]) if len(w_macd_hist) >= 2 else curr_w_hist
+    prev2_w_hist = float(w_macd_hist.iloc[-3]) if len(w_macd_hist) >= 3 else prev_w_hist
+
+    if curr_w_hist > prev_w_hist and curr_w_line < 0:
+        w_state = "TURNING_UP"
+    elif curr_w_line > curr_w_sig and curr_w_line >= 0:
+        w_state = "BULLISH"
+    elif curr_w_hist < prev_w_hist and curr_w_line > 0:
+        w_state = "TURNING_DOWN"
+    else:
+        w_state = "BEARISH" if curr_w_line < 0 else "NEUTRAL"
+
+    # 2. Monthly Coppock & Monthly MACD(12, 26, 9)
+    monthly_close = _zulauf_resample_monthly(close)
+    copp_val = 0.0
+    copp_slope = "FLAT"
+    m_macd_curr, m_sig_curr, m_hist_curr, m_pct_rank = 0.0, 0.0, 0.0, 50.0
+
+    if len(monthly_close) >= 26:
+        roc14 = monthly_close.pct_change(14) * 100.0
+        roc11 = monthly_close.pct_change(11) * 100.0
+        coppock_ser = _zulauf_wma((roc14 + roc11).dropna(), 10).dropna()
+        if len(coppock_ser) >= 2:
+            copp_val = float(coppock_ser.iloc[-1])
+            copp_prev = float(coppock_ser.iloc[-2])
+            if copp_val > copp_prev + 0.15:
+                copp_slope = "RISING"
+            elif copp_val < copp_prev - 0.15:
+                copp_slope = "FALLING"
+            else:
+                copp_slope = "FLAT"
+
+        m_ema12 = monthly_close.ewm(span=12, adjust=False).mean()
+        m_ema26 = monthly_close.ewm(span=26, adjust=False).mean()
+        m_line = m_ema12 - m_ema26
+        m_sig = m_line.ewm(span=9, adjust=False).mean()
+        m_hist = m_line - m_sig
+        m_macd_curr = float(m_line.iloc[-1])
+        m_sig_curr = float(m_sig.iloc[-1])
+        m_hist_curr = float(m_hist.iloc[-1])
+        m_clean = m_line.dropna()
+        if len(m_clean) >= 6:
+            m_pct_rank = round(float((m_clean <= m_macd_curr).mean() * 100.0), 1)
+
+    # 3. 20-Week EMA Departure & 3-Year (156w) Rolling Z-Score
+    ema_20w = weekly_close.ewm(span=20, adjust=False).mean()
+    dep_20w = ((weekly_close - ema_20w) / ema_20w.replace(0, np.nan)) * 100.0
+    dep_mean_3y = dep_20w.rolling(156, min_periods=26).mean()
+    dep_std_3y = dep_20w.rolling(156, min_periods=26).std().replace(0, np.nan)
+    dep_z_3y = ((dep_20w - dep_mean_3y) / dep_std_3y).fillna(0.0)
+
+    curr_dep_pct = float(dep_20w.iloc[-1])
+    curr_dep_z = float(dep_z_3y.iloc[-1])
+
+    # 4. Single-day Climax Reversal (> 2x 14D ATR) near 52w High
+    reversal_2atr = False
+    if len(close) >= 20 and high is not None and low is not None:
+        df_hlc = pd.concat([high.rename("h"), low.rename("l"), close.rename("c")], axis=1).dropna()
+        if len(df_hlc) >= 20:
+            prev_c = df_hlc["c"].shift(1)
+            tr = pd.concat(
+                [
+                    (df_hlc["h"] - df_hlc["l"]).abs(),
+                    (df_hlc["h"] - prev_c).abs(),
+                    (df_hlc["l"] - prev_c).abs(),
+                ],
+                axis=1,
+            ).max(axis=1)
+            atr14 = float(tr.rolling(14, min_periods=10).mean().iloc[-1])
+            last_h = float(df_hlc["h"].iloc[-1])
+            last_c = float(df_hlc["c"].iloc[-1])
+            prev_close = float(df_hlc["c"].iloc[-2])
+            peak_52w = float(df_hlc["c"].tail(252).max())
+            if atr14 > 0 and last_c >= peak_52w * 0.94:
+                drop_intraday = last_h - last_c
+                drop_close = prev_close - last_c
+                if max(drop_intraday, drop_close) >= 2.0 * atr14:
+                    reversal_2atr = True
+
+    # 5. Automated Zulauf State Classifier
+    w_last = float(weekly_close.iloc[-1])
+    high_26w = float(weekly_close.tail(26).max())
+    near_26w_high = w_last >= high_26w * 0.985
+
+    recent_6w_macd = w_macd_line.tail(6)
+    prior_20w_macd = w_macd_line.iloc[-26:-6] if len(w_macd_line) >= 26 else w_macd_line.iloc[:-6]
+    recent_macd_peak = float(recent_6w_macd.max()) if not recent_6w_macd.empty else curr_w_line
+    prior_macd_peak = float(prior_20w_macd.max()) if not prior_20w_macd.empty else recent_macd_peak
+
+    bearish_non_conf = bool(
+        near_26w_high and prior_macd_peak > 0 and recent_macd_peak <= prior_macd_peak * 0.85
+    )
+    rubber_band_liq = bool(curr_dep_z <= -2.0 and curr_w_hist > prev_w_hist > prev2_w_hist)
+    climax_top = bool(m_macd_curr > 0 and m_pct_rank >= 90.0 and curr_dep_z >= 2.2 and reversal_2atr)
+
+    if climax_top:
+        cycle_tag = "CLIMAX_TOP_WARNING"
+        badge_label = "🔥 Climax Risk"
+        tone = "rose"
+        plain_english = (
+            f"{sym} Monthly MACD is at the {m_pct_rank:.0f}th pctile with +{curr_dep_z:.2f}σ 20w extension "
+            f"and a >2× ATR reversal—classic Zulauf climax top warning."
+        )
+    elif rubber_band_liq:
+        cycle_tag = "RUBBER_BAND_LIQUIDATION"
+        badge_label = "🧲 Rubber-Band Stretch"
+        tone = "emerald"
+        plain_english = (
+            f"Weekly momentum stretched to a {curr_dep_z:.2f}σ liquidation extreme ({curr_dep_pct:+.1f}% vs 20w EMA) "
+            f"and histogram is decelerating for 2 consecutive weeks—classic medium-term bounce setup."
+        )
+    elif bearish_non_conf:
+        cycle_tag = "BEARISH_NON_CONFIRMATION"
+        badge_label = "⚠️ Bearish Non-Confirmation"
+        tone = "amber"
+        pct_drop = round((1.0 - (recent_macd_peak / max(1e-6, prior_macd_peak))) * 100.0, 0)
+        plain_english = (
+            f"{sym} is within 1.5% of its 26-week high while Weekly MACD peaked {pct_drop:.0f}% below its prior high—"
+            f"deteriorating internal momentum warrants tightening stops or hedging."
+        )
+    elif curr_w_line > curr_w_sig and curr_dep_z > -1.0:
+        cycle_tag = "CONFIRMED_UPTREND"
+        badge_label = "📈 Confirmed Momentum"
+        tone = "emerald"
+        plain_english = (
+            f"{sym} Weekly MACD ({curr_w_line:+.2f}) is above signal with healthy 20w extension ({curr_dep_z:+.2f}σ); "
+            f"Monthly Coppock slope is {copp_slope}."
+        )
+    elif curr_dep_z <= -1.25:
+        cycle_tag = "OVERSOLD_PULLBACK"
+        badge_label = "🧭 Oversold Extension"
+        tone = "blue"
+        plain_english = (
+            f"{sym} sits {curr_dep_z:.2f}σ below its 20w EMA ({curr_dep_pct:+.1f}%); watch for 2 consecutive "
+            f"rising weekly MACD histogram bars to trigger a Rubber-Band bounce."
+        )
+    else:
+        cycle_tag = "NEUTRAL_CONSOLIDATION"
+        badge_label = "⚖️ Neutral Cycle"
+        tone = "slate"
+        plain_english = (
+            f"{sym} sits {curr_dep_pct:+.1f}% from its 20w EMA ({curr_dep_z:+.2f}σ) with Weekly MACD {w_state} "
+            f"and Monthly Coppock {copp_slope}."
+        )
+
+    out: Dict[str, Any] = {
+        "ticker": sym,
+        "available": True,
+        "as_of_date": weekly_close.index[-1].strftime("%Y-%m-%d"),
+        "weekly_macd": {
+            "line": round(curr_w_line, 2),
+            "signal": round(curr_w_sig, 2),
+            "hist": round(curr_w_hist, 2),
+            "state": w_state,
+        },
+        "monthly_macd": {
+            "line": round(m_macd_curr, 2),
+            "signal": round(m_sig_curr, 2),
+            "hist": round(m_hist_curr, 2),
+            "pct_rank": m_pct_rank,
+        },
+        "monthly_coppock": {
+            "value": round(copp_val, 2),
+            "slope": copp_slope,
+        },
+        "departure_20w_pct": round(curr_dep_pct, 2),
+        "departure_z_3y": round(curr_dep_z, 2),
+        "single_day_reversal_2atr": reversal_2atr,
+        "cycle_tag": cycle_tag,
+        "badge_label": badge_label,
+        "tone": tone,
+        "plain_english": plain_english,
+    }
+
+    if include_series:
+        w_df = pd.DataFrame(
+            {
+                "date": [d.strftime("%Y-%m-%d") for d in weekly_close.index],
+                "close": weekly_close.values,
+                "macd_line": w_macd_line.values,
+                "macd_signal": w_macd_sig.values,
+                "macd_hist": w_macd_hist.values,
+                "departure_20w_pct": dep_20w.values,
+                "departure_z_3y": dep_z_3y.values,
+            }
+        ).tail(104)
+        out["weekly_series"] = [
+            {
+                "date": r["date"],
+                "close": round(float(r["close"]), 2),
+                "macd_line": round(float(r["macd_line"]), 3),
+                "macd_signal": round(float(r["macd_signal"]), 3),
+                "macd_hist": round(float(r["macd_hist"]), 3),
+                "departure_20w_pct": round(float(r["departure_20w_pct"]), 2),
+                "departure_z_3y": round(float(r["departure_z_3y"]), 2),
+            }
+            for _, r in w_df.iterrows()
+        ]
+
+    return _sanitize_floats(out)
+
+
+def _download_5y_ohlcv_single(ticker: str) -> pd.DataFrame:
+    import yfinance as yf
+    sym = (ticker or "SPY").strip().upper()
+    df = yf.download(sym, period="5y", interval="1d", progress=False, auto_adjust=True)
+    if df is None or df.empty:
+        return pd.DataFrame()
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = [c[0] for c in df.columns]
+    return df
+
+
+def compute_zulauf_cycle_strip(
+    tickers: Optional[List[str]] = None,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """
+    Computes and caches (4h DB + 15m memory) the Zulauf Cycle Momentum Strip
+    for core bellwethers (SPY, QQQ, SMH, TLT, GLD).
+    """
+    import time as _time
+    import yfinance as yf
+
+    syms = [s.strip().upper() for s in (tickers or ZULAUF_BELLWETHER_TICKERS) if s.strip()]
+    cache_key = "zulauf_cycle_strip_v1"
+    is_default = syms == ZULAUF_BELLWETHER_TICKERS
+
+    if is_default and not force_refresh:
+        mem = _ZULAUF_STRIP_MEM_CACHE.get(cache_key)
+        if mem and (_time.time() - mem[0]) < 900:
+            return mem[1]
+        try:
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+            except ImportError:
+                from backend.app.db.stock_compressed_store import StockCompressedStore
+            db_cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=14400)
+            if db_cached and db_cached.get("tickers"):
+                _ZULAUF_STRIP_MEM_CACHE[cache_key] = (_time.time(), db_cached)
+                return db_cached
+        except Exception:
+            pass
+
+    items: List[Dict[str, Any]] = []
+    by_ticker: Dict[str, Dict[str, Any]] = {}
+    try:
+        raw = yf.download(syms, period="5y", interval="1d", group_by="ticker", progress=False, auto_adjust=True)
+        for sym in syms:
+            df_t = pd.DataFrame()
+            if isinstance(raw.columns, pd.MultiIndex) and sym in raw.columns.get_level_values(0):
+                df_t = raw[sym].dropna(how="all")
+            elif not isinstance(raw.columns, pd.MultiIndex) and len(syms) == 1:
+                df_t = raw.dropna(how="all")
+            if df_t.empty:
+                df_t = _download_5y_ohlcv_single(sym)
+            res_t = compute_zulauf_cycle_momentum(df_t, ticker=sym, include_series=False)
+            items.append(res_t)
+            by_ticker[sym] = res_t
+    except Exception as exc:
+        logger.warning(f"compute_zulauf_cycle_strip batch fallback: {exc}")
+        for sym in syms:
+            try:
+                df_t = _download_5y_ohlcv_single(sym)
+                res_t = compute_zulauf_cycle_momentum(df_t, ticker=sym, include_series=False)
+            except Exception:
+                res_t = compute_zulauf_cycle_momentum(pd.DataFrame(), ticker=sym, include_series=False)
+            items.append(res_t)
+            by_ticker[sym] = res_t
+
+    payload = _sanitize_floats(
+        {
+            "as_of_utc": datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+            "tickers": items,
+            "by_ticker": by_ticker,
+        }
+    )
+
+    if is_default and items:
+        _ZULAUF_STRIP_MEM_CACHE[cache_key] = (_time.time(), payload)
+        try:
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+            except ImportError:
+                from backend.app.db.stock_compressed_store import StockCompressedStore
+            StockCompressedStore.save_macro_liquidity_payload(cache_key, payload)
+        except Exception:
+            pass
+
+    return payload
+
+
+def compute_zulauf_momentum_for_ticker(
+    ticker: str = "SPY",
+    include_series: bool = False,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """
+    Fast helper for /options-lab and /options-replay to get Zulauf Weekly/Monthly Divergence.
+    Reuses cached bellwether strip when include_series=False.
+    """
+    import time as _time
+
+    sym = (ticker or "SPY").strip().upper()
+    if not include_series and sym in ZULAUF_BELLWETHER_TICKERS and not force_refresh:
+        try:
+            strip = compute_zulauf_cycle_strip(ZULAUF_BELLWETHER_TICKERS, force_refresh=False)
+            hit = (strip.get("by_ticker") or {}).get(sym)
+            if hit and hit.get("available"):
+                return hit
+        except Exception:
+            pass
+
+    mkey = f"{sym}:{int(include_series)}"
+    if not force_refresh:
+        mem = _ZULAUF_TICKER_MEM_CACHE.get(mkey)
+        if mem and (_time.time() - mem[0]) < 1800:
+            return mem[1]
+
+    try:
+        df_t = _download_5y_ohlcv_single(sym)
+        res = compute_zulauf_cycle_momentum(df_t, ticker=sym, include_series=include_series)
+    except Exception as exc:
+        logger.warning(f"compute_zulauf_momentum_for_ticker({sym}) error: {exc}")
+        res = compute_zulauf_cycle_momentum(pd.DataFrame(), ticker=sym, include_series=include_series)
+
+    if res.get("available"):
+        _ZULAUF_TICKER_MEM_CACHE[mkey] = (_time.time(), res)
+    return res
+
+
+

@@ -735,6 +735,16 @@ class OptionsAndVolatilitySurfaceEngine:
                 "WHERE TO LOOK NEXT: With no index correlation distortion, rely on `/stock-analysis`, `/vp-radar`, and `/trade-ideas` for fundamental selection."
             )
 
+        def_rot: Dict[str, Any] = {}
+        try:
+            try:
+                from backend.app.quant_engine.forty_two_macro_engine import compute_defensive_rotation_and_concentration
+            except ImportError:
+                from app.quant_engine.forty_two_macro_engine import compute_defensive_rotation_and_concentration
+            def_rot = compute_defensive_rotation_and_concentration(close_df=close_df)
+        except Exception:
+            def_rot = {}
+
         return {
             "implied_sector_corr_pct": curr_corr,
             "corr_1y_percentile": corr_1y_pct,
@@ -745,6 +755,7 @@ class OptionsAndVolatilitySurfaceEngine:
             "signal_status": signal_status,
             "plain_english_verdict": verdict,
             "model_complement_and_next_step": complement,
+            "defensive_rotation_and_concentration": def_rot,
         }
 
     # =========================================================================
@@ -1462,7 +1473,7 @@ class OptionsAndVolatilitySurfaceEngine:
         force_slow: bool = False,
     ) -> Dict[str, Any]:
         clean_tk = (target_ticker or "SPY").strip().upper()
-        cache_key = f"options_lab_v5_{clean_tk}"
+        cache_key = f"options_lab_v6_{clean_tk}"
         now = time.time()
 
         # Tier 3A: In-Memory Hot Cache (5 min)
@@ -1758,6 +1769,11 @@ class OptionsAndVolatilitySurfaceEngine:
                 "forty_two_macro_volatility_gate": vol_gate_status,
                 "vol_gate_color": vol_gate_color,
                 "accord_2_0_prob": accord_prob,
+                "global_liquidity_tap": (
+                    gms_liq.get("global_liquidity_tap")
+                    or raw_liq.get("global_liquidity_tap")
+                    or (raw_liq.get("us_net_liquidity") or {}).get("global_liquidity_tap")
+                ),
             },
             "predictive_outlook": predictive_outlook,
             "executive_synthesis": {

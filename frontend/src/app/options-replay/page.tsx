@@ -59,7 +59,7 @@ const DEFAULT_BASE_TICKERS = [
   "EEM",
 ];
 
-type SubPaneMode = "cash_vol" | "net_gex" | "vrp_z" | "vix_slope";
+type SubPaneMode = "cash_vol" | "net_gex" | "vrp_z" | "vix_slope" | "weekly_macd" | "departure_z";
 type StrikeTab = "split_gex" | "oi_vs_vgex" | "oi_vs_vol" | "vanna" | "charm";
 
 const STRENGTH_BADGE: Record<string, string> = {
@@ -473,6 +473,19 @@ export default function OptionsReplayPage() {
         const color = val >= 2.0 || val <= -1.5 ? "rgba(244,63,94,0.85)" : val >= 0.5 ? "rgba(16,185,129,0.8)" : "rgba(56,189,248,0.65)";
         return { time: d.date as Time, value: val, color };
       }
+      if (subPane === "weekly_macd") {
+        const val = Number(d.weekly_macd_hist ?? 0);
+        return {
+          time: d.date as Time,
+          value: val,
+          color: val >= 0 ? "rgba(16,185,129,0.8)" : "rgba(244,63,94,0.85)",
+        };
+      }
+      if (subPane === "departure_z") {
+        const z = Number(d.departure_z_3y ?? 0);
+        const color = z <= -2.0 ? "rgba(16,185,129,0.9)" : z >= 2.0 ? "rgba(244,63,94,0.9)" : "rgba(56,189,248,0.7)";
+        return { time: d.date as Time, value: z, color };
+      }
       // vix_slope
       const slope = Number(d.macro_vol?.term_slope_30_93 ?? 0.95);
       return {
@@ -482,6 +495,25 @@ export default function OptionsReplayPage() {
       };
     });
     subSeries.setData(subData);
+
+    if (subPane === "weekly_macd") {
+      const macdLine = chart.addSeries(LineSeries, {
+        priceScaleId: "sub",
+        color: "#38bdf8",
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+      const macdSig = chart.addSeries(LineSeries, {
+        priceScaleId: "sub",
+        color: "#f59e0b",
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+      macdLine.setData(timeline.map((d) => ({ time: d.date as Time, value: Number(d.weekly_macd_line ?? 0) })));
+      macdSig.setData(timeline.map((d) => ({ time: d.date as Time, value: Number(d.weekly_macd_signal ?? 0) })));
+    }
 
     chart.timeScale().fitContent();
 
@@ -621,6 +653,25 @@ export default function OptionsReplayPage() {
                 </button>
               </div>
             </form>
+            {payload?.zulauf_momentum?.available && (
+              <span
+                className={`px-2 py-0.5 rounded border text-[11px] font-mono font-bold ${
+                  payload.zulauf_momentum.tone === "rose"
+                    ? "bg-rose-950/70 border-rose-500/50 text-rose-300"
+                    : payload.zulauf_momentum.tone === "amber"
+                      ? "bg-amber-950/70 border-amber-500/50 text-amber-300"
+                      : payload.zulauf_momentum.tone === "emerald"
+                        ? "bg-emerald-950/70 border-emerald-500/50 text-emerald-300"
+                        : "bg-slate-900 border-slate-700 text-slate-300"
+                }`}
+                title={payload.zulauf_momentum.plain_english}
+              >
+                <MetricTip term="ZULAUF WEEKLY MACD">
+                  {payload.zulauf_momentum.badge_label} ({Number(payload.zulauf_momentum.departure_z_3y ?? 0) >= 0 ? "+" : ""}
+                  {payload.zulauf_momentum.departure_z_3y}σ)
+                </MetricTip>
+              </span>
+            )}
           </div>
 
           {/* 1Y Hit-Rate Strip */}
@@ -685,6 +736,8 @@ export default function OptionsReplayPage() {
               { id: "net_gex", label: "Net GEX ($M)" },
               { id: "vrp_z", label: "VRP 252d Z" },
               { id: "vix_slope", label: "VIX:VIX3M" },
+              { id: "weekly_macd", label: "Wk MACD (8/17)" },
+              { id: "departure_z", label: "20w Dep Z" },
             ].map((item) => (
               <button
                 key={item.id}
@@ -754,6 +807,8 @@ export default function OptionsReplayPage() {
               {subPane === "net_gex" && <span>Green +GEX Cushion / Red −GEX Accelerator</span>}
               {subPane === "vrp_z" && <span>Green Healthy (+0.5σ..+1.8σ) / Red Stress</span>}
               {subPane === "vix_slope" && <span>Red Backwardation (&gt;1.02) / Green Steep Contango</span>}
+              {subPane === "weekly_macd" && <span>Hist + Cyan Wk MACD(8,17) / Amber Signal(9)</span>}
+              {subPane === "departure_z" && <span>Green Oversold (&le;−2σ) / Red Overbought (&ge;+2σ)</span>}
             </div>
           </div>
         )}

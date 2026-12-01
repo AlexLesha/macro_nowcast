@@ -444,6 +444,26 @@ export default function SingleStockAnalysisPage() {
                     <MetricTip term="FWD P/E" placement="bottom" align="right">FWD P/E</MetricTip>:{" "}
                     <strong className="text-white">{data?.forward_pe != null ? `${data.forward_pe}x` : (line1?.forward_pe != null ? `${line1.forward_pe}x` : "N/A")}</strong>
                   </span>
+                  {data?.margin_cycle_risk?.available && (
+                    <>
+                      <span>•</span>
+                      <span
+                        className={`font-bold ${
+                          data.margin_cycle_risk.tone === "rose"
+                            ? "text-rose-400"
+                            : data.margin_cycle_risk.tone === "amber"
+                              ? "text-amber-300"
+                              : data.margin_cycle_risk.tone === "emerald"
+                                ? "text-emerald-400"
+                                : "text-slate-300"
+                        }`}
+                      >
+                        <MetricTip term="CYCLE MARGIN GAUGE">
+                          {data.margin_cycle_risk.badge_label} ({data.margin_cycle_risk.margin_expansion_ratio}x)
+                        </MetricTip>
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1420,6 +1440,51 @@ export default function SingleStockAnalysisPage() {
                   </p>
                 </div>
               </div>
+
+              {/* ZULAUF CYCLE MARGIN GAUGE (EARNINGS-BUBBLE TRAP DETECTOR) */}
+              {data?.margin_cycle_risk?.available && (
+                <div className="rounded-lg border border-slate-800 bg-[#0b1322] p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-mono font-bold uppercase text-cyan-300">
+                      <MetricTip term="CYCLE MARGIN GAUGE">Zulauf Cycle Margin Gauge (5Y GAAP Trap Check)</MetricTip>
+                    </div>
+                    <span
+                      className={`text-xs font-mono font-bold ${
+                        data.margin_cycle_risk.tone === "rose"
+                          ? "text-rose-400"
+                          : data.margin_cycle_risk.tone === "amber"
+                            ? "text-amber-300"
+                            : data.margin_cycle_risk.tone === "emerald"
+                              ? "text-emerald-400"
+                              : "text-slate-300"
+                      }`}
+                    >
+                      {data.margin_cycle_risk.badge_label}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+                    <div className="p-2 rounded bg-slate-950/70 border border-slate-800">
+                      <div className="text-[10px] text-slate-400">TTM Net Margin</div>
+                      <div className="font-bold text-white">{data.margin_cycle_risk.ttm_net_margin_pct}%</div>
+                    </div>
+                    <div className="p-2 rounded bg-slate-950/70 border border-slate-800">
+                      <div className="text-[10px] text-slate-400">5Y Median Margin</div>
+                      <div className="font-bold text-cyan-300">{data.margin_cycle_risk.median_5y_net_margin_pct}%</div>
+                    </div>
+                    <div className="p-2 rounded bg-slate-950/70 border border-slate-800">
+                      <div className="text-[10px] text-slate-400">5Y Min Margin</div>
+                      <div className="font-bold text-slate-300">{data.margin_cycle_risk.min_5y_net_margin_pct}%</div>
+                    </div>
+                    <div className="p-2 rounded bg-slate-950/70 border border-slate-800">
+                      <div className="text-[10px] text-slate-400">Expansion vs 5Y Med</div>
+                      <div className="font-bold text-amber-300">
+                        {data.margin_cycle_risk.margin_expansion_ratio}&times;
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-300 font-sans leading-snug">{data.margin_cycle_risk.plain_english}</p>
+                </div>
+              )}
 
               {/* PEER VALUATION BENCHMARKING SCORECARD */}
               <div className="space-y-3 pt-2 border-t border-slate-800">

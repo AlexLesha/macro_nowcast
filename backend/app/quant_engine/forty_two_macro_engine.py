@@ -1049,6 +1049,12 @@ class FortyTwoMacroLiveBuilder:
             "synthesis_link": "/synthesis",
         }
 
+        def_rot = {}
+        try:
+            def_rot = compute_defensive_rotation_and_concentration()
+        except Exception:
+            def_rot = {}
+
         payload = {
             "status": "ok",
             "as_of_date": as_of_today,
@@ -1088,6 +1094,7 @@ class FortyTwoMacroLiveBuilder:
             "positioning_and_crowding": pos_crowding,
             "scouting_monitors": scouting,
             "project_alignment": project_alignment,
+            "defensive_rotation_and_concentration": def_rot,
         }
         sanitized = cls._sanitize_floats(payload)
         try:
@@ -1111,4 +1118,203 @@ class FortyTwoMacroLiveBuilder:
                 return 0.0
             return obj
         return obj
+
+
+# =====================================================================
+# ZULAUF UPGRADE 3: DEFENSIVE ROTATION & CRASH-VELOCITY METER
+# =====================================================================
+_DEF_ROT_MEM_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+
+
+def compute_defensive_rotation_and_concentration(
+    close_df: Optional[pd.DataFrame] = None,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """
+    Zulauf Upgrade 3:
+    1. Defensive-vs-Growth Relative Ratio: mean_norm(XLP, XLV, XLU) / mean_norm(XLK, SMH)
+       Tracks 20d/60d return, 50d SMA breakout, and SPY distance from 52w high.
+    2. Concentration / Crash-Velocity Proxy: SPY/RSP 252d Z-score + XLK/SPY 60d trend.
+       Flags LIQUIDITY_AIR_POCKET_RISK when SPY/RSP Z > +1.5 and def_ratio breaks above 50d SMA.
+    """
+    import time as _time
+    req_tickers = ["XLP", "XLV", "XLU", "XLK", "SMH", "SPY", "RSP"]
+    cache_key = "zulauf_defensive_rotation_v1"
+
+    has_all_cols = (
+        close_df is not None
+        and not close_df.empty
+        and all(t in close_df.columns and close_df[t].dropna().shape[0] >= 120 for t in req_tickers)
+    )
+
+    if not has_all_cols and not force_refresh:
+        mem = _DEF_ROT_MEM_CACHE.get(cache_key)
+        if mem and (_time.time() - mem[0]) < 1800:
+            return mem[1]
+        try:
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+            except ImportError:
+                from backend.app.db.stock_compressed_store import StockCompressedStore
+            db_cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=14400)
+            if db_cached and db_cached.get("available"):
+                _DEF_ROT_MEM_CACHE[cache_key] = (_time.time(), db_cached)
+                return db_cached
+        except Exception:
+            pass
+
+    if not has_all_cols:
+        try:
+            import yfinance as yf
+            dl = yf.download(req_tickers, period="15mo", interval="1d", group_by="column", progress=False, auto_adjust=True)
+            if isinstance(dl.columns, pd.MultiIndex) and "Close" in dl.columns.get_level_values(0):
+                close_df = dl["Close"]
+            elif not dl.empty:
+                close_df = dl
+        except Exception:
+            close_df = pd.DataFrame()
+
+    if close_df is None or close_df.empty or not all(t in close_df.columns for t in req_tickers):
+        return {
+            "available": False,
+            "def_ratio_20d_pct": 0.0,
+            "def_ratio_60d_pct": 0.0,
+            "def_above_50d_sma": False,
+            "spy_dist_52w_high_pct": 0.0,
+            "spy_rsp_z_252d": 0.0,
+            "xlk_spy_60d_pct": 0.0,
+            "rotation_status": "UNAVAILABLE",
+            "rotation_label": "Unavailable",
+            "rotation_tone": "slate",
+            "concentration_status": "UNAVAILABLE",
+            "concentration_label": "Unavailable",
+            "concentration_tone": "slate",
+            "air_pocket_risk": False,
+            "plain_english": "Insufficient ETF series to evaluate Defensive Rotation & Index Concentration.",
+        }
+
+    df = close_df[req_tickers].apply(pd.to_numeric, errors="coerce").dropna()
+    if len(df) < 65:
+        return {
+            "available": False,
+            "def_ratio_20d_pct": 0.0,
+            "def_ratio_60d_pct": 0.0,
+            "def_above_50d_sma": False,
+            "spy_dist_52w_high_pct": 0.0,
+            "spy_rsp_z_252d": 0.0,
+            "xlk_spy_60d_pct": 0.0,
+            "rotation_status": "INSUFFICIENT_HISTORY",
+            "rotation_label": "Insufficient History",
+            "rotation_tone": "slate",
+            "concentration_status": "NORMAL",
+            "concentration_label": "Neutral",
+            "concentration_tone": "slate",
+            "air_pocket_risk": False,
+            "plain_english": "Less than 65 aligned trading days available for Defensive Rotation.",
+        }
+
+    # Normalize each ETF to its first day = 1.0
+    norm = df / df.iloc[0].replace(0, np.nan)
+    def_basket = norm[["XLP", "XLV", "XLU"]].mean(axis=1)
+    gro_basket = norm[["XLK", "SMH"]].mean(axis=1)
+    def_ratio = (def_basket / gro_basket.replace(0, np.nan)).dropna()
+
+    curr_dr = float(def_ratio.iloc[-1])
+    dr_20d = float(def_ratio.iloc[-21]) if len(def_ratio) >= 21 else curr_dr
+    dr_60d = float(def_ratio.iloc[-61]) if len(def_ratio) >= 61 else float(def_ratio.iloc[0])
+    dr_20d_pct = round(((curr_dr - dr_20d) / max(1e-6, dr_20d)) * 100.0, 2)
+    dr_60d_pct = round(((curr_dr - dr_60d) / max(1e-6, dr_60d)) * 100.0, 2)
+    dr_sma50 = float(def_ratio.rolling(50, min_periods=20).mean().iloc[-1])
+    def_above_sma50 = bool(curr_dr > dr_sma50)
+
+    spy_s = df["SPY"]
+    spy_last = float(spy_s.iloc[-1])
+    spy_high_52w = float(spy_s.tail(252).max())
+    spy_dist_pct = round(((spy_last - spy_high_52w) / max(1e-6, spy_high_52w)) * 100.0, 2)
+    near_spy_high = spy_dist_pct >= -5.0
+
+    # SPY/RSP 252d Z-Score & XLK/SPY 60d trend
+    spy_rsp = (df["SPY"] / df["RSP"].replace(0, np.nan)).dropna()
+    tail_252 = spy_rsp.tail(252)
+    sr_mean = float(tail_252.mean())
+    sr_std = float(tail_252.std()) or 1e-4
+    spy_rsp_z = round((float(spy_rsp.iloc[-1]) - sr_mean) / sr_std, 2)
+
+    xlk_spy = (df["XLK"] / df["SPY"].replace(0, np.nan)).dropna()
+    xs_curr = float(xlk_spy.iloc[-1])
+    xs_60 = float(xlk_spy.iloc[-61]) if len(xlk_spy) >= 61 else float(xlk_spy.iloc[0])
+    xlk_spy_60d_pct = round(((xs_curr - xs_60) / max(1e-6, xs_60)) * 100.0, 2)
+
+    air_pocket_risk = bool(spy_rsp_z > 1.5 and def_above_sma50)
+    whispering_slowdown = bool(def_above_sma50 and dr_60d_pct > 0 and near_spy_high)
+
+    if whispering_slowdown:
+        rot_status = "WHISPERING_SLOWDOWN"
+        rot_label = "⚠️ Market Whispering Slowdown"
+        rot_tone = "amber"
+    elif def_above_sma50 or dr_20d_pct > 2.5:
+        rot_status = "DEFENSIVE_BID"
+        rot_label = "🛡️ Defensive Rotation Bid"
+        rot_tone = "rose"
+    else:
+        rot_status = "RISK_ON_LEADERSHIP"
+        rot_label = "✅ Risk-On Leadership"
+        rot_tone = "emerald"
+
+    if air_pocket_risk:
+        conc_status = "LIQUIDITY_AIR_POCKET_RISK"
+        conc_label = "🚨 Liquidity Air-Pocket Risk"
+        conc_tone = "rose"
+    elif spy_rsp_z > 1.5:
+        conc_status = "EXTREME_CROWDING"
+        conc_label = "⚠️ Mega-Cap Crowding"
+        conc_tone = "amber"
+    elif spy_rsp_z < -0.5:
+        conc_status = "BROAD_PARTICIPATION"
+        conc_label = "✅ Broad Breadth"
+        conc_tone = "emerald"
+    else:
+        conc_status = "MODERATE_CONCENTRATION"
+        conc_label = "⚖️ Balanced Concentration"
+        conc_tone = "slate"
+
+    plain_english = (
+        f"Defensives (XLP/XLV/XLU) vs. Tech/Semis (XLK/SMH) is {dr_60d_pct:+.1f}% (60d), {dr_20d_pct:+.1f}% (20d) "
+        f"{'above' if def_above_sma50 else 'below'} its 50d SMA while SPY sits {spy_dist_pct:+.1f}% off 52w high. "
+        f"SPY/RSP Concentration Z-score is {spy_rsp_z:+.2f}σ (XLK/SPY 60d {xlk_spy_60d_pct:+.1f}%)."
+    )
+
+    payload = FortyTwoMacroLiveBuilder._sanitize_floats(
+        {
+            "available": True,
+            "as_of_date": df.index[-1].strftime("%Y-%m-%d"),
+            "def_ratio_20d_pct": dr_20d_pct,
+            "def_ratio_60d_pct": dr_60d_pct,
+            "def_above_50d_sma": def_above_sma50,
+            "spy_dist_52w_high_pct": spy_dist_pct,
+            "spy_rsp_z_252d": spy_rsp_z,
+            "xlk_spy_60d_pct": xlk_spy_60d_pct,
+            "whispering_slowdown": whispering_slowdown,
+            "air_pocket_risk": air_pocket_risk,
+            "rotation_status": rot_status,
+            "rotation_label": rot_label,
+            "rotation_tone": rot_tone,
+            "concentration_status": conc_status,
+            "concentration_label": conc_label,
+            "concentration_tone": conc_tone,
+            "plain_english": plain_english,
+        }
+    )
+
+    _DEF_ROT_MEM_CACHE[cache_key] = (_time.time(), payload)
+    try:
+        try:
+            from backend.app.db.stock_compressed_store import StockCompressedStore
+        except ImportError:
+            from app.db.stock_compressed_store import StockCompressedStore
+        StockCompressedStore.save_macro_liquidity_payload(cache_key, payload)
+    except Exception:
+        pass
+    return payload
+
 

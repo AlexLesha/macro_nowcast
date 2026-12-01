@@ -120,6 +120,150 @@ def _classify_8_scenario(
     }
 
 
+def compute_disposal_and_hedge_playbook(
+    ticker: str,
+    spot: float,
+    c1: Dict[str, Any],
+    c2: Dict[str, Any],
+    zulauf_momentum: Optional[Dict[str, Any]] = None,
+    global_liquidity_tap: Optional[Dict[str, Any]] = None,
+    defensive_rotation: Optional[Dict[str, Any]] = None,
+    master_verdict: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Zulauf Upgrade 5: Core-vs-Tactical Hedge Overlay & "Sleeping Point" Sizing Rule.
+    Separates recommendations into:
+      1. Secular Core Sleeve (hold unhedged, apply hedge overlay on climax, lift hedges & accumulate on washout)
+      2. Cyclical / Tactical Equity Sleeve (trim to Sleeping Point, deploy dry powder on extreme washout, balanced)
+    """
+    sym = (ticker or "SPY").strip().upper()
+    zm = zulauf_momentum or {}
+    gl = global_liquidity_tap or {}
+    dr = defensive_rotation or {}
+    mv = master_verdict or {}
+
+    cycle_tag = str(zm.get("cycle_tag") or "NEUTRAL_CONSOLIDATION")
+    dep_z = float(zm.get("departure_z_3y") or 0.0)
+    w_state = str((zm.get("weekly_macd") or {}).get("state") or "NEUTRAL")
+    m_pct = float((zm.get("monthly_macd") or {}).get("pct_rank") or 50.0)
+    rev_2atr = bool(zm.get("single_day_reversal_2atr"))
+
+    w4 = c2.get("window_4w") or {}
+    w13 = c2.get("window_13w_16w") or {}
+    vix_v = float(w4.get("vix") or 18.0)
+    term_slope = float(w4.get("term_slope_30_93") or 0.95)
+    vrp_z = float(w13.get("vrp_z_252d") or 0.0)
+    net_gex_m = float(c1.get("net_gex_m") or 0.0)
+    call_wall = _sfloat(c1.get("call_wall"), spot, 2) or spot
+    put_wall = _sfloat(c1.get("put_wall"), spot, 2) or spot
+
+    tap_status = str(gl.get("tap_status") or "GLOBAL_LIQUIDITY_OPEN")
+    yen_status = str((gl.get("yen_carry_tap") or {}).get("status") or "CARRY_OPEN")
+    y2_status = str((gl.get("two_year_vs_fed_funds") or {}).get("status") or "ALIGNED_WITH_FED")
+    rot_status = str(dr.get("rotation_status") or "RISK_ON_LEADERSHIP")
+    air_pocket = bool(dr.get("air_pocket_risk"))
+
+    # 1. Secular Core Sleeve Rule (Gold / Long-Term Compounders / Core Index)
+    if cycle_tag == "CLIMAX_TOP_WARNING" or (m_pct >= 88.0 and (rev_2atr or cycle_tag == "BEARISH_NON_CONFIRMATION")):
+        sec_code = "APPLY_HEDGE_OVERLAY"
+        sec_badge = "⚠️ Climax Reversal — Hedge Core via Puts/Futures"
+        sec_tone = "rose"
+        sec_headline = f"Apply Hedge Overlay above ${put_wall:.0f}–${call_wall:.0f} (Keep Core Intact)"
+        sec_rationale = (
+            f"Monthly MACD is extended ({m_pct:.0f}th pctile) with {cycle_tag.replace('_', ' ').title()}; "
+            f"hedge secular core dynamically with put spreads or short futures rather than liquidating long-term winners."
+        )
+    elif (cycle_tag == "RUBBER_BAND_LIQUIDATION" or dep_z <= -2.0) and (vix_v >= 28.0 or vrp_z <= -1.0):
+        sec_code = "LIFT_HEDGES_AND_ACCUMULATE"
+        sec_badge = "🛡️ Washout — Lift Hedges & Accumulate Core"
+        sec_tone = "emerald"
+        sec_headline = "Lift Core Hedges & Stage Accumulation Tranches"
+        sec_rationale = (
+            f"{sym} is stretched to {dep_z:+.2f}σ below 20w EMA with VIX at {vix_v:.1f}; "
+            f"monetize downside hedges into forced liquidation and add to long-horizon secular core."
+        )
+    elif cycle_tag == "BEARISH_NON_CONFIRMATION" and (air_pocket or tap_status == "TIGHTENING_DRAIN"):
+        sec_code = "PARTIAL_COLLAR_PROTECTION"
+        sec_badge = "🔒 Non-Confirmation — Collar Core Downside"
+        sec_tone = "amber"
+        sec_headline = f"Finance Put Protection near ${call_wall:.0f} Call Wall"
+        sec_rationale = (
+            f"Weekly MACD failed to confirm new highs while liquidity taps lean tight ({tap_status.replace('_', ' ').title()}); "
+            f"sell upside OTM calls against ${call_wall:.0f} to finance defensive core puts below ${put_wall:.0f}."
+        )
+    else:
+        sec_code = "HOLD_UNHEDGED"
+        sec_badge = "🛡️ Hold Core — Unhedged Secular Compounding"
+        sec_tone = "emerald"
+        sec_headline = "Hold Secular Core Unhedged"
+        sec_rationale = (
+            f"No secular climax top or extreme rubber-band washout detected (Monthly MACD {m_pct:.0f}th pctile, "
+            f"20w Z {dep_z:+.2f}σ); let core compounding run without unnecessary hedge bleed."
+        )
+
+    # 2. Cyclical / Tactical Equity Sleeve Rule ("Sleeping Point" Sizing Rule)
+    non_confirmed = cycle_tag in ("BEARISH_NON_CONFIRMATION", "CLIMAX_TOP_WARNING")
+    def_rotating = rot_status in ("WHISPERING_SLOWDOWN", "DEFENSIVE_BID") or air_pocket
+    tight_liq = tap_status == "TIGHTENING_DRAIN" or yen_status == "CARRY_UNWIND_ACTIVE" or y2_status == "MARKET_ALREADY_TIGHTENED"
+
+    if vix_v >= 35.0 and (dep_z <= -1.8 or cycle_tag == "RUBBER_BAND_LIQUIDATION") and w_state in ("TURNING_UP", "BULLISH"):
+        tac_code = "DEPLOY_DRY_POWDER"
+        tac_badge = "🚀 Tactical Re-Entry Window — Deploy Dry Powder"
+        tac_tone = "emerald"
+        tac_headline = "Deploy Dry Powder into Cyclical Washout"
+        tac_rationale = (
+            f"Capitulation vol (VIX {vix_v:.1f}) meets {dep_z:+.2f}σ 20w liquidation stretch and {w_state} Weekly MACD; "
+            f"deploy 2Y Treasury/cash reserves systematically."
+        )
+    elif (non_confirmed and (def_rotating or tight_liq)) or (air_pocket and term_slope > 1.00) or (
+        net_gex_m < 0 and tap_status == "TIGHTENING_DRAIN"
+    ):
+        tac_code = "TRIM_TO_SLEEPING_POINT"
+        tac_badge = "✂️ Use Strength to Trim to Sleeping Point"
+        tac_tone = "rose" if (tight_liq and def_rotating) else "amber"
+        tac_headline = f"Trim Cyclical Beta near ${call_wall:.0f} → Park in 2Y Treasuries"
+        tac_rationale = (
+            f"Combination of {cycle_tag.replace('_', ' ').title()}, {rot_status.replace('_', ' ').title()}, and {tap_status.replace('_', ' ').title()} "
+            f"warns of air-pocket drawdowns; size equities strictly to what you can sleep through in a 30–50% drawdown and hold proceeds in 2Y UST/T-Bills."
+        )
+    elif non_confirmed or def_rotating or net_gex_m < 0:
+        tac_code = "TACTICAL_SELECTIVITY"
+        tac_badge = "⚖️ Trim Stretched Beta — Tighten Stops at Flip"
+        tac_tone = "amber"
+        tac_headline = "Selective Cyclical Sizing / Trade Inside Walls"
+        tac_rationale = (
+            f"Respect mixed signals ({mv.get('clock_alignment') or 'Transitional Surface'}): keep tactical sizing light below your Sleeping Point, "
+            f"sell VRP carry only in defined-risk spreads, and honor dealer Flip support."
+        )
+    else:
+        tac_code = "CONSTRUCTIVE_TACTICAL"
+        tac_badge = "📈 Constructive Tactical Window — Ride +GEX / Open Tap"
+        tac_tone = "blue"
+        tac_headline = "Carry Constructive Tactical Exposure Above Flip"
+        tac_rationale = (
+            f"Confirmed weekly momentum ({w_state}) pairs with supportive liquidity ({tap_status.replace('_', ' ').title()}) "
+            f"and positive/stable vol structure ({term_slope:.2f}x); trail stops below Put Wall / Gamma Flip."
+        )
+
+    return {
+        "ticker": sym,
+        "secular_core": {
+            "action_code": sec_code,
+            "badge_label": sec_badge,
+            "tone": sec_tone,
+            "headline": sec_headline,
+            "rationale": sec_rationale,
+        },
+        "cyclical_tactical": {
+            "action_code": tac_code,
+            "badge_label": tac_badge,
+            "tone": tac_tone,
+            "headline": tac_headline,
+            "rationale": tac_rationale,
+        },
+    }
+
+
 def synthesize_options_lab_intelligence(
     ticker: str,
     spot: float,
@@ -129,6 +273,9 @@ def synthesize_options_lab_intelligence(
     vol_history_rows: List[Any],
     skew_history_rows: List[Any],
     macro_regime: Dict[str, Any],
+    zulauf_momentum: Optional[Dict[str, Any]] = None,
+    global_liquidity_tap: Optional[Dict[str, Any]] = None,
+    defensive_rotation: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Single-pass Holistic Intelligence Synthesizer producing:
@@ -673,8 +820,24 @@ def synthesize_options_lab_intelligence(
         },
     }
 
+    master_verdict["sleeve_playbook"] = compute_disposal_and_hedge_playbook(
+        ticker=sym,
+        spot=s_px,
+        c1=c1,
+        c2=c2,
+        zulauf_momentum=zulauf_momentum,
+        global_liquidity_tap=global_liquidity_tap,
+        defensive_rotation=defensive_rotation,
+        master_verdict=master_verdict,
+    )
+
     return {
         "master_verdict": master_verdict,
         "card_badges": card_badges,
         "chart_insights": chart_insights,
+        "zulauf_context": {
+            "zulauf_momentum": zulauf_momentum,
+            "global_liquidity_tap": global_liquidity_tap,
+            "defensive_rotation": defensive_rotation,
+        },
     }

@@ -1627,6 +1627,23 @@ class SingleStockXRayEngine:
                         "source": "SEC_EDGAR_XBRL_10Q_10K",
                     })
 
+                annual_5y_margins: List[Dict[str, Any]] = []
+                for p_ann in sorted(ytd_map.keys(), reverse=True):
+                    ann_rev = (ytd_map.get(p_ann, {}).get("revenue") or {}).get(4)
+                    ann_ni = (ytd_map.get(p_ann, {}).get("net_income") or {}).get(4)
+                    if ann_rev and ann_rev > 0 and ann_ni is not None:
+                        annual_5y_margins.append(
+                            {
+                                "period_end": p_ann,
+                                "revenue": ann_rev,
+                                "net_income": ann_ni,
+                                "net_margin_pct": round((ann_ni / ann_rev) * 100.0, 2),
+                            }
+                        )
+                    if len(annual_5y_margins) >= 5:
+                        break
+
+                result["annual_5y_margins"] = annual_5y_margins
                 result["quarters"] = processed_quarters
                 result["status"] = "LIVE_SEC_EDGAR_OK" if processed_quarters else "EMPTY_QUARTERS"
 
@@ -1686,6 +1703,168 @@ class SingleStockXRayEngine:
                 "operating_leverage_state": "NEUTRAL",
             }
         return pod2_unit_economics
+
+    @classmethod
+    def compute_margin_cycle_risk(
+        cls,
+        quarters_12q: List[Dict[str, Any]],
+        annual_5y_margins: Optional[List[Dict[str, Any]]] = None,
+        forward_pe: Optional[float] = None,
+        ticker: str = "",
+    ) -> Dict[str, Any]:
+        """
+        Zulauf Upgrade 4: Earnings-Bubble Margin-Peak Flag.
+        Compares TTM Net Margin against 5-year historical median & min net margins:
+        - Cyclical booms look optically cheap on P/E at peak margins -> Earnings Trap.
+        """
+        def _net_margin_q(q: Dict[str, Any]) -> Optional[float]:
+            rev = float(q.get("revenue") or 0.0)
+            ni = q.get("net_income")
+            if rev > 0 and ni is not None:
+                return (float(ni) / rev) * 100.0
+            rev_m = float(q.get("revenue_m") or 0.0)
+            ni_m = q.get("gaap_net_income_m")
+            if rev_m > 0 and ni_m is not None:
+                return (float(ni_m) / rev_m) * 100.0
+            return None
+
+        # 1. TTM Net Margin from trailing 4 quarters
+        ttm_net_margin: Optional[float] = None
+        if len(quarters_12q) >= 4:
+            revs_4 = [float(q.get("revenue") or (float(q.get("revenue_m") or 0.0) * 1e6)) for q in quarters_12q[:4]]
+            nis_4 = [float(q.get("net_income") if q.get("net_income") is not None else (float(q.get("gaap_net_income_m") or 0.0) * 1e6)) for q in quarters_12q[:4]]
+            tot_rev = sum(revs_4)
+            if tot_rev > 0:
+                ttm_net_margin = round((sum(nis_4) / tot_rev) * 100.0, 2)
+        elif quarters_12q:
+            nm0 = _net_margin_q(quarters_12q[0])
+            if nm0 is not None:
+                ttm_net_margin = round(nm0, 2)
+
+        # 2. Build 5Y historical annual / rolling-4Q net margin samples
+        hist_margins: List[float] = []
+        if annual_5y_margins:
+            for item in annual_5y_margins[:5]:
+                val = item.get("net_margin_pct")
+                if val is not None and np.isfinite(float(val)):
+                    hist_margins.append(float(val))
+
+        if len(hist_margins) < 3 and len(quarters_12q) >= 5:
+            for start_i in range(0, len(quarters_12q) - 3, 2):
+                win = quarters_12q[start_i : start_i + 4]
+                r_sum = sum(float(q.get("revenue") or (float(q.get("revenue_m") or 0.0) * 1e6)) for q in win)
+                n_sum = sum(float(q.get("net_income") if q.get("net_income") is not None else (float(q.get("gaap_net_income_m") or 0.0) * 1e6)) for q in win)
+                if r_sum > 0:
+                    hist_margins.append(round((n_sum / r_sum) * 100.0, 2))
+
+        if len(hist_margins) < 3 and ticker:
+            try:
+                inc = yf.Ticker(ticker.strip().upper()).income_stmt
+                if inc is not None and not inc.empty:
+                    ni_row = None
+                    rev_row = None
+                    for lbl in ("Net Income", "Net Income Common Stockholders", "Net Income Continuous Operations"):
+                        if lbl in inc.index:
+                            ni_row = inc.loc[lbl]
+                            break
+                    for lbl in ("Total Revenue", "Operating Revenue"):
+                        if lbl in inc.index:
+                            rev_row = inc.loc[lbl]
+                            break
+                    if ni_row is not None and rev_row is not None:
+                        for col in inc.columns[:5]:
+                            rv = float(rev_row.get(col) or 0.0)
+                            nv = ni_row.get(col)
+                            if rv > 0 and nv is not None and np.isfinite(float(nv)):
+                                hist_margins.append(round((float(nv) / rv) * 100.0, 2))
+            except Exception:
+                pass
+
+        if not hist_margins and quarters_12q:
+            for q in quarters_12q:
+                nm = _net_margin_q(q)
+                if nm is not None:
+                    hist_margins.append(round(nm, 2))
+
+        if ttm_net_margin is None and hist_margins:
+            ttm_net_margin = hist_margins[0]
+
+        if ttm_net_margin is None or not hist_margins:
+            return {
+                "available": False,
+                "ttm_net_margin_pct": None,
+                "median_5y_net_margin_pct": None,
+                "min_5y_net_margin_pct": None,
+                "margin_expansion_ratio": None,
+                "had_negative_margin_4y": False,
+                "forward_pe": round(float(forward_pe), 1) if forward_pe is not None else None,
+                "flag": "UNAVAILABLE",
+                "badge_label": "Margin History Unavailable",
+                "tone": "slate",
+                "plain_english": "Insufficient 5Y SEC EDGAR/GAAP history to score Zulauf cycle margin risk.",
+            }
+
+        median_5y = round(float(np.median(hist_margins)), 2)
+        min_5y = round(float(np.min(hist_margins)), 2)
+        had_neg_4y = bool(min_5y < 0.0)
+        denom = max(median_5y, 2.0)
+        expansion_ratio = round(ttm_net_margin / denom, 2)
+
+        fpe = round(float(forward_pe), 1) if (forward_pe is not None and np.isfinite(float(forward_pe)) and float(forward_pe) > 0) else None
+        q0_rev_yoy = float(quarters_12q[0].get("rev_yoy_pct")) if quarters_12q and quarters_12q[0].get("rev_yoy_pct") is not None else None
+        rev_stabilizing = (q0_rev_yoy is None) or (q0_rev_yoy >= -5.0)
+
+        extreme_peak = (expansion_ratio >= 2.0) or (had_neg_4y and ttm_net_margin > 30.0)
+        pe_deceptive = (fpe is None) or (fpe < 35.0)
+
+        if extreme_peak and pe_deceptive:
+            flag = "EARNINGS_BUBBLE_RISK"
+            badge_label = "🫧 Peak-Margin Earnings Trap"
+            tone = "rose"
+            plain_english = (
+                f"TTM net margin ({ttm_net_margin:.1f}%) is {expansion_ratio:.2f}× its 5Y median ({median_5y:.1f}%, 5Y min {min_5y:.1f}%)"
+                + (f" while Forward P/E looks modest ({fpe:.1f}×)" if fpe is not None else "")
+                + "—Zulauf warning: peak cyclical margins make P/Es look artificially cheap before mean-reversion."
+            )
+        elif extreme_peak:
+            flag = "PEAK_CYCLE_MARGINS"
+            badge_label = "⚠️ Peak-Cycle Margins"
+            tone = "amber"
+            plain_english = (
+                f"TTM net margin ({ttm_net_margin:.1f}%) sits {expansion_ratio:.2f}× above 5Y median ({median_5y:.1f}%) "
+                f"at a rich {fpe:.1f}× Forward P/E; watch for margin deceleration."
+            )
+        elif expansion_ratio < 0.70 and ttm_net_margin > -15.0 and rev_stabilizing:
+            flag = "TROUGH_MARGIN_RECOVERY"
+            badge_label = "🌱 Trough-Margin Recovery"
+            tone = "emerald"
+            plain_english = (
+                f"TTM net margin ({ttm_net_margin:.1f}%) is compressed at {expansion_ratio:.2f}× 5Y median ({median_5y:.1f}%) "
+                f"while top-line stabilizes—favorable cyclical operating-leverage recovery setup."
+            )
+        else:
+            flag = "MID_CYCLE_MARGINS"
+            badge_label = "⚖️ Mid-Cycle Margins"
+            tone = "slate"
+            plain_english = (
+                f"TTM net margin ({ttm_net_margin:.1f}%) tracks near its 5Y median ({median_5y:.1f}%, {expansion_ratio:.2f}×)—"
+                f"no acute earnings-bubble distortion detected."
+            )
+
+        return {
+            "available": True,
+            "ttm_net_margin_pct": ttm_net_margin,
+            "median_5y_net_margin_pct": median_5y,
+            "min_5y_net_margin_pct": min_5y,
+            "margin_expansion_ratio": expansion_ratio,
+            "had_negative_margin_4y": had_neg_4y,
+            "samples_count": len(hist_margins),
+            "forward_pe": fpe,
+            "flag": flag,
+            "badge_label": badge_label,
+            "tone": tone,
+            "plain_english": plain_english,
+        }
 
     @classmethod
     def fetch_sec_edgar_xbrl_facts(cls, ticker: str) -> Dict[str, Any]:
@@ -1957,6 +2136,12 @@ class SingleStockXRayEngine:
             try:
                 cached_payload = StockCompressedStore.get_stock_payload(clean_ticker)
                 if cached_payload:
+                    if not cached_payload.get("margin_cycle_risk"):
+                        cached_payload["margin_cycle_risk"] = cls.compute_margin_cycle_risk(
+                            cached_payload.get("financial_walk_12q") or [],
+                            forward_pe=cached_payload.get("forward_pe"),
+                            ticker=clean_ticker,
+                        )
                     logger.info(f"[StockStore] Fast cache hit for {clean_ticker} (<10ms)")
                     return cached_payload
             except Exception as e:
@@ -2496,6 +2681,11 @@ class SingleStockXRayEngine:
             "interest_rate_and_earnings_sensitivity": rate_sensitivity,
             "hedgeye_3_pods": pods_123,
             "quality_and_valuation": quality_valuation,
+            "margin_cycle_risk": cls.compute_margin_cycle_risk(
+                quarters_12q,
+                forward_pe=pe_val,
+                ticker=clean_ticker,
+            ),
             "massive_options_snapshot": options_snapshot,
             "peers": peers_cohort,
             "peer_valuations": peers_cohort,

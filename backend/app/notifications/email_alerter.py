@@ -26,6 +26,45 @@ class EmailAlerter:
     """Dispatches mobile-friendly morning trading briefing & reversal tickets."""
 
     @classmethod
+    def _build_zulauf_sleeve_html(cls) -> str:
+        """Reads cached SPY Dual-Clock Zulauf Secular Core vs Cyclical Sleeve playbook for morning alerts."""
+        try:
+            try:
+                from backend.app.quant_engine.options_dual_clock import get_or_compute_dual_clock
+            except ImportError:
+                from app.quant_engine.options_dual_clock import get_or_compute_dual_clock
+            dc = get_or_compute_dual_clock("SPY", force_refresh=False) or {}
+            sp = ((dc.get("intelligence") or {}).get("master_verdict") or {}).get("sleeve_playbook") or {}
+            sec = sp.get("secular_core") or {}
+            tac = sp.get("cyclical_tactical") or {}
+            if not sec and not tac:
+                return ""
+            return f"""
+        <!-- Zulauf Secular Core vs Cyclical Sleeve Playbook -->
+        <div style="padding: 14px 20px; background: #0f172a; color: #e2e8f0; border-top: 1px solid #1e293b; border-bottom: 1px solid #1e293b;">
+            <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #38bdf8; font-weight: 700; margin-bottom: 8px;">
+                Zulauf Portfolio Playbook ($SPY Dual-Clock Synthesis)
+            </div>
+            <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+                <tr>
+                    <td style="width: 50%; vertical-align: top; padding-right: 10px;">
+                        <div style="font-size: 10px; text-transform: uppercase; color: #94a3b8; font-weight: 700;">Secular Core Action</div>
+                        <div style="font-weight: 700; color: #34d399; margin-top: 2px;">{sec.get('badge_label', '—')}</div>
+                        <div style="font-size: 11px; color: #cbd5e1; margin-top: 2px; line-height: 1.35;">{sec.get('rationale', '')}</div>
+                    </td>
+                    <td style="width: 50%; vertical-align: top; padding-left: 10px; border-left: 1px solid #1e293b;">
+                        <div style="font-size: 10px; text-transform: uppercase; color: #94a3b8; font-weight: 700;">Cyclical / Tactical Sleeve</div>
+                        <div style="font-weight: 700; color: #fbbf24; margin-top: 2px;">{tac.get('badge_label', '—')}</div>
+                        <div style="font-size: 11px; color: #cbd5e1; margin-top: 2px; line-height: 1.35;">{tac.get('rationale', '')}</div>
+                    </td>
+                </tr>
+            </table>
+        </div>
+            """
+        except Exception:
+            return ""
+
+    @classmethod
     def _render_email_html(cls, scan_data: Dict[str, Any]) -> str:
         summary = scan_data.get("summary", {})
         macro = scan_data.get("macro_throttle", {})
@@ -40,6 +79,7 @@ class EmailAlerter:
         accent_bg = "#ecfdf5" if badge_color == "emerald" else ("#fffbeb" if badge_color == "amber" else "#fef2f2")
 
         now_str = datetime.now(timezone.utc).strftime("%d %b %Y %H:%M UTC")
+        sleeve_html = cls._build_zulauf_sleeve_html()
 
         rows_html = ""
         # Top 5 ranked candidates
@@ -111,6 +151,7 @@ class EmailAlerter:
                 {verdict}
             </div>
         </div>
+        {sleeve_html}
 
         <!-- Metric Cards -->
         <div style="padding: 16px 20px; background: #f1f5f9; display: flex; justify-content: space-between; border-bottom: 1px solid #e2e8f0;">

@@ -2010,6 +2010,16 @@ class VPEngine:
         except Exception:
             labor_pmi_summary = {}
 
+        zulauf_strip: Dict[str, Any] = {}
+        try:
+            try:
+                from app.quant_engine.signals import compute_zulauf_cycle_strip
+            except ImportError:
+                from backend.app.quant_engine.signals import compute_zulauf_cycle_strip
+            zulauf_strip = compute_zulauf_cycle_strip(["SPY", "QQQ", "SMH", "TLT", "GLD"])
+        except Exception:
+            zulauf_strip = {}
+
         elapsed_sec = round(time.perf_counter() - t0, 2)
         payload = _sanitize_floats({
             "status": "ok",
@@ -2027,6 +2037,7 @@ class VPEngine:
             "breadth_squeeze": breadth_squeeze,
             "dtw_analogs": dtw_analogs,
             "capital_cycle_vs_crowding": sector_matrix,
+            "zulauf_cycle_momentum": zulauf_strip,
         })
 
         cls._persist_snapshot(payload)
@@ -2087,10 +2098,23 @@ class VPEngine:
                 logger.warning(f"[VPEngine] DB persist error: {e}")
 
     @classmethod
+    def _ensure_zulauf_cycle(cls, payload: Dict[str, Any]) -> Dict[str, Any]:
+        if not payload.get("zulauf_cycle_momentum"):
+            try:
+                try:
+                    from app.quant_engine.signals import compute_zulauf_cycle_strip
+                except ImportError:
+                    from backend.app.quant_engine.signals import compute_zulauf_cycle_strip
+                payload["zulauf_cycle_momentum"] = compute_zulauf_cycle_strip(["SPY", "QQQ", "SMH", "TLT", "GLD"])
+            except Exception:
+                payload["zulauf_cycle_momentum"] = {"tickers": []}
+        return payload
+
+    @classmethod
     def get_cached_snapshot(cls) -> Optional[Dict[str, Any]]:
         now = time.time()
         if _VP_MEM_CACHE["payload"] and (now - _VP_MEM_CACHE["ts"]) < 900.0:
-            res = dict(_VP_MEM_CACHE["payload"])
+            res = cls._ensure_zulauf_cycle(dict(_VP_MEM_CACHE["payload"]))
             res["refreshing"] = is_vp_refresh_running()
             return res
 
@@ -2098,7 +2122,7 @@ class VPEngine:
             try:
                 rec = db.query(VPRadarSnapshot).filter_by(id="LATEST").first()
                 if rec and rec.payload_json:
-                    payload = json.loads(rec.payload_json)
+                    payload = cls._ensure_zulauf_cycle(json.loads(rec.payload_json))
                     payload["refreshing"] = is_vp_refresh_running()
                     _VP_MEM_CACHE["payload"] = payload
                     _VP_MEM_CACHE["ts"] = now

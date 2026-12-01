@@ -366,6 +366,19 @@ export default function OptionsLabPage() {
                     ${selectedTicker} ${Number(liveSpot).toFixed(2)}
                   </span>
                 )}
+                {c1?.zulauf_momentum?.available && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full border text-[11px] font-mono font-bold ${
+                      INTEL_TONE_STYLES[c1.zulauf_momentum.tone || "slate"] || INTEL_TONE_STYLES.slate
+                    }`}
+                    title={c1.zulauf_momentum.plain_english}
+                  >
+                    <MetricTip term="ZULAUF WEEKLY MACD">
+                      {c1.zulauf_momentum.badge_label} ({Number(c1.zulauf_momentum.departure_z_3y ?? 0) >= 0 ? "+" : ""}
+                      {c1.zulauf_momentum.departure_z_3y}σ)
+                    </MetricTip>
+                  </span>
+                )}
                 {dualClock?.source_status && (
                   <span
                     className={`px-2 py-0.5 rounded-full border text-[11px] font-mono font-bold ${dualClock.source_status === "LIVE"
@@ -475,6 +488,74 @@ export default function OptionsLabPage() {
               </div>
             </div>
 
+            {(() => {
+              const glTap = regime?.global_liquidity_tap ?? intel?.zulauf_context?.global_liquidity_tap;
+              if (!glTap) return null;
+              return (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-slate-800/80 text-[11px] font-mono">
+                  <div className="px-2.5 py-1.5 rounded bg-slate-900/70 border border-slate-800 min-w-0">
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="NET LIQUIDITY">1. US Net Liq</MetricTip>
+                    </div>
+                    <div className="font-bold text-white whitespace-normal break-words">
+                      ${Number(glTap.us_net_liq?.net_liquidity_bn ?? regime?.net_liquidity_usd_bn ?? 0).toLocaleString()}B{" "}
+                      <span className={Number(glTap.us_net_liq?.roc_4w_pct ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                        ({Number(glTap.us_net_liq?.roc_4w_pct ?? 0) >= 0 ? "+" : ""}{glTap.us_net_liq?.roc_4w_pct ?? 0}% 4W)
+                      </span>
+                    </div>
+                  </div>
+                  <div className="px-2.5 py-1.5 rounded bg-slate-900/70 border border-slate-800 min-w-0">
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="2Y VS FED FUNDS">2. 2Y vs. Fed Funds</MetricTip>
+                    </div>
+                    <div
+                      className={`font-bold whitespace-normal break-words ${
+                        glTap.two_year_vs_fed_funds?.tone === "rose"
+                          ? "text-rose-400"
+                          : glTap.two_year_vs_fed_funds?.tone === "amber"
+                            ? "text-amber-300"
+                            : "text-slate-200"
+                      }`}
+                    >
+                      {glTap.two_year_vs_fed_funds?.label || "—"}
+                    </div>
+                  </div>
+                  <div className="px-2.5 py-1.5 rounded bg-slate-900/70 border border-slate-800 min-w-0">
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="YEN CARRY TAP">3. Yen Carry Tap</MetricTip>
+                    </div>
+                    <div
+                      className={`font-bold whitespace-normal break-words ${
+                        glTap.yen_carry_tap?.tone === "rose"
+                          ? "text-rose-400"
+                          : glTap.yen_carry_tap?.tone === "amber"
+                            ? "text-amber-300"
+                            : "text-emerald-400"
+                      }`}
+                    >
+                      USD/JPY {Number(glTap.yen_carry_tap?.chg_20d_pct ?? 0) >= 0 ? "+" : ""}{glTap.yen_carry_tap?.chg_20d_pct ?? 0}% &bull; {glTap.yen_carry_tap?.label || "Carry Open"}
+                    </div>
+                  </div>
+                  <div className="px-2.5 py-1.5 rounded bg-slate-900/70 border border-slate-800 min-w-0">
+                    <div className="text-[10px] text-slate-400">
+                      <MetricTip term="HY CREDIT STRESS">4. HY Credit Stress</MetricTip>
+                    </div>
+                    <div
+                      className={`font-bold whitespace-normal break-words ${
+                        glTap.hy_credit_stress?.tone === "rose"
+                          ? "text-rose-400"
+                          : glTap.hy_credit_stress?.tone === "amber"
+                            ? "text-amber-300"
+                            : "text-emerald-400"
+                      }`}
+                    >
+                      OAS {glTap.hy_credit_stress?.hy_oas_pct ?? "—"}% ({Number(glTap.hy_credit_stress?.chg_20d_bps ?? 0) >= 0 ? "+" : ""}{glTap.hy_credit_stress?.chg_20d_bps ?? 0} bps) &bull; {glTap.hy_credit_stress?.label || "Calm"}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
               <div className="flex flex-wrap gap-3">
                 <Link href="/42-macro" className="text-cyan-400 hover:text-cyan-300 transition">
@@ -541,7 +622,41 @@ export default function OptionsLabPage() {
                     {mv.alignment_note || mv.scenario_summary}
                   </p>
                 </div>
-                <div className="rounded-lg border border-slate-800 bg-[#080d17] p-2.5 space-y-1">
+                <div className="rounded-lg border border-slate-800 bg-[#080d17] p-2.5 space-y-2">
+                  {mv.sleeve_playbook && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-2 border-b border-slate-800/80">
+                      <div className="rounded bg-slate-900/70 border border-slate-800 p-2 min-w-0 space-y-0.5">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold">
+                          <MetricTip term="CORE HEDGE OVERLAY">Secular Core Action</MetricTip>
+                        </div>
+                        <div
+                          className={`text-[11px] font-mono font-bold whitespace-normal break-words ${
+                            INTEL_TEXT_STYLES[mv.sleeve_playbook.secular_core?.tone || "emerald"] || INTEL_TEXT_STYLES.emerald
+                          }`}
+                        >
+                          {mv.sleeve_playbook.secular_core?.badge_label}
+                        </div>
+                        <p className="text-[11px] text-slate-300 font-sans leading-snug">
+                          {mv.sleeve_playbook.secular_core?.rationale}
+                        </p>
+                      </div>
+                      <div className="rounded bg-slate-900/70 border border-slate-800 p-2 min-w-0 space-y-0.5">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold">
+                          <MetricTip term="SLEEPING POINT">Cyclical Sleeve Action</MetricTip>
+                        </div>
+                        <div
+                          className={`text-[11px] font-mono font-bold whitespace-normal break-words ${
+                            INTEL_TEXT_STYLES[mv.sleeve_playbook.cyclical_tactical?.tone || "amber"] || INTEL_TEXT_STYLES.amber
+                          }`}
+                        >
+                          {mv.sleeve_playbook.cyclical_tactical?.badge_label}
+                        </div>
+                        <p className="text-[11px] text-slate-300 font-sans leading-snug">
+                          {mv.sleeve_playbook.cyclical_tactical?.rationale}
+                        </p>
+                      </div>
+                    </div>
+                  )}
                   <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-bold">
                     Live Actionable Takeaways
                   </div>
@@ -1847,6 +1962,84 @@ export default function OptionsLabPage() {
                       </div>
                     </div>
                   </div>
+
+                  {/* ZULAUF DEFENSIVE ROTATION & CRASH-VELOCITY CONCENTRATION BAR */}
+                  {m2.defensive_rotation_and_concentration?.available && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 font-mono text-xs">
+                      <div className="rounded-lg border border-slate-800 bg-[#090e18] p-3 space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="text-[10px] text-slate-400 uppercase">
+                            <MetricTip term="DEFENSIVE ROTATION">Defensives (XLP/XLV/XLU) vs. Tech/Semis (XLK/SMH)</MetricTip>
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold whitespace-normal break-words ${
+                              INTEL_TEXT_STYLES[m2.defensive_rotation_and_concentration.rotation_tone || "slate"] || INTEL_TEXT_STYLES.slate
+                            }`}
+                          >
+                            {m2.defensive_rotation_and_concentration.rotation_label}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <span className={`text-sm font-black ${
+                            Number(m2.defensive_rotation_and_concentration.def_ratio_60d_pct ?? 0) >= 0 ? "text-amber-300" : "text-emerald-400"
+                          }`}>
+                            60d: {Number(m2.defensive_rotation_and_concentration.def_ratio_60d_pct ?? 0) >= 0 ? "+" : ""}
+                            {m2.defensive_rotation_and_concentration.def_ratio_60d_pct}%
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            (20d: {Number(m2.defensive_rotation_and_concentration.def_ratio_20d_pct ?? 0) >= 0 ? "+" : ""}
+                            {m2.defensive_rotation_and_concentration.def_ratio_20d_pct}% &bull; {m2.defensive_rotation_and_concentration.def_above_50d_sma ? "Above" : "Below"} 50d SMA)
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          SPY {m2.defensive_rotation_and_concentration.spy_dist_52w_high_pct}% off 52w High
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-slate-800 bg-[#090e18] p-3 space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="text-[10px] text-slate-400 uppercase">
+                            <MetricTip term="SPY/RSP CONCENTRATION">Index Concentration (SPY/RSP Z-Score)</MetricTip>
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold whitespace-normal break-words ${
+                              INTEL_TEXT_STYLES[m2.defensive_rotation_and_concentration.concentration_tone || "slate"] || INTEL_TEXT_STYLES.slate
+                            }`}
+                          >
+                            {m2.defensive_rotation_and_concentration.concentration_label}
+                          </span>
+                        </div>
+                        {(() => {
+                          const zVal = Number(m2.defensive_rotation_and_concentration.spy_rsp_z_252d ?? 0);
+                          const fillPct = Math.max(4, Math.min(100, ((Math.max(0, zVal)) / 2.5) * 100));
+                          return (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className={`font-black ${zVal > 1.5 ? "text-rose-400" : zVal > 0.8 ? "text-amber-300" : "text-cyan-300"}`}>
+                                  {zVal >= 0 ? "+" : ""}{zVal}σ
+                                </span>
+                                <span className="text-[10px] text-slate-400">
+                                  XLK/SPY 60d: {Number(m2.defensive_rotation_and_concentration.xlk_spy_60d_pct ?? 0) >= 0 ? "+" : ""}
+                                  {m2.defensive_rotation_and_concentration.xlk_spy_60d_pct}%
+                                </span>
+                              </div>
+                              <div className="h-2 w-full rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+                                <div
+                                  className={`h-full transition-all ${zVal > 1.5 ? "bg-rose-500" : zVal > 0.8 ? "bg-amber-400" : "bg-cyan-400"}`}
+                                  style={{ width: `${fillPct}%` }}
+                                />
+                              </div>
+                              <div className="flex justify-between text-[9px] text-slate-500">
+                                <span>0σ Broad</span>
+                                <span>+1.5σ Air-Pocket</span>
+                                <span>+2.5σ Buyers Disappear</span>
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="max-h-48 overflow-y-auto border border-slate-800 rounded-lg">
                     <table className="w-full text-left text-xs font-mono">

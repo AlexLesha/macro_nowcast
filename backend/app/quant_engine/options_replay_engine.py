@@ -976,8 +976,33 @@ def get_replay_payload(ticker: str = "SPY", days: int = 252) -> Dict[str, Any]:
     marketdata_days = 0
     high_impact_days = 0
 
+    zulauf_mom: Dict[str, Any] = {}
+    weekly_pts: List[Dict[str, Any]] = []
+    try:
+        try:
+            from app.quant_engine.signals import compute_zulauf_momentum_for_ticker
+        except ImportError:
+            from backend.app.quant_engine.signals import compute_zulauf_momentum_for_ticker
+        zulauf_mom = compute_zulauf_momentum_for_ticker(sym, include_series=True)
+        weekly_pts = zulauf_mom.get("weekly_series") or []
+    except Exception:
+        zulauf_mom = {}
+        weekly_pts = []
+
+    w_idx = 0
     for idx, r in enumerate(rows):
         d = r.to_dict()
+        d_date = str(d.get("date") or "")
+        while (w_idx + 1) < len(weekly_pts) and str(weekly_pts[w_idx + 1].get("date") or "") <= d_date:
+            w_idx += 1
+        if weekly_pts and (str(weekly_pts[w_idx].get("date") or "") <= d_date or w_idx == 0):
+            wp = weekly_pts[w_idx]
+            d["weekly_macd_line"] = wp.get("macd_line")
+            d["weekly_macd_signal"] = wp.get("macd_signal")
+            d["weekly_macd_hist"] = wp.get("macd_hist")
+            d["departure_20w_pct"] = wp.get("departure_20w_pct")
+            d["departure_z_3y"] = wp.get("departure_z_3y")
+
         vr = vol_map.get(r.trade_date)
         vix = round(float(vr.vix), 2) if (vr and vr.vix is not None) else None
         vix3m = round(float(vr.vix3m), 2) if (vr and vr.vix3m is not None) else None
@@ -1028,6 +1053,9 @@ def get_replay_payload(ticker: str = "SPY", days: int = 252) -> Dict[str, Any]:
         "high_impact_days": high_impact_days,
     }
 
+    zulauf_summary = dict(zulauf_mom) if isinstance(zulauf_mom, dict) else {}
+    zulauf_summary.pop("weekly_series", None)
+
     return {
         "status": "ok",
         "ticker": sym,
@@ -1036,6 +1064,7 @@ def get_replay_payload(ticker: str = "SPY", days: int = 252) -> Dict[str, Any]:
         "token_configured": MarketDataClient.is_configured(),
         "backfill_status": get_backfill_status(sym),
         "hit_rate_stats": hit_rate_stats,
+        "zulauf_momentum": zulauf_summary,
         "timeline": timeline,
     }
 

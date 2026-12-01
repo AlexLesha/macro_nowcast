@@ -354,4 +354,157 @@ export const OPTIONS_LAB_GLOSSARY: Record<string, GlossaryEntry> = {
     howToUse:
       "Use expanding Z-scores inside +0.5σ..+1.8σ for 13w–16w risk-on tilts; add cheap hedges above +2.0σ.",
   },
+  "ZULAUF WEEKLY MACD": {
+    title: "Zulauf Fast Weekly MACD (8 / 17 / 9)",
+    whatItMeasures:
+      "Tracks medium-term weekly momentum using faster 8w/17w EMAs smoothed over Friday closes to spot internal weakness before monthly trends roll over.",
+    statesAndShifts: [
+      "Bearish Non-Confirmation: Price makes a new 26-week high (or sits within 1.5%) while Weekly MACD peaks >=15% lower than its prior high.",
+      "Turning Up (2 consecutive rising histogram bars): Selling pressure is exhausting; paired with oversold 20w stretch, flags a bounce.",
+    ],
+    howToUse:
+      "When Weekly MACD stops confirming new highs, stop adding upside beta and begin trimming tactical positions on strength.",
+  },
+  "MONTHLY COPPOCK": {
+    title: "Monthly Coppock Curve & Secular Turn",
+    whatItMeasures:
+      "WMA(10) of 14-month + 11-month price rates of change combined with Monthly MACD(12, 26, 9) to identify secular cyclical turns.",
+    statesAndShifts: [
+      "RISING from negative territory: Major cyclical bottoming confirmation.",
+      "FALLING after extreme Monthly MACD (>90th pctile): Secular momentum deceleration — stay vigilant for climax reversals.",
+    ],
+    howToUse:
+      "Use Monthly Coppock and Monthly MACD extremes to distinguish minor weekly dips from secular cycle tops requiring core portfolio hedges.",
+  },
+  "20W DEPARTURE Z": {
+    title: "20-Week EMA Departure & 3Y Z-Score",
+    whatItMeasures:
+      "Percentage distance of price from its 20-week Exponential Moving Average standardized against its rolling 3-year volatility.",
+    statesAndShifts: [
+      "<= -2.0σ + Weekly MACD deceleration: Rubber-Band Liquidation extreme priming a sharp mean-reversion bounce.",
+      ">= +2.2σ + >2x ATR reversal: Overextended climax stretch vulnerable to rapid air-pocket mean reversion.",
+    ],
+    howToUse:
+      "Never chase when 20w Departure exceeds +2.0σ, and never panic-sell into -2.0σ liquidation flushes once weekly histogram turns higher.",
+  },
+  "RUBBER-BAND LIQUIDATION": {
+    title: "Rubber-Band Liquidation Bottom Setup",
+    whatItMeasures:
+      "Identifies forced-liquidation extremes where 20w Departure drops <= -2.0σ and the Weekly MACD(8,17,9) histogram rises for two consecutive weeks.",
+    statesAndShifts: [
+      "Triggered: Price is maximally stretched downward while selling velocity slows.",
+    ],
+    howToUse:
+      "Lift downside hedges on secular core holdings and prepare tactical dry powder for multi-week bounce setups.",
+  },
+  "BEARISH NON-CONFIRMATION": {
+    title: "Zulauf Bearish Non-Confirmation",
+    whatItMeasures:
+      "Flags when index or bellwether price hits or sits within 1.5% of its 26-week high while Weekly MACD(8,17,9) momentum peaks >=15% lower.",
+    statesAndShifts: [
+      "Warning Active: Narrow leadership is masking internal exhaustion.",
+    ],
+    howToUse:
+      "Tighten tactical stops, avoid aggressive new long-beta chases, and deploy core collar or put-spread hedges.",
+  },
+  "GLOBAL LIQUIDITY TAP": {
+    title: "Zulauf Global Liquidity Tap (4-Pillar Flow)",
+    whatItMeasures:
+      "Integrates US Fed Net Liquidity, 2Y-vs-Fed Funds market-led tightening, USD/JPY carry unwind pressure, and High Yield OAS credit crowding.",
+    statesAndShifts: [
+      "GLOBAL_LIQUIDITY_OPEN: US liquidity stable, carry trade intact, credit calm.",
+      "CAUTION_MIXED_TAPS / TIGHTENING_DRAIN: One or more global taps draining liquidity (rising 2Y, Yen surge, or HY OAS widening >50 bps).",
+    ],
+    howToUse:
+      "Respect market-led liquidity drains early—Zulauf emphasizes bond yields, FX carry, and credit spreads move before central bank policy.",
+  },
+  "2Y VS FED FUNDS": {
+    title: "Market-Led Tightening Spread (2Y UST − Fed Funds)",
+    whatItMeasures:
+      "Spread between the 2-Year Treasury Yield (DGS2) and Effective Fed Funds (DFF/EFFR) showing whether the bond market is tightening or forcing cuts ahead of the Fed.",
+    statesAndShifts: [
+      ">= +50 bps (Market Tightened): Bond market has already done the tightening; subsequent Fed hikes lag the cycle.",
+      "<= -50 bps (Forcing Cuts): Bond market prices growth slowdown and forces future Fed easing.",
+    ],
+    howToUse:
+      "When 2Y−Fed Funds flips deeply negative alongside rising HY spreads, shift out of cyclical beta into duration and cash.",
+  },
+  "YEN CARRY TAP": {
+    title: "Yen Carry Unwind Tap (USD/JPY 20D/60D Flow)",
+    whatItMeasures:
+      "Tracks sharp Yen appreciation (falling USD/JPY over 20d/60d and 50d/200d MA cross) that forces global leveraged carry-trade deleveraging.",
+    statesAndShifts: [
+      "CARRY_UNWIND_ACTIVE (USD/JPY -4%+ in 20d): Acute global margin-call liquidity drain.",
+      "CARRY_OPEN: Stable or weakening Yen leaves global carry funding open.",
+    ],
+    howToUse:
+      "Treat a >-4% 20d drop in USD/JPY as a cross-asset risk-off warning across US mega-cap tech, EM, and high-beta cyclicals.",
+  },
+  "HY CREDIT STRESS": {
+    title: "Real-Economy Credit Crowding-Out (HY OAS)",
+    whatItMeasures:
+      "Monitors ICE BofA US High Yield OAS 20-day widening (bps) and 1Y percentile to detect real-economy funding stress when Fed Net Liquidity is flat or draining.",
+    statesAndShifts: [
+      "REAL_ECONOMY_DRAIN (+50 bps 20d + flat/falling US Net Liq): Corporate borrowing stress compounding liquidity contraction.",
+      "CALM (<+50 bps & benign percentile): Credit markets remain open for rollovers.",
+    ],
+    howToUse:
+      "Credit spreads confirm whether equity volatility is merely dealer hedging (-GEX) or an authentic macro tightening cycle.",
+  },
+  "DEFENSIVE ROTATION": {
+    title: "Zulauf Defensive Rotation (XLP/XLV/XLU vs. XLK/SMH)",
+    whatItMeasures:
+      "Normalized relative ratio of Defensive Staples/Healthcare/Utilities versus Technology/Semis, checking 50d SMA breakouts near 52w SPY highs.",
+    statesAndShifts: [
+      "WHISPERING_SLOWDOWN: Defensives beat its 50d SMA while SPY hovers within 5% of highs — smart money rotating quietly ahead of weakness.",
+      "RISK_ON_LEADERSHIP: Tech/Semis lead decisively above trend.",
+    ],
+    howToUse:
+      "When Defensives whisper slowdown near highs, reduce cyclical beta and raise cash/Treasuries on strength.",
+  },
+  "SPY/RSP CONCENTRATION": {
+    title: "Index Concentration & Air-Pocket Proxy (SPY/RSP Z)",
+    whatItMeasures:
+      "252-day Z-score of cap-weighted SPY divided by equal-weight RSP alongside XLK/SPY leadership trend.",
+    statesAndShifts: [
+      "> +1.5σ + Defensive Breakout (LIQUIDITY_AIR_POCKET_RISK): Extreme passive crowding creates a 'buyers disappear' air-pocket risk if leaders stall.",
+      "< -0.5σ: Healthy broad market participation.",
+    ],
+    howToUse:
+      "Elevated SPY/RSP concentration warns that index pullbacks can accelerate sharply once mega-cap flows turn negative.",
+  },
+  "CYCLE MARGIN GAUGE": {
+    title: "Zulauf Earnings-Bubble Margin-Peak Flag",
+    whatItMeasures:
+      "Compares SEC EDGAR/GAAP TTM Net Margin against the company's 5-year median & minimum net margin alongside Forward P/E.",
+    statesAndShifts: [
+      "Peak-Margin Earnings Trap (rose): TTM margin >= 2.0x 5Y median (or negative-to->30% swing) while P/E < 35x looks optically cheap on peak earnings.",
+      "Trough-Margin Recovery (emerald): Margin < 0.7x median while revenue stabilizes — early operating-leverage inflection.",
+    ],
+    howToUse:
+      "Never buy cyclical companies solely on low Forward P/E when net margins sit at 2x+ historical norms; normalize earnings power first.",
+  },
+  "CORE HEDGE OVERLAY": {
+    title: "Zulauf Secular Core Hedge Overlay",
+    whatItMeasures:
+      "Determines whether long-horizon core holdings (e.g., Gold, structural compounders) should stay unhedged, add put/future hedges on climax tops, or lift hedges into washouts.",
+    statesAndShifts: [
+      "HOLD UNHEDGED: Normal secular environment without Monthly MACD climax.",
+      "APPLY HEDGE OVERLAY: Monthly MACD extreme + reversal or bearish non-confirmation.",
+      "LIFT HEDGES & ACCUMULATE: Rubber-Band -2σ washout with panic vol.",
+    ],
+    howToUse:
+      "Separate core wealth from tactical trades—hedge core holdings via options/futures at climaxes instead of losing long-term tax/compounding positions.",
+  },
+  "SLEEPING POINT": {
+    title: "Zulauf Tactical 'Sleeping Point' Sizing Rule",
+    whatItMeasures:
+      "Tactical cyclical equity sleeve sizing rule combining Weekly Divergence, Defensive Rotation, Liquidity Taps, and Dealer GEX.",
+    statesAndShifts: [
+      "TRIM TO SLEEPING POINT: Cut tactical equity risk on strength to a weight you can hold calmly through a 30–50% drawdown; park cash in 2Y Treasuries/T-Bills.",
+      "DEPLOY DRY POWDER: Deploy T-Bill reserves when VIX spikes >=35 and Weekly MACD decelerates from a -2σ flush.",
+    ],
+    howToUse:
+      "Avoid binary all-in/all-out whipsaws by scaling tactical equity exposure back to your psychological and risk-budget sleeping point ahead of macro air pockets.",
+  },
 };

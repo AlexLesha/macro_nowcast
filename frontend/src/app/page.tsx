@@ -26,6 +26,7 @@ import { IntelligenceFeed } from "@/components/IntelligenceFeed";
 import { MacroNowcastCard } from "@/components/MacroNowcastCard";
 import { LaborPmiScorecard } from "@/components/LaborPmiScorecard";
 import { FcteHoldingsTable } from "@/components/FcteHoldingsTable";
+import { MetricTip } from "@/components/FinancialTooltip";
 import { getApiUrl } from "@/lib/api";
 
 export default function UnifiedNowcastDashboard() {
@@ -167,6 +168,10 @@ export default function UnifiedNowcastDashboard() {
     execData?.kpi_4_us_net_liquidity?.rates_of_change?.roc_4w_pct ??
     liquidity?.rates_of_change?.roc_4w_pct ??
     1.8;
+  const globalTap =
+    execData?.kpi_4_us_net_liquidity?.global_liquidity_tap ??
+    liquidity?.global_liquidity_tap ??
+    null;
 
   // KISS weights synchronized with live 42 Macro KISS Portfolio
   const liveKissExp = execData?.card_a_kiss_portfolio?.actual_exposures_pct;
@@ -319,6 +324,92 @@ export default function UnifiedNowcastDashboard() {
             </div>
           </div>
         </div>
+
+        {/* 4-PILL ZULAUF GLOBAL LIQUIDITY TAP BAR */}
+        {globalTap && (
+          <div className="relative z-10 mt-4 pt-3 border-t border-slate-800/80 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+              <span className="text-cyan-400 font-bold uppercase tracking-wider">
+                <MetricTip term="GLOBAL LIQUIDITY TAP">Global Liquidity Tap (Zulauf 4-Pillar Flow)</MetricTip>
+              </span>
+              <span
+                className={`font-bold ${
+                  globalTap.tap_tone === "rose"
+                    ? "text-rose-400"
+                    : globalTap.tap_tone === "amber"
+                      ? "text-amber-300"
+                      : "text-emerald-400"
+                }`}
+              >
+                {String(globalTap.tap_status || "").replace(/_/g, " ")}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs font-mono">
+              <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
+                <div className="text-[10px] text-slate-400">
+                  <MetricTip term="NET LIQUIDITY">1. US Net Liq</MetricTip>
+                </div>
+                <div className="text-xs font-bold text-white whitespace-normal break-words">
+                  ${Number(globalTap.us_net_liq?.net_liquidity_bn ?? netLiquidityBn).toLocaleString()}B{" "}
+                  <span className={Number(globalTap.us_net_liq?.roc_4w_pct ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                    ({Number(globalTap.us_net_liq?.roc_4w_pct ?? 0) >= 0 ? "+" : ""}
+                    {globalTap.us_net_liq?.roc_4w_pct ?? netLiq4wImpulse}% 4W)
+                  </span>
+                </div>
+              </div>
+              <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
+                <div className="text-[10px] text-slate-400">
+                  <MetricTip term="2Y VS FED FUNDS">2. 2Y vs. Fed Funds</MetricTip>
+                </div>
+                <div
+                  className={`text-xs font-bold whitespace-normal break-words ${
+                    globalTap.two_year_vs_fed_funds?.tone === "rose"
+                      ? "text-rose-400"
+                      : globalTap.two_year_vs_fed_funds?.tone === "amber"
+                        ? "text-amber-300"
+                        : "text-slate-200"
+                  }`}
+                >
+                  {globalTap.two_year_vs_fed_funds?.label || "—"}
+                </div>
+              </div>
+              <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
+                <div className="text-[10px] text-slate-400">
+                  <MetricTip term="YEN CARRY TAP">3. Yen Carry Tap</MetricTip>
+                </div>
+                <div
+                  className={`text-xs font-bold whitespace-normal break-words ${
+                    globalTap.yen_carry_tap?.tone === "rose"
+                      ? "text-rose-400"
+                      : globalTap.yen_carry_tap?.tone === "amber"
+                        ? "text-amber-300"
+                        : "text-emerald-400"
+                  }`}
+                >
+                  USD/JPY {Number(globalTap.yen_carry_tap?.chg_20d_pct ?? 0) >= 0 ? "+" : ""}
+                  {globalTap.yen_carry_tap?.chg_20d_pct ?? 0}% (20d) &bull; {globalTap.yen_carry_tap?.label || "Carry Open"}
+                </div>
+              </div>
+              <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
+                <div className="text-[10px] text-slate-400">
+                  <MetricTip term="HY CREDIT STRESS">4. HY Credit Stress</MetricTip>
+                </div>
+                <div
+                  className={`text-xs font-bold whitespace-normal break-words ${
+                    globalTap.hy_credit_stress?.tone === "rose"
+                      ? "text-rose-400"
+                      : globalTap.hy_credit_stress?.tone === "amber"
+                        ? "text-amber-300"
+                        : "text-emerald-400"
+                  }`}
+                >
+                  OAS {globalTap.hy_credit_stress?.hy_oas_pct ?? "—"}% ({Number(globalTap.hy_credit_stress?.chg_20d_bps ?? 0) >= 0 ? "+" : ""}
+                  {globalTap.hy_credit_stress?.chg_20d_bps ?? 0} bps) &bull; {globalTap.hy_credit_stress?.label || "Calm"}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* VP MACRO RISK CROSS-CHECK PILL STRIP */}
         {vpRadar?.macro_risk && (

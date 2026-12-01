@@ -992,29 +992,216 @@ class LiquidityEngine:
         return _sanitize_floats(res)
 
     @classmethod
+    def compute_global_liquidity_tap(
+        cls,
+        us_net_liq: Optional[Dict[str, Any]] = None,
+        prefetched_fred: Optional[Dict[str, pd.Series]] = None,
+        prefetched_ohlcv: Optional[pd.DataFrame] = None,
+    ) -> Dict[str, Any]:
+        """
+        Zulauf Upgrade 2: Global Liquidity Tap & Market-Led Tightening.
+        Synthesizes 4 taps:
+        1. US Net Liquidity (WALCL - TGA - RRP)
+        2. 2Y vs. Fed Funds spread (DGS2 - DFF/EFFR)
+        3. Yen Carry Unwind Tap (JPY=X 20d/60d % change & 50d/200d cross)
+        4. Real-Economy Credit Crowding-Out (HY OAS BAMLH0A0HYM2 20d bps & 1Y pct)
+        """
+        fred = prefetched_fred or {}
+        us_nl = us_net_liq or cls.compute_us_net_liquidity_live(
+            prefetched_fred=fred,
+            prefetched_ohlcv=prefetched_ohlcv,
+        )
+
+        # 1. US Net Liq Tap
+        nl_bn = float(us_nl.get("net_liquidity_usd_bn") or 6120.0)
+        nl_4w_bn = float(us_nl.get("roc_4w_bn") or 0.0)
+        nl_4w_pct = float((us_nl.get("rates_of_change") or {}).get("roc_4w_pct") or 0.0)
+        nl_regime = str(us_nl.get("liquidity_regime") or "LIQUIDITY_NEUTRAL")
+        nl_flat_or_falling = nl_4w_bn <= 0.0
+
+        # 2. 2Y vs Fed Funds Spread
+        dgs2_ser = fred["DGS2"] if "DGS2" in fred else fetch_fred_series_live("DGS2", limit=180)
+        dff_ser = fred["DFF"] if "DFF" in fred else fetch_fred_series_live("DFF", limit=60)
+        if dff_ser.empty:
+            dff_ser = fred["EFFR"] if "EFFR" in fred else fetch_fred_series_live("EFFR", limit=60)
+
+        dgs2_val = round(float(dgs2_ser.dropna().iloc[-1]), 2) if not dgs2_ser.dropna().empty else 4.25
+        dff_val = round(float(dff_ser.dropna().iloc[-1]), 2) if not dff_ser.dropna().empty else 4.33
+        spread_pct = round(dgs2_val - dff_val, 3)
+        spread_bps = int(round(spread_pct * 100.0))
+
+        if spread_pct <= -0.50:
+            y2_status = "MARKET_FORCING_CUTS"
+            y2_label = f"{spread_bps:+d} bps • Forcing Cuts"
+            y2_tone = "amber"
+        elif spread_pct >= 0.50:
+            y2_status = "MARKET_ALREADY_TIGHTENED"
+            y2_label = f"{spread_bps:+d} bps • Market Tightened"
+            y2_tone = "rose"
+        else:
+            y2_status = "ALIGNED_WITH_FED"
+            y2_label = f"{spread_bps:+d} bps • Fed Aligned"
+            y2_tone = "slate"
+
+        # 3. Yen Carry Unwind Tap (JPY=X = USD per 100s? Yahoo JPY=X = JPY per 1 USD, so falling % = Yen strengthening)
+        jpy_series = pd.Series(dtype=float)
+        if prefetched_ohlcv is not None and not prefetched_ohlcv.empty and "JPY=X" in prefetched_ohlcv.columns:
+            jpy_series = prefetched_ohlcv["JPY=X"].dropna()
+        if jpy_series.empty:
+            try:
+                jpy_df, _ = fetch_ohlcv_Slot_with_failover(["JPY=X"], period="1y")
+                if "JPY=X" in jpy_df.columns:
+                    jpy_series = jpy_df["JPY=X"].dropna()
+            except Exception:
+                pass
+
+        jpy_spot = 152.0
+        jpy_20d_pct = 0.0
+        jpy_60d_pct = 0.0
+        jpy_ma_cross = "BULLISH_CARRY"
+        if len(jpy_series) >= 22:
+            jpy_spot = round(float(jpy_series.iloc[-1]), 2)
+            p20 = float(jpy_series.iloc[-21])
+            jpy_20d_pct = round(((jpy_spot - p20) / max(1e-6, p20)) * 100.0, 2)
+            if len(jpy_series) >= 62:
+                p60 = float(jpy_series.iloc[-61])
+                jpy_60d_pct = round(((jpy_spot - p60) / max(1e-6, p60)) * 100.0, 2)
+            if len(jpy_series) >= 200:
+                ma50 = float(jpy_series.rolling(50).mean().iloc[-1])
+                ma200 = float(jpy_series.rolling(200).mean().iloc[-1])
+                jpy_ma_cross = "DEATH_CROSS" if ma50 < ma200 else "GOLDEN_CROSS"
+            elif len(jpy_series) >= 50:
+                ma50 = float(jpy_series.rolling(50).mean().iloc[-1])
+                jpy_ma_cross = "BELOW_50D" if jpy_spot < ma50 else "ABOVE_50D"
+
+        if jpy_20d_pct <= -4.0:
+            yen_status = "CARRY_UNWIND_ACTIVE"
+            yen_label = "🔴 Unwind Drain"
+            yen_tone = "rose"
+        elif jpy_20d_pct <= -2.0 or jpy_ma_cross == "DEATH_CROSS":
+            yen_status = "CARRY_CAUTION"
+            yen_label = "🟡 Yen Firming"
+            yen_tone = "amber"
+        else:
+            yen_status = "CARRY_OPEN"
+            yen_label = "🟢 Carry Open"
+            yen_tone = "emerald"
+
+        # 4. Real-Economy Credit Crowding-Out (HY OAS BAMLH0A0HYM2)
+        hy_ser = fred["BAMLH0A0HYM2"] if "BAMLH0A0HYM2" in fred else fetch_fred_series_live("BAMLH0A0HYM2", limit=260)
+        hy_clean = hy_ser.dropna()
+        hy_level = 3.25
+        hy_20d_bps = 0
+        hy_1y_pct = 35.0
+        if len(hy_clean) >= 2:
+            hy_level = round(float(hy_clean.iloc[-1]), 2)
+            p20_hy = float(hy_clean.iloc[-21]) if len(hy_clean) >= 21 else float(hy_clean.iloc[0])
+            hy_20d_bps = int(round((hy_level - p20_hy) * 100.0))
+            tail_1y = hy_clean.tail(252)
+            hy_1y_pct = round(float((tail_1y <= hy_level).mean() * 100.0), 1)
+
+        if hy_20d_bps >= 50 and nl_flat_or_falling:
+            hy_status = "REAL_ECONOMY_DRAIN"
+            hy_label = "Real-Economy Drain"
+            hy_tone = "rose"
+        elif hy_20d_bps >= 50 or hy_1y_pct >= 80.0:
+            hy_status = "CREDIT_WIDENING"
+            hy_label = "Widening Stress"
+            hy_tone = "amber"
+        else:
+            hy_status = "CALM"
+            hy_label = "Calm"
+            hy_tone = "emerald"
+
+        # Composite Zulauf Tap Verdict
+        drains = sum(
+            [
+                1 if nl_regime == "LIQUIDITY_CONTRACTION" else 0,
+                1 if y2_status == "MARKET_ALREADY_TIGHTENED" else 0,
+                1 if yen_status == "CARRY_UNWIND_ACTIVE" else 0,
+                1 if hy_status == "REAL_ECONOMY_DRAIN" else 0,
+            ]
+        )
+        if drains >= 2 or yen_status == "CARRY_UNWIND_ACTIVE" or hy_status == "REAL_ECONOMY_DRAIN":
+            tap_status = "TIGHTENING_DRAIN"
+            tap_tone = "rose"
+        elif y2_status == "MARKET_FORCING_CUTS" or drains == 1:
+            tap_status = "CAUTION_MIXED_TAPS"
+            tap_tone = "amber"
+        else:
+            tap_status = "GLOBAL_LIQUIDITY_OPEN"
+            tap_tone = "emerald"
+
+        plain_english = (
+            f"US Net Liq ${nl_bn:,.0f}B ({nl_4w_pct:+.1f}% 4W) • 2Y−Fed Funds {spread_bps:+d} bps ({y2_status.replace('_', ' ').title()}) • "
+            f"USD/JPY {jpy_spot:.2f} ({jpy_20d_pct:+.1f}% 20d) • HY OAS {hy_level:.2f}% ({hy_20d_bps:+d} bps 20d)."
+        )
+
+        return _sanitize_floats(
+            {
+                "tap_status": tap_status,
+                "tap_tone": tap_tone,
+                "plain_english": plain_english,
+                "us_net_liq": {
+                    "net_liquidity_bn": round(nl_bn, 1),
+                    "roc_4w_bn": round(nl_4w_bn, 1),
+                    "roc_4w_pct": round(nl_4w_pct, 2),
+                    "regime": nl_regime,
+                    "tone": "emerald" if nl_regime == "LIQUIDITY_EXPANSION" else ("rose" if nl_regime == "LIQUIDITY_CONTRACTION" else "amber"),
+                },
+                "two_year_vs_fed_funds": {
+                    "dgs2_pct": dgs2_val,
+                    "fed_funds_pct": dff_val,
+                    "spread_pct": spread_pct,
+                    "spread_bps": spread_bps,
+                    "status": y2_status,
+                    "label": y2_label,
+                    "tone": y2_tone,
+                },
+                "yen_carry_tap": {
+                    "usd_jpy": jpy_spot,
+                    "chg_20d_pct": jpy_20d_pct,
+                    "chg_60d_pct": jpy_60d_pct,
+                    "ma_cross": jpy_ma_cross,
+                    "status": yen_status,
+                    "label": yen_label,
+                    "tone": yen_tone,
+                },
+                "hy_credit_stress": {
+                    "hy_oas_pct": hy_level,
+                    "chg_20d_bps": hy_20d_bps,
+                    "percentile_1y": hy_1y_pct,
+                    "status": hy_status,
+                    "label": hy_label,
+                    "tone": hy_tone,
+                },
+            }
+        )
+
+    @classmethod
     def build_complete_liquidity_payload(cls, force_refresh: bool = False) -> Dict[str, Any]:
         if not force_refresh:
             try:
                 from app.db.stock_compressed_store import StockCompressedStore
                 raw_cached = StockCompressedStore.get_macro_liquidity_payload("raw_liquidity_engine", max_age_seconds=900)
-                if raw_cached:
+                if raw_cached and raw_cached.get("global_liquidity_tap"):
                     return raw_cached
             except Exception:
                 try:
                     from backend.app.db.stock_compressed_store import StockCompressedStore
                     raw_cached = StockCompressedStore.get_macro_liquidity_payload("raw_liquidity_engine", max_age_seconds=900)
-                    if raw_cached:
+                    if raw_cached and raw_cached.get("global_liquidity_tap"):
                         return raw_cached
                 except Exception:
                     pass
 
-        # Concurrent prefetch of all 20 FRED series, Yahoo OHLCV batch, FiscalData MSPD, slow denominators & GDP nowcast
+        # Concurrent prefetch of all 21 FRED series, Yahoo OHLCV batch, FiscalData MSPD, slow denominators & GDP nowcast
         fred_specs = [
             ("WALCL", 120), ("WTREGEN", 120), ("RRPONTSYD", 260), ("WRESBAL", 120),
             ("M2SL", 24), ("GFDEBTN", 16), ("IIPUSNETIQ", 16), ("ECBASSETSW", 30),
             ("JPNASSETS", 30), ("DEXUSEU", 10), ("DEXJPUS", 10), ("DEXCHUS", 10), ("DEXUSAL", 10),
-            ("DGS10", 180), ("DFII10", 180), ("T10YIE", 180), ("EFFR", 30),
-            ("DGS2", 180), ("BAMLH0A0HYM2", 180), ("CPIAUCSL", 15),
+            ("DGS10", 180), ("DFII10", 180), ("T10YIE", 180), ("EFFR", 30), ("DFF", 60),
+            ("DGS2", 180), ("BAMLH0A0HYM2", 260), ("CPIAUCSL", 15),
         ]
         prefetched_fred: Dict[str, pd.Series] = {}
         prefetched_ohlcv: Optional[pd.DataFrame] = None
@@ -1044,7 +1231,7 @@ class LiquidityEngine:
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             fred_futs = [pool.submit(_fetch_fred_one, sp) for sp in fred_specs]
-            ohlcv_fut = pool.submit(fetch_ohlcv_Slot_with_failover, ["SPY", "IBIT", "TLT", "^MOVE", "^VIX", "HYG"], "1y")
+            ohlcv_fut = pool.submit(fetch_ohlcv_Slot_with_failover, ["SPY", "IBIT", "TLT", "^MOVE", "^VIX", "HYG", "JPY=X"], "1y")
             tbill_fut = pool.submit(cls._fetch_live_tbill_share_history)
             slow_fut = pool.submit(cls._fetch_slow_global_macro_denominators, False)
             gdp_fut = pool.submit(_fetch_gdp)
@@ -1081,12 +1268,19 @@ class LiquidityEngine:
             prefetched_tbill=prefetched_tbill,
             prefetched_real_gdp=prefetched_real_gdp,
         )
+        glob_tap = cls.compute_global_liquidity_tap(
+            us_net_liq=us_nl,
+            prefetched_fred=prefetched_fred,
+            prefetched_ohlcv=prefetched_ohlcv,
+        )
+        us_nl["global_liquidity_tap"] = glob_tap
         res = {
             "status": "ok",
             "as_of_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "us_net_liquidity": us_nl,
             "global_liquidity": glob_liq,
             "bond_stress_and_accord": bond_stress,
+            "global_liquidity_tap": glob_tap,
         }
         res_clean = _sanitize_floats(res)
         try:

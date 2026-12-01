@@ -1215,7 +1215,7 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
     near_term_0dte_heat_pct = round((near_term_vol / max(1.0, total_chain_vol)) * 100.0, 1)
 
     clock1 = {
-        "wall_schema_version": 5,
+        "wall_schema_version": 6,
         "spot_5d_return_pct": spot_5d_return_pct,
         "near_term_0dte_heat_pct": near_term_0dte_heat_pct,
         "next_weekly_exp": next_weekly_str,
@@ -1470,6 +1470,51 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
         {"tenor": "180D (VIX6M)", "current": round(vix6m_v, 2), "median_1y": _vh_med("vix6m")},
     ]
 
+    # Zulauf Upgrades 1, 2, 3 Context (Free YF / FRED / Cached)
+    zulauf_momentum: Dict[str, Any] = {}
+    global_liquidity_tap: Dict[str, Any] = {}
+    defensive_rotation: Dict[str, Any] = {}
+    try:
+        try:
+            from app.quant_engine.signals import compute_zulauf_momentum_for_ticker
+        except ImportError:
+            from backend.app.quant_engine.signals import compute_zulauf_momentum_for_ticker
+        zulauf_momentum = compute_zulauf_momentum_for_ticker(sym, include_series=False)
+    except Exception:
+        zulauf_momentum = {}
+
+    try:
+        try:
+            from app.quant_engine.global_macro_state import GlobalMacroStateManager
+        except ImportError:
+            from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+        gms_cached = GlobalMacroStateManager.get_global_macro_state(force_refresh=False) or {}
+        global_liquidity_tap = (gms_cached.get("liquidity") or {}).get("global_liquidity_tap") or {}
+    except Exception:
+        global_liquidity_tap = {}
+
+    if not global_liquidity_tap:
+        try:
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+            except ImportError:
+                from backend.app.db.stock_compressed_store import StockCompressedStore
+            raw_liq_cached = StockCompressedStore.get_macro_liquidity_payload("raw_liquidity_engine", max_age_seconds=24 * 3600) or {}
+            global_liquidity_tap = raw_liq_cached.get("global_liquidity_tap") or {}
+        except Exception:
+            global_liquidity_tap = {}
+
+    try:
+        try:
+            from app.quant_engine.forty_two_macro_engine import compute_defensive_rotation_and_concentration
+        except ImportError:
+            from backend.app.quant_engine.forty_two_macro_engine import compute_defensive_rotation_and_concentration
+        defensive_rotation = compute_defensive_rotation_and_concentration()
+    except Exception:
+        defensive_rotation = {}
+
+    clock1["zulauf_momentum"] = zulauf_momentum
+
     try:
         from app.quant_engine.options_lab_synthesizer import synthesize_options_lab_intelligence
     except ImportError:
@@ -1489,6 +1534,9 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
             "vp_macro_risk_score": vp_score,
             "vp_macro_risk_regime": vp_regime,
         },
+        zulauf_momentum=zulauf_momentum,
+        global_liquidity_tap=global_liquidity_tap,
+        defensive_rotation=defensive_rotation,
     )
 
     now_utc = datetime.now(timezone.utc)
@@ -1538,7 +1586,7 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
             if (
                 "strike_ladder" in mem_c1
                 and "vgex_divergence" in mem_c1
-                and mem_c1.get("wall_schema_version") == 5
+                and mem_c1.get("wall_schema_version") == 6
                 and "intelligence" in (mem[1] or {})
             ):
                 out = dict(mem[1])
@@ -1553,7 +1601,7 @@ def get_or_compute_dual_clock(ticker: str, force_refresh: bool = False) -> Dict[
                     if (
                         "strike_ladder" in c1_loaded
                         and "vgex_divergence" in c1_loaded
-                        and c1_loaded.get("wall_schema_version") == 5
+                        and c1_loaded.get("wall_schema_version") == 6
                         and "_intelligence" in c1_loaded
                     ):
                         intel_loaded = c1_loaded.pop("_intelligence", None)
