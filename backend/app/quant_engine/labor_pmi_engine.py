@@ -43,9 +43,11 @@ import pandas as pd
 
 try:
     from app.config import fetch_fred_series_live
+    from app.db.historical_policy import get_revisable_cutoff_date
     from app.db.stock_compressed_store import StockCompressedStore
 except ImportError:
     from backend.app.config import fetch_fred_series_live
+    from backend.app.db.historical_policy import get_revisable_cutoff_date
     from backend.app.db.stock_compressed_store import StockCompressedStore
 
 logger = logging.getLogger("macropulse.labor_pmi_engine")
@@ -259,10 +261,43 @@ class LaborAndPMIEngine:
                     bundle[sid] = item
         return bundle
 
+    @staticmethod
+    def _merge_series_within_revision_window(
+        existing_bundle: Dict[str, Any],
+        recent_bundle: Dict[str, Any],
+        cutoff_str: str,
+    ) -> Dict[str, Any]:
+        """Preserves observations older than 90 days immutably while merging recent revisions & new dates."""
+        merged: Dict[str, Any] = {}
+        all_sids = set(existing_bundle.keys()) | set(recent_bundle.keys())
+        for sid in all_sids:
+            old_rec = existing_bundle.get(sid) or {}
+            new_rec = recent_bundle.get(sid) or {}
+            by_date: Dict[str, float] = {}
+            for d_str, v in zip(old_rec.get("dates") or [], old_rec.get("values") or []):
+                by_date[str(d_str)] = v
+            for d_str, v in zip(new_rec.get("dates") or [], new_rec.get("values") or []):
+                ds = str(d_str)
+                # Only overwrite existing dates inside the 90-day revision window; always insert new dates
+                if ds not in by_date or ds >= cutoff_str:
+                    by_date[ds] = v
+            if by_date:
+                sorted_dates = sorted(by_date.keys())
+                merged[sid] = {
+                    "dates": sorted_dates,
+                    "values": [by_date[d] for d in sorted_dates],
+                }
+        return merged
+
     @classmethod
-    def _load_tiered_fred_data(cls, force_refresh: bool = False) -> Tuple[Dict[str, pd.Series], Dict[str, str]]:
+    def _load_tiered_fred_data(
+        cls,
+        force_refresh: bool = False,
+        force_network: Optional[bool] = None,
+    ) -> Tuple[Dict[str, pd.Series], Dict[str, str]]:
         tiers: Dict[str, str] = {}
         prefetched: Dict[str, Any] = {}
+        stale_bundles: Dict[str, Any] = {}
 
         if not force_refresh:
             try:
@@ -274,10 +309,26 @@ class LaborAndPMIEngine:
             except Exception as e:
                 logger.debug(f"[LaborPMIEngine] Batch DB read notice: {e}")
 
+            missing_keys = [
+                k for k in (_KEY_LABOR_MONTHLY, _KEY_PMI_MONTHLY, _KEY_LABOR_WEEKLY)
+                if k not in prefetched
+            ]
+            if missing_keys:
+                try:
+                    stale_bundles = StockCompressedStore.get_macro_liquidity_payloads_batch(
+                        {k: 365 * 86400 for k in missing_keys}
+                    )
+                except Exception:
+                    stale_bundles = {}
+
+        net_flag = force_refresh if force_network is None else bool(force_network)
+        cutoff_str = get_revisable_cutoff_date().isoformat()
+
         def _resolve_tier(
             cache_key: str,
             series_list: List[str],
-            limit: int,
+            full_limit: int,
+            inc_limit: int,
             min_valid: int,
             ttl_label: str,
         ) -> Dict[str, Any]:
@@ -286,30 +337,41 @@ class LaborAndPMIEngine:
                 tiers[cache_key] = f"db_hit ({ttl_label})"
                 return cached["series"]
 
-            fetched = cls._fetch_fred_bundle(series_list, limit=limit, force_network=force_refresh)
-            if fetched:
-                tiers[cache_key] = f"live_refreshed ({ttl_label})"
-                try:
-                    StockCompressedStore.save_macro_liquidity_payload(
-                        cache_key,
-                        {
-                            "updated_utc": datetime.now(timezone.utc).isoformat(),
-                            "ttl_label": ttl_label,
-                            "series_count": len(fetched),
-                            "series": fetched,
-                        },
-                    )
-                except Exception as e:
-                    logger.warning(f"[LaborPMIEngine] DB save error for {cache_key}: {e}")
-                return fetched
+            prior = stale_bundles.get(cache_key) if not force_refresh else None
+            prior_series = prior.get("series") if isinstance(prior, dict) else None
+            has_prior = isinstance(prior_series, dict) and len(prior_series) >= min_valid
+            fetch_limit = inc_limit if has_prior else full_limit
 
-            tiers[cache_key] = "partial_empty"
-            return {}
+            fetched = cls._fetch_fred_bundle(series_list, limit=fetch_limit, force_network=net_flag)
+            if has_prior and fetched:
+                resolved = cls._merge_series_within_revision_window(prior_series, fetched, cutoff_str)
+            elif fetched:
+                resolved = fetched
+            elif has_prior:
+                resolved = prior_series
+            else:
+                tiers[cache_key] = "partial_empty"
+                return {}
+
+            tiers[cache_key] = f"{'full_resync' if force_refresh else ('incremental_90d' if has_prior else 'live_refreshed')} ({ttl_label})"
+            try:
+                StockCompressedStore.save_macro_liquidity_payload(
+                    cache_key,
+                    {
+                        "updated_utc": datetime.now(timezone.utc).isoformat(),
+                        "ttl_label": ttl_label,
+                        "series_count": len(resolved),
+                        "series": resolved,
+                    },
+                )
+            except Exception as e:
+                logger.warning(f"[LaborPMIEngine] DB save error for {cache_key}: {e}")
+            return resolved
 
         with ThreadPoolExecutor(max_workers=3) as pool:
-            f_lab_m = pool.submit(_resolve_tier, _KEY_LABOR_MONTHLY, LABOR_MONTHLY_SERIES, 60, 12, "7d DB TTL")
-            f_pmi_m = pool.submit(_resolve_tier, _KEY_PMI_MONTHLY, PMI_MONTHLY_SERIES, 60, 14, "7d DB TTL")
-            f_lab_w = pool.submit(_resolve_tier, _KEY_LABOR_WEEKLY, LABOR_WEEKLY_SERIES, 160, 2, "24h DB TTL")
+            f_lab_m = pool.submit(_resolve_tier, _KEY_LABOR_MONTHLY, LABOR_MONTHLY_SERIES, 60, 8, 12, "7d DB TTL")
+            f_pmi_m = pool.submit(_resolve_tier, _KEY_PMI_MONTHLY, PMI_MONTHLY_SERIES, 60, 8, 14, "7d DB TTL")
+            f_lab_w = pool.submit(_resolve_tier, _KEY_LABOR_WEEKLY, LABOR_WEEKLY_SERIES, 160, 18, 2, "24h DB TTL")
 
             lab_m_raw = f_lab_m.result()
             pmi_m_raw = f_pmi_m.result()
@@ -1142,7 +1204,11 @@ class LaborAndPMIEngine:
         })
 
     @classmethod
-    def build_labor_pmi_payload(cls, force_refresh: bool = False) -> Dict[str, Any]:
+    def build_labor_pmi_payload(
+        cls,
+        force_refresh: bool = False,
+        force_network: Optional[bool] = None,
+    ) -> Dict[str, Any]:
         """Builds full Labor Cycle Waterfall + 75/25 Service-Weighted PMI payload."""
         if not force_refresh:
             cached = cls.get_cached_payload()
@@ -1150,7 +1216,10 @@ class LaborAndPMIEngine:
                 return cached
 
         t0 = time.perf_counter()
-        series, fred_tiers = cls._load_tiered_fred_data(force_refresh=force_refresh)
+        series, fred_tiers = cls._load_tiered_fred_data(
+            force_refresh=force_refresh,
+            force_network=force_network,
+        )
         labor = cls._compute_labor_waterfall(series)
         pmi = cls._compute_pmi_structure(series, labor["services_employment_share_pct"])
         history_24m = cls._build_history_24m(series)

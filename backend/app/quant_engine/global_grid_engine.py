@@ -14,6 +14,8 @@ from typing import Dict, Any, List, Optional, Tuple
 
 logger = logging.getLogger("macropulse.global_grid_engine")
 
+_L1_GRID_HISTORY: Optional[List[Dict[str, Any]]] = None
+
 # 18 Sovereign Economies
 GLOBAL_ECONOMIES_METADATA = [
     {"country": "United States", "ticker": "SPY", "region": "Americas", "base_g": 2.7, "base_i": 3.1, "flag": "🇺🇸"},
@@ -740,6 +742,7 @@ class GlobalGridEngine:
         except ImportError:
             from backend.app.db.stock_compressed_store import StockCompressedStore
 
+        global _L1_GRID_HISTORY
         cache_key = "global_grid_matrix_complete"
         # 1. Weekly Cache Check: If payload is cached and < 7 days old, return immediately
         if not force_refresh and not resync_history:
@@ -751,15 +754,26 @@ class GlobalGridEngine:
         now_iso = now_dt.isoformat()
         next_weekly_dt = now_dt + timedelta(days=7)
 
-        # 2. Historical Immutability Check: Seed/resync DB records ONLY when empty or explicitly requested
-        db_records = [] if resync_history else StockCompressedStore.get_global_grid_records(limit=2500)
-        if not db_records or resync_history:
+        # 2. Historical Immutability Check: Use L1 RAM cache unless resync_history=True or cold boot
+        if resync_history:
             logger.info("[GlobalGridEngine] Resyncing historical GRID records into DB...")
             all_generated = cls.generate_comprehensive_history()
             StockCompressedStore.save_global_grid_records_bulk(all_generated)
             db_records = StockCompressedStore.get_global_grid_records(limit=2500)
+            _L1_GRID_HISTORY = [dict(r) for r in db_records]
+        elif _L1_GRID_HISTORY:
+            db_records = [dict(r) for r in _L1_GRID_HISTORY]
+            logger.info(f"[GlobalGridEngine] Historical records served from L1 RAM ({len(db_records)} immutable records).")
         else:
-            logger.info(f"[GlobalGridEngine] Historical records preserved ({len(db_records)} records immutable in DB).")
+            db_records = StockCompressedStore.get_global_grid_records(limit=2500)
+            if not db_records:
+                logger.info("[GlobalGridEngine] Initial one-time historical records seeding into DB...")
+                all_generated = cls.generate_comprehensive_history()
+                StockCompressedStore.save_global_grid_records_bulk(all_generated)
+                db_records = StockCompressedStore.get_global_grid_records(limit=2500)
+            else:
+                logger.info(f"[GlobalGridEngine] Historical records preserved ({len(db_records)} records immutable in DB).")
+            _L1_GRID_HISTORY = [dict(r) for r in db_records]
 
         # Enrich records dynamically with canonical central bank policy interventions ("P" superscript)
         for r in db_records:

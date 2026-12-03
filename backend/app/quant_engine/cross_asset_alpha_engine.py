@@ -400,21 +400,37 @@ class CrossAssetAlphaEngine:
         force_refresh: bool = False,
     ) -> pd.DataFrame:
         bench_df = BenchmarkETFCacheManager.get_benchmark_closes()
-        lead_payload = None if force_refresh else cached_batch.get(TIER2_DAILY_KEY)
+        lead_payload = cached_batch.get(TIER2_DAILY_KEY)
+        if not isinstance(lead_payload, dict) or not lead_payload.get("series"):
+            # Recover stale DB snapshot (up to 30d) so settled historical closes remain immutable
+            try:
+                lead_payload = StockCompressedStore.get_macro_liquidity_payload(
+                    TIER2_DAILY_KEY, max_age_seconds=30 * 86400
+                )
+            except Exception:
+                lead_payload = None
         lead_df = _deserialize_df(lead_payload)
+        has_valid_hist = (not lead_df.empty) and len(lead_df) >= 120
 
-        if lead_df.empty or len(lead_df) < 120:
-            logger.info("[CrossAssetAlpha] Downloading Tier 2 7-ticker daily leading strip...")
+        need_download = (not has_valid_hist) or force_refresh or (TIER2_DAILY_KEY not in cached_batch)
+        if need_download:
+            fetch_period = "5d" if has_valid_hist else "2y"
+            logger.info(f"[CrossAssetAlpha] Downloading Tier 2 leading strip (period={fetch_period})...")
             try:
                 raw = yf.download(
                     LEADING_ONLY_TICKERS,
-                    period="2y",
+                    period=fetch_period,
                     interval="1d",
                     progress=False,
                     auto_adjust=True,
                 )
-                lead_df = _extract_close_frame(raw, LEADING_ONLY_TICKERS)
-                if not lead_df.empty:
+                new_df = _extract_close_frame(raw, LEADING_ONLY_TICKERS)
+                if not new_df.empty:
+                    if has_valid_hist:
+                        # Keep settled past closes immutable in lead_df; append new sessions cleanly
+                        lead_df = lead_df.combine_first(new_df).sort_index().tail(520)
+                    else:
+                        lead_df = new_df
                     StockCompressedStore.save_macro_liquidity_payload(
                         TIER2_DAILY_KEY, _serialize_df(lead_df, digits=3)
                     )

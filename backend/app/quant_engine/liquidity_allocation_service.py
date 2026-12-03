@@ -466,7 +466,7 @@ class LiquidityAllocationService:
         with ThreadPoolExecutor(max_workers=4) as pool:
             liq_fut = None if precomputed_liq is not None else pool.submit(LiquidityEngine.build_complete_liquidity_payload, force_refresh)
             ftm_fut = None if precomputed_ftm is not None else pool.submit(FortyTwoMacroLiveBuilder.build_live_42macro_dashboard, force_refresh)
-            cftc_fut = None if precomputed_cftc is not None else pool.submit(cls.get_cftc_cached, force_refresh)
+            cftc_fut = None if precomputed_cftc is not None else pool.submit(cls.get_cftc_cached, False)
             scen_fut = None if precomputed_scenarios is not None else pool.submit(_fetch_scenarios)
             countries = compute_live_15_country_quads()
 

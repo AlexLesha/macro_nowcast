@@ -3,20 +3,20 @@ backend/app/refresh_pipeline/economy_resync.py
 ==============================================
 Dedicated heavy background orchestrator for full Economy Historical Data Resync.
 
-Scope (Economy-related historical data written to Neon DB):
-1. All Economy FRED Series (full history + revisions -> `macro_series`)
+Consolidated Zero-Duplicate Execution (8 Stages):
+1. All Economy FRED Series (full history + revisions -> `macro_series`, single pass incl. Labor/PMI/VP/NCBEILQ027S)
 2. US Treasury Fiscal History (DTS TGA + MTS Outlays -> `macro_series`)
 3. Global Slow Macro Denominators (ECB M2, World Bank GDP/M2/FX Reserves, IMF Debt/GDP, ABS NIIP)
-4. Labor Waterfall & Service-Weighted PMI (`labor_monthly_fred_v1`, `pmi_surveys_monthly_v1`, `labor_weekly_claims_v1`)
-5. VP Economic Tiers (OECD G10 CLI, BIS CB BCFI, VP FRED bundles + `vp_radar_snapshots`)
+4. Labor Waterfall & Service-Weighted PMI (rebuilt from freshly committed `macro_series` DB rows; 0 duplicate FRED downloads)
+5. VP Economic Tiers (VP FRED bundles from DB, OECD G10 CLI, BIS CB BCFI, SEC EDGAR Capital Cycle 3.0 + `vp_radar_snapshots`)
 6. Global GRID Historical Records & Forecasts (`global_grid_historical_records`, `global_grid_forward_forecasts`, `global_grid_matrix_complete`)
-7. CFTC Weekly COT Positioning (`cftc_cot_summary_v1` & `macro_series`)
-8. Derived Macro State realignment (`raw_liquidity_engine`, `global_macro_state_master`, `scenarios_playbook_master`)
+7. Buybacks Macro GDP Denominators, Quarterly Benchmarks & Aggregates (`buyback_benchmark_quarters`, `buyback_quarterly_aggregates`)
+8. CFTC COT + Commodities Weekly EIA/CFTC + Derived Macro State (`raw_liquidity_engine`, `global_macro_state_master`, `scenarios_playbook_master`)
 
 Explicitly EXCLUDED:
 - Options Replay & Options Historical Backfill (`options_backfill_daily_summary`,
   `options_strike_daily_archive`, `options_daily_replay_ledger`, MarketData.app historical chains)
-- Immutable SPY 2000-2025 archive (`vp_spy_immutable_archive_2000_2025`)
+- Immutable SPY 2000-2025 / Cross-Asset 2010-2025 archives
 """
 
 import asyncio
@@ -53,6 +53,7 @@ VP_AND_MACRO_EXTRA_FRED_SERIES: List[str] = [
     "TOTLL", "WALCL", "WTREGEN", "NFCI", "BAMLH0A0HYM2", "T5YIFR",
     "DCOILWTICO", "RRPONTSYD", "T10Y2Y", "DGS3MO", "DFF", "FEDFUNDS",
     "ECBDFR", "ECBASSETSW", "JPNASSETS", "DEXUSEU", "DEXJPUS", "DTWEXBGS",
+    "NCBEILQ027S",
 ]
 
 
@@ -163,6 +164,7 @@ class EconomyHistoricalResyncOrchestrator:
                 force=True,
                 full_historical_resync=True,
             )
+        clear_fred_series_cache()
         updated_series = sum(1 for v in res.values() if v and v > 0)
         total_rows_written = sum(int(v or 0) for v in res.values())
         return {
@@ -197,10 +199,11 @@ class EconomyHistoricalResyncOrchestrator:
             from app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
         except ImportError:
             from backend.app.quant_engine.labor_pmi_engine import LaborAndPMIEngine
-        payload = LaborAndPMIEngine.build_labor_pmi_payload(force_refresh=True)
+        # Hydrate directly from freshly updated `macro_series` DB rows (0 duplicate FRED downloads)
+        payload = LaborAndPMIEngine.build_labor_pmi_payload(force_refresh=True, force_network=False)
         return {
             "status": (payload or {}).get("status", "ok"),
-            "composite_pmi": ((payload or {}).get("pmi_scorecard") or {}).get("composite_pmi_equiv"),
+            "composite_pmi": ((payload or {}).get("pmi_structure") or {}).get("composite_pmi_equiv"),
         }
 
     def _step_vp_economic_tiers(self) -> Dict[str, Any]:
@@ -208,14 +211,18 @@ class EconomyHistoricalResyncOrchestrator:
             from app.quant_engine.vp_engine import VPEngine
         except ImportError:
             from backend.app.quant_engine.vp_engine import VPEngine
-        _, fred_tiers = VPEngine._fetch_fred_tiered(force_slow_refresh=True)
+        # Hydrate VP FRED bundles from Step 1 DB rows (0 duplicate FRED HTTP calls),
+        # refresh slow OECD CLI, BIS CB BCFI, and SEC EDGAR Capital Cycle, then compute VP once.
+        _, fred_tiers = VPEngine._fetch_fred_tiered(force_slow_refresh=True, force_network=False)
         cli = VPEngine.get_oecd_g10_cli(force_refresh=True)
         bcfi = VPEngine.get_global_cb_bcfi(force_refresh=True)
+        capcycle = VPEngine.refresh_sector_capcycle_cache()
         vp_payload = VPEngine.compute_full_vp_payload(force_slow_refresh=False)
         return {
             "fred_tiers": fred_tiers,
             "oecd_countries": len((cli or {}).get("countries", [])),
             "bis_banks": len((bcfi or {}).get("banks", [])),
+            "capcycle_sectors": len(capcycle or {}),
             "macro_risk_score": ((vp_payload or {}).get("macro_risk") or {}).get("score"),
         }
 
@@ -228,6 +235,27 @@ class EconomyHistoricalResyncOrchestrator:
         return {
             "historical_records": ((grid or {}).get("backtest_analytics") or {}).get("total_historical_evaluations"),
             "forecasts_countries": len((grid or {}).get("country_trajectories", {})),
+        }
+
+    def _step_buybacks_economy_denominators(self) -> Dict[str, Any]:
+        try:
+            from app.quant_engine.buybacks_engine import (
+                _fetch_country_gdp_sync,
+                _fetch_benchmarks_and_fx_sync,
+                _recompute_aggregates_sync,
+            )
+        except ImportError:
+            from backend.app.quant_engine.buybacks_engine import (
+                _fetch_country_gdp_sync,
+                _fetch_benchmarks_and_fx_sync,
+                _recompute_aggregates_sync,
+            )
+        gdp_data = _fetch_country_gdp_sync(force=True)
+        bm_map, _ = _fetch_benchmarks_and_fx_sync(force=True)
+        agg_cnt = _recompute_aggregates_sync(gdp_data)
+        return {
+            "benchmark_quarters": len(bm_map or {}),
+            "aggregates_recomputed": agg_cnt,
         }
 
     def _step_cftc_and_state(self) -> Dict[str, Any]:
@@ -261,29 +289,44 @@ class EconomyHistoricalResyncOrchestrator:
             "net_liquidity_usd_bn": ((gms or {}).get("liquidity") or {}).get("net_liquidity_usd_bn"),
         }
 
+    async def _step_commodities_slow_cache(self) -> Dict[str, Any]:
+        try:
+            from app.quant_engine.commodities_engine import CommoditiesAndAlternativesEngine
+        except ImportError:
+            from backend.app.quant_engine.commodities_engine import CommoditiesAndAlternativesEngine
+        res = await CommoditiesAndAlternativesEngine.refresh_slow_eia_cftc_cache()
+        return {
+            "eia_keys": len((res or {}).get("eia_live", {})),
+            "cftc_keys": len((res or {}).get("cftc_map", {})),
+        }
+
     async def _run_async(self) -> None:
         t0 = time.perf_counter()
         step_results: Dict[str, Any] = {}
         try:
-            self._log("fred_history", 10, "Step 1/7: Resyncing full Economy FRED series & historical revisions...")
+            self._log("fred_history", 10, "Step 1/8: Resyncing full Economy FRED series & historical revisions...")
             step_results["fred"] = await asyncio.wait_for(asyncio.to_thread(self._step_fred_full), timeout=180.0)
 
-            self._log("treasury_history", 28, "Step 2/7: Resyncing US Treasury DTS TGA & MTS fiscal history...")
+            self._log("treasury_history", 22, "Step 2/8: Resyncing US Treasury DTS TGA & MTS fiscal history...")
             step_results["treasury"] = await asyncio.wait_for(asyncio.to_thread(self._step_treasury_full), timeout=60.0)
 
-            self._log("slow_denominators", 42, "Step 3/7: Resyncing ECB M2, World Bank GDP/FX Reserves, IMF Debt/GDP & ABS NIIP...")
+            self._log("slow_denominators", 34, "Step 3/8: Resyncing ECB M2, World Bank GDP/FX Reserves, IMF Debt/GDP & ABS NIIP...")
             step_results["slow_denominators"] = await asyncio.wait_for(asyncio.to_thread(self._step_slow_macro_denominators), timeout=60.0)
 
-            self._log("labor_pmi", 56, "Step 4/7: Resyncing Labor Waterfall & Service-Weighted PMI surveys...")
+            self._log("labor_pmi", 46, "Step 4/8: Rebuilding Labor Waterfall & Service-Weighted PMI from DB...")
             step_results["labor_pmi"] = await asyncio.wait_for(asyncio.to_thread(self._step_labor_pmi), timeout=60.0)
 
-            self._log("vp_economic", 70, "Step 5/7: Resyncing OECD G10 CLI, BIS CB Policy Rates & VP Economic Tiers...")
-            step_results["vp_economic"] = await asyncio.wait_for(asyncio.to_thread(self._step_vp_economic_tiers), timeout=90.0)
+            self._log("vp_economic", 60, "Step 5/8: Resyncing OECD G10 CLI, BIS CB Policy Rates, SEC Capital Cycle & VP Tiers...")
+            step_results["vp_economic"] = await asyncio.wait_for(asyncio.to_thread(self._step_vp_economic_tiers), timeout=120.0)
 
-            self._log("global_grid", 84, "Step 6/7: Resyncing Global GRID 18-country historical matrix & forecasts...")
+            self._log("global_grid", 74, "Step 6/8: Resyncing Global GRID 18-country historical matrix & forecasts...")
             step_results["global_grid"] = await asyncio.wait_for(asyncio.to_thread(self._step_global_grid), timeout=60.0)
 
-            self._log("macro_state", 94, "Step 7/7: Resyncing CFTC COT & aligning Global Macro State / Scenarios...")
+            self._log("buybacks_economy", 84, "Step 7/8: Resyncing Buybacks World Bank/FRED GDP & quarterly benchmarks...")
+            step_results["buybacks_economy"] = await asyncio.wait_for(asyncio.to_thread(self._step_buybacks_economy_denominators), timeout=90.0)
+
+            self._log("cftc_commodities_state", 93, "Step 8/8: Resyncing CFTC COT, EIA inventories & aligning Global Macro State...")
+            step_results["commodities_slow"] = await asyncio.wait_for(self._step_commodities_slow_cache(), timeout=45.0)
             step_results["cftc_and_state"] = await asyncio.wait_for(asyncio.to_thread(self._step_cftc_and_state), timeout=90.0)
 
             elapsed = round(time.perf_counter() - t0, 2)

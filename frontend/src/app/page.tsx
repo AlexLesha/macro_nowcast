@@ -777,7 +777,7 @@ export default function UnifiedNowcastDashboard() {
           <div className="flex items-start justify-center gap-2 text-xs font-mono text-amber-200/90 bg-amber-950/30 border border-amber-800/40 rounded-xl px-4 py-3 max-w-xl leading-relaxed">
             <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
             <span>
-              <strong>Data Usage Warning:</strong> Clicking this button forces a full resync of all Economy-related historical data (FRED, Treasury, OECD, BIS, Labor/PMI, Global GRID, CFTC &mdash; excluding Options Replay) and writes updated revisions to the database. This operation{" "}
+              <strong>Data Usage Warning:</strong> Clicking this button forces a full resync of all Economy-related historical data (FRED, Treasury, OECD, BIS, Labor/PMI, VP Capital Cycle, Global GRID, Buybacks GDP/Benchmarks, EIA/CFTC &mdash; excluding Options Replay) and writes updated revisions to the database. This operation{" "}
               <strong className="text-amber-300">will consume a large amount of data transfer and will impact your back-end plan allowance</strong>.
             </span>
           </div>

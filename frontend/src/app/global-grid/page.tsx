@@ -272,9 +272,9 @@ export default function GlobalGridHistoricalPage() {
           <button
             onClick={() => loadMatrix(true)}
             className="px-2.5 py-1 rounded bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 hover:bg-cyan-900 text-xs font-semibold transition"
-            title="Forces a weekly recalculation of current state and forward forecasts"
+            title="Recalculates 4Q forward forecasts while keeping 2018-2026 historical records immutable in DB (full historical resync is on Summary)"
           >
-            Force Recalibrate
+            Recalibrate Forecasts
           </button>
         </div>
       </div>

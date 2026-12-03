@@ -176,20 +176,11 @@ export default function VPRadarPage() {
             type="button"
             onClick={() => triggerRefresh(false)}
             disabled={refreshing}
+            title="Recomputes VP Radar using cached slow/historical DB tiers (OECD CLI, BIS BCFI & SEC Capital Cycle resync live on Summary)"
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-60 text-white font-semibold shadow transition"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             <span>{refreshing ? "Computing VP Engines..." : "Refresh VP Radar"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => triggerRefresh(true)}
-            disabled={refreshing}
-            title="Re-fetch slow monthly/quarterly DB tiers (SEC EDGAR Capital Cycle, OECD G10 CLI, BIS BCFI)"
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 transition disabled:opacity-50"
-          >
-            <Database className="h-3.5 w-3.5 text-amber-400" />
-            <span>Rebuild All Tiers</span>
           </button>
         </div>
       </div>

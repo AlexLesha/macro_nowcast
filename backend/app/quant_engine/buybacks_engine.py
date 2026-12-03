@@ -988,43 +988,62 @@ def _extract_yf_close_df(raw: pd.DataFrame, tickers: List[str]) -> pd.DataFrame:
     return pd.DataFrame()
 
 
-def _fetch_benchmarks_and_fx_sync(force: bool = True) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, float]]]:
+def _fetch_benchmarks_and_fx_sync(force: bool = False) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, float]]]:
     """
-    Downloads 2009->present SPY, QQQ, ^GSPC, ^TNX + FX rates + FRED DGS10,
+    Downloads SPY, QQQ, ^GSPC, ^TNX + FX rates + FRED DGS10,
     anchors S&P 500 historical market cap dynamically, and upserts `buyback_benchmark_quarters`.
-    Uses 6h DB snapshot cache in incremental mode when benchmarks & FX are already current.
-    Returns: (benchmarks_by_quarter, fx_to_usd_by_currency)
+    In incremental mode (`force=False`), preserves settled historical quarters (>90d) immutably
+    and only downloads trailing 6 months of benchmarks/FX.
     """
+    try:
+        from app.db.historical_policy import get_revisable_cutoff_date
+    except ImportError:
+        from backend.app.db.historical_policy import get_revisable_cutoff_date
+
     end_q = last_completed_calendar_quarter()
+    revisable_cutoff = get_revisable_cutoff_date()
+
+    # Load existing benchmark DB rows so historical quarters remain immutable
+    existing_bm: Dict[str, Dict[str, Any]] = {}
+    bm_db_rows: List[BuybackBenchmarkQuarter] = []
+    try:
+        with SessionLocal() as db:
+            bm_db_rows = db.query(BuybackBenchmarkQuarter).all()
+        if bm_db_rows:
+            existing_bm = {r.calendar_quarter: r.to_dict() for r in bm_db_rows}
+    except Exception:
+        pass
+
+    cached_fx = StockCompressedStore.get_macro_liquidity_payload(
+        "buybacks_fx_map_v1", max_age_seconds=365 * 86400
+    )
+
     # Fast DB reuse path during incremental checks within 6 hours
-    if not force:
-        try:
-            with SessionLocal() as db:
-                bm_db_rows = db.query(BuybackBenchmarkQuarter).all()
-            if bm_db_rows:
-                bm_map = {r.calendar_quarter: r.to_dict() for r in bm_db_rows}
-                if end_q in bm_map and len(bm_map) >= 60:
-                    latest_upd = max(
-                        (_parse_utc_iso(r.updated_at.isoformat()) for r in bm_db_rows if r.updated_at),
-                        default=None,
-                    )
-                    if latest_upd and (datetime.now(timezone.utc) - latest_upd).total_seconds() < 21600:
-                        cached_fx = StockCompressedStore.get_macro_liquidity_payload(
-                            "buybacks_fx_map_v1", max_age_seconds=21600
-                        )
-                        if cached_fx and isinstance(cached_fx.get("fx_map"), dict):
-                            return bm_map, cached_fx["fx_map"]
-        except Exception:
-            pass
+    if not force and existing_bm and end_q in existing_bm and len(existing_bm) >= 60:
+        latest_upd = max(
+            (_parse_utc_iso(r.updated_at.isoformat()) for r in bm_db_rows if r.updated_at),
+            default=None,
+        )
+        if latest_upd and (datetime.now(timezone.utc) - latest_upd).total_seconds() < 21600:
+            if cached_fx and isinstance(cached_fx.get("fx_map"), dict):
+                return existing_bm, cached_fx["fx_map"]
+
+    incremental_mode = (not force) and len(existing_bm) >= 60
 
     # 1. Price ETFs with auto_adjust=True (`SPY`, `QQQ`)
     etf_tickers = ["SPY", "QQQ"]
-    raw_etf = yf.download(etf_tickers, start="2009-01-01", interval="1mo", progress=False, auto_adjust=True)
+    if incremental_mode:
+        raw_etf = yf.download(etf_tickers, period="6mo", interval="1mo", progress=False, auto_adjust=True)
+    else:
+        raw_etf = yf.download(etf_tickers, start="2009-01-01", interval="1mo", progress=False, auto_adjust=True)
     cl_etf = _extract_yf_close_df(raw_etf, etf_tickers)
 
     # 2. Index / Yield / FX without total-return distortion (`^GSPC`, `^TNX`, FX)
     idx_tickers = ["^GSPC", "^TNX", "JPY=X", "GBPUSD=X", "EURUSD=X", "AUDUSD=X", "CAD=X"]
-    raw_idx = yf.download(idx_tickers, start="2009-01-01", interval="1mo", progress=False, auto_adjust=False)
+    if incremental_mode:
+        raw_idx = yf.download(idx_tickers, period="6mo", interval="1mo", progress=False, auto_adjust=False)
+    else:
+        raw_idx = yf.download(idx_tickers, start="2009-01-01", interval="1mo", progress=False, auto_adjust=False)
     cl_idx = _extract_yf_close_df(raw_idx, idx_tickers)
 
     # Cross-fill latest SPY/QQQ spot from BenchmarkETFCacheManager only if missing from yfinance
@@ -1046,7 +1065,7 @@ def _fetch_benchmarks_and_fx_sync(force: bool = True) -> Tuple[Dict[str, Dict[st
     # FRED DGS10 quarterly cross-fill for US 10Y yield
     dgs10_q: Dict[str, float] = {}
     try:
-        s_dgs10 = fetch_fred_series_live("DGS10", limit=5000)
+        s_dgs10 = fetch_fred_series_live("DGS10", limit=90 if incremental_mode else 5000)
         if not s_dgs10.empty:
             sq = s_dgs10.resample("QE").last().dropna()
             for dt_idx, val in sq.items():
@@ -1061,20 +1080,24 @@ def _fetch_benchmarks_and_fx_sync(force: bool = True) -> Tuple[Dict[str, Dict[st
     if "^GSPC" in q_idx.columns and not q_idx["^GSPC"].dropna().empty:
         latest_gspc = float(q_idx["^GSPC"].dropna().iloc[-1])
 
-    # Load existing benchmark DB rows so historical gaps are preserved
-    existing_bm: Dict[str, Dict[str, Any]] = {}
-    with SessionLocal() as db:
-        for row in db.query(BuybackBenchmarkQuarter).all():
-            existing_bm[row.calendar_quarter] = row.to_dict()
-
     fx_map: Dict[str, Dict[str, float]] = {
         "USD": {}, "JPY": {}, "GBP": {}, "EUR": {}, "AUD": {}, "CAD": {}
     }
+    if incremental_mode and isinstance(cached_fx, dict) and isinstance(cached_fx.get("fx_map"), dict):
+        for curr in fx_map:
+            prev_curr = cached_fx["fx_map"].get(curr)
+            if isinstance(prev_curr, dict):
+                fx_map[curr].update(prev_curr)
+
     bm_rows: List[Dict[str, Any]] = []
     benchmarks_by_q: Dict[str, Dict[str, Any]] = {}
 
     for q_str in iter_quarters(EARLIEST_CALENDAR_QUARTER, end_q):
         q_end = quarter_end_date(q_str)
+        if incremental_mode and q_str in existing_bm and q_end < revisable_cutoff:
+            benchmarks_by_q[q_str] = existing_bm[q_str]
+            continue
+
         spy_val = None
         ndq_val = None
         tnx_val = None
@@ -1641,9 +1664,23 @@ def _fetch_edgar_buybacks_sync(
         c_rows: List[Dict[str, Any]] = []
         max_pe: Optional[date] = None
         max_filed: Optional[str] = None
+        min_inc_pe: Optional[date] = None
+        if mode != "full":
+            prev_st = existing_sync.get(f"USA:{ent['ticker']}") or next(
+                (v for v in existing_sync.values() if v.get("cik10") == ent["cik10"]), None
+            )
+            if prev_st and prev_st.get("quarters_found", 0) > 0 and prev_st.get("latest_period_end"):
+                try:
+                    prev_pe = date.fromisoformat(str(prev_st["latest_period_end"])[:10])
+                    min_inc_pe = prev_pe - timedelta(days=90)
+                except Exception:
+                    min_inc_pe = None
+
+        total_q_found = 0
         for q_str, g_rec in gross_q.items():
             if q_str > end_q:
                 continue
+            total_q_found += 1
             g_val = float(g_rec["val_usd_bn"])
             i_rec = iss_q.get(q_str)
             i_val = float(i_rec["val_usd_bn"]) if i_rec else 0.0
@@ -1654,6 +1691,9 @@ def _fetch_edgar_buybacks_sync(
                 max_pe = pe
             if fl and (max_filed is None or fl > max_filed):
                 max_filed = fl
+            if min_inc_pe is not None and pe <= min_inc_pe:
+                # Preserve historical quarters outside 90-day revision window immutably
+                continue
             c_rows.append({
                 "country_iso3": "USA",
                 "entity_key": ent["ticker"],
@@ -1678,7 +1718,7 @@ def _fetch_edgar_buybacks_sync(
             "gics_sector": ent["sector"],
             "latest_period_end": max_pe,
             "latest_filed_date": max_filed,
-            "quarters_found": len(c_rows),
+            "quarters_found": total_q_found,
             "source": "EDGAR_XBRL",
         }
         return c_rows, sync_row

@@ -2176,7 +2176,7 @@ async def get_macro_labor_pmi(
 @api_router.post("/v1/macro/labor-pmi/refresh")
 @api_router.post("/macro/labor-pmi/refresh")
 async def trigger_macro_labor_pmi_refresh(
-    force: bool = Query(True, description="Force live FRED reload of monthly/weekly Labor & PMI tiers")
+    force: bool = Query(False, description="Force full rebuild of monthly/weekly Labor & PMI tiers")
 ):
     """Triggers non-blocking Labor & PMI rebuild inside asyncio.to_thread."""
     import asyncio
@@ -2290,7 +2290,7 @@ async def get_macro_cross_asset_alpha(
 @api_router.post("/v1/macro/cross-asset-alpha/refresh")
 @api_router.post("/macro/cross-asset-alpha/refresh")
 async def trigger_macro_cross_asset_alpha_refresh(
-    force: bool = Query(True, description="Force rebuild of Tier 2/3 Cross-Asset Alpha payloads")
+    force: bool = Query(False, description="Force rebuild of Tier 2/3 Cross-Asset Alpha payloads")
 ):
     """Triggers non-blocking Cross-Asset Alpha rebuild inside asyncio.to_thread."""
     import asyncio

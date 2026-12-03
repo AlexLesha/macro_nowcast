@@ -580,21 +580,10 @@ export default function ShareBuybacksPage() {
               onClick={() => handleBuybacksRefresh("incremental")}
               disabled={isRefreshingNow}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-60 text-white font-semibold transition shadow-sm"
-              title="Refresh only the Share Buybacks dataset (overdue quarterly filers + benchmarks)"
+              title="Incrementally sync overdue quarterly filers while keeping settled history immutable (full historical GDP/benchmark resync is on Summary)"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingNow ? "animate-spin" : ""}`} />
               <span>{isRefreshingNow ? "Syncing Buybacks..." : "Refresh Buybacks"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleBuybacksRefresh("full")}
-              disabled={isRefreshingNow}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 border border-slate-700 text-slate-300 transition"
-              title="Force full 2009-present re-verification across SEC EDGAR, World Bank GDP & Global issuers"
-            >
-              <Database className="h-3.5 w-3.5 text-slate-400" />
-              <span>Full Rebuild</span>
             </button>
           </div>
         </div>

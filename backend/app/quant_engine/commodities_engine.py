@@ -1028,7 +1028,28 @@ class CommoditiesAndAlternativesEngine:
         }
 
     @classmethod
-    async def build_dashboard_payload(cls, force: bool = False) -> Dict[str, Any]:
+    async def refresh_slow_eia_cftc_cache(cls) -> Dict[str, Any]:
+        """Rebuilds weekly slow EIA physical inventories + commodity CFTC COT cache in DB."""
+        eia_live, cftc_map = await asyncio.gather(
+            cls.fetch_eia_physical_inventories_live(),
+            fetch_live_cftc_cot_commodities(),
+            return_exceptions=False,
+        )
+        payload = {
+            "eia_live": eia_live,
+            "cftc_map": cftc_map,
+            "saved_at_utc": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            StockCompressedStore.save_macro_liquidity_payload(
+                _SLOW_COMMODITIES_CACHE_KEY, payload
+            )
+        except Exception as slow_err:
+            logger.debug(f"[CommoditiesEngine] Slow 7d DB cache write note: {slow_err}")
+        return payload
+
+    @classmethod
+    async def build_dashboard_payload(cls, force: bool = False, force_slow: bool = False) -> Dict[str, Any]:
         """
         Builds the complete institutional Commodities & Alternatives dashboard.
         Uses 3-tier caching:
@@ -1042,7 +1063,7 @@ class CommoditiesAndAlternativesEngine:
         now_ts = time.time()
 
         # 0. In-Memory Fast-Path (<0.1ms)
-        if not force and _IN_MEMORY_COMMODITIES_CACHE and (now_ts - _LAST_CACHED_TS) < MEMORY_CACHE_TTL:
+        if not force and not force_slow and _IN_MEMORY_COMMODITIES_CACHE and (now_ts - _LAST_CACHED_TS) < MEMORY_CACHE_TTL:
             cached_mem = dict(_IN_MEMORY_COMMODITIES_CACHE)
             cached_mem["_cache_hit"] = "memory"
             cached_mem["_cached_age_seconds"] = round(now_ts - _LAST_CACHED_TS, 1)
@@ -1050,22 +1071,24 @@ class CommoditiesAndAlternativesEngine:
 
         # 1. Batch Database Fast-Path (<15ms for both master & 7d slow tier)
         slow_cache: Optional[Dict[str, Any]] = None
-        if not force:
-            try:
-                batch = StockCompressedStore.get_macro_liquidity_payloads_batch({
-                    "live_commodities_alternatives": _DASHBOARD_COMMODITIES_TTL_SEC,
-                    _SLOW_COMMODITIES_CACHE_KEY: _SLOW_COMMODITIES_TTL_SEC,
-                })
+        try:
+            req_keys: Dict[str, int] = {}
+            if not force and not force_slow:
+                req_keys["live_commodities_alternatives"] = _DASHBOARD_COMMODITIES_TTL_SEC
+            if not force_slow:
+                req_keys[_SLOW_COMMODITIES_CACHE_KEY] = _SLOW_COMMODITIES_TTL_SEC
+            if req_keys:
+                batch = StockCompressedStore.get_macro_liquidity_payloads_batch(req_keys)
                 cached = batch.get("live_commodities_alternatives")
-                if cached and cached.get("macro_regime", {}).get("plain_english_verdict"):
+                if not force and not force_slow and cached and cached.get("macro_regime", {}).get("plain_english_verdict"):
                     logger.info("[CommoditiesEngine] Fast-path DB cache hit (<15ms).")
                     cached["_cache_hit"] = "database"
                     _IN_MEMORY_COMMODITIES_CACHE = cached
                     _LAST_CACHED_TS = now_ts
                     return cached
                 slow_cache = batch.get(_SLOW_COMMODITIES_CACHE_KEY)
-            except Exception as e:
-                logger.debug(f"[CommoditiesEngine] Cache read exception: {e}")
+        except Exception as e:
+            logger.debug(f"[CommoditiesEngine] Cache read exception: {e}")
 
         logger.info("[CommoditiesEngine] Cache miss or force refresh: executing unified live ingestion...")
 
@@ -1122,7 +1145,7 @@ class CommoditiesAndAlternativesEngine:
 
         yf_task = asyncio.to_thread(cls._fetch_live_yf_metrics, tickers)
         cg_task = cls.fetch_coingecko_and_onchain_live()
-        if not force and slow_cache and slow_cache.get("eia_live") and slow_cache.get("cftc_map"):
+        if not force_slow and slow_cache and slow_cache.get("eia_live") and slow_cache.get("cftc_map"):
             eia_live = slow_cache["eia_live"]
             cftc_map = slow_cache["cftc_map"]
             yf_live, live_cg = await asyncio.gather(yf_task, cg_task, return_exceptions=False)

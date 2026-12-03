@@ -106,7 +106,7 @@ export function LaborPmiScorecard({ compact = false, titlePrefix = "" }: LaborPm
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await fetch(getApiUrl("/api/v1/macro/labor-pmi/refresh?force=true"), { method: "POST" });
+      await fetch(getApiUrl("/api/v1/macro/labor-pmi/refresh?force=false"), { method: "POST" });
       // Poll briefly until rebuild completes
       for (let i = 0; i < 12; i++) {
         await new Promise((r) => setTimeout(r, 1200));

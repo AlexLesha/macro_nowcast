@@ -139,8 +139,14 @@ class FredClient:
 
         return res
 
-    def ingest_series(self, series_id: str, db: Session, limit_records: Optional[int] = None) -> int:
-        """Fetches, computes, and stores a specific FRED series into the database."""
+    def ingest_series(
+        self,
+        series_id: str,
+        db: Session,
+        limit_records: Optional[int] = None,
+        full_historical_resync: bool = False,
+    ) -> int:
+        """Fetches, computes, and stores a specific FRED series obeying historical revision policy."""
         logger.info(f"Ingesting FRED series: {series_id}")
         raw_df = self.fetch_series_df(series_id)
         if raw_df.empty:
@@ -148,14 +154,24 @@ class FredClient:
             return 0
 
         transformed_df = self.compute_transformations(raw_df)
-        if limit_records:
+        if limit_records and not full_historical_resync:
             transformed_df = transformed_df.tail(limit_records)
 
         inserted_count = 0
         now = datetime.now(timezone.utc)
+        today_d = now.date()
+        incoming_dates = [idx_d.date() for idx_d in transformed_df.index]
+        min_dt = min(incoming_dates) if incoming_dates else today_d
 
-        # Batch-fetch all existing records for this series in 1 single query (<5ms)
-        existing_records = {r.date: r for r in db.query(MacroSeries).filter_by(series_id=series_id).all()}
+        if full_historical_resync:
+            existing_records = {r.date: r for r in db.query(MacroSeries).filter_by(series_id=series_id).all()}
+        else:
+            existing_records = {
+                r.date: r
+                for r in db.query(MacroSeries)
+                .filter(MacroSeries.series_id == series_id, MacroSeries.date >= min_dt)
+                .all()
+            }
 
         for idx_date, row in transformed_df.iterrows():
             record_date = idx_date.date()
@@ -164,9 +180,22 @@ class FredClient:
             mom = float(row["mom_roc"]) if pd.notnull(row["mom_roc"]) else None
             z_score = float(row["z_score_3y"]) if pd.notnull(row["z_score_3y"]) else None
 
-            # Fast in-memory lookup instead of roundtrip SELECT query
             db_item = existing_records.get(record_date)
             if db_item:
+                if not should_update_existing_row(
+                    series_id,
+                    record_date,
+                    today=today_d,
+                    full_historical_resync=full_historical_resync,
+                ):
+                    continue
+                if (
+                    values_materially_equal(db_item.value, val)
+                    and values_materially_equal(db_item.yoy_roc, yoy)
+                    and values_materially_equal(db_item.mom_roc, mom)
+                    and values_materially_equal(db_item.z_score_3y, z_score)
+                ):
+                    continue
                 db_item.value = val
                 db_item.yoy_roc = yoy
                 db_item.mom_roc = mom

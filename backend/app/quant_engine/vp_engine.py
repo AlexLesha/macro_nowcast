@@ -248,7 +248,7 @@ class VPEngine:
         def _one(item: Tuple[str, int]) -> Tuple[str, pd.Series]:
             sid, lim = item
             try:
-                return sid, fetch_fred_series_live(sid, limit=lim, force_network=(force_network or force_refresh))
+                return sid, fetch_fred_series_live(sid, limit=lim, force_network=force_network)
             except Exception:
                 return sid, pd.Series(dtype=float, name=sid)
 
@@ -278,6 +278,7 @@ class VPEngine:
         cls,
         force_slow_refresh: bool = False,
         prefetched_db: Optional[Dict[str, Dict[str, Any]]] = None,
+        force_network: Optional[bool] = None,
     ) -> Tuple[Dict[str, pd.Series], Dict[str, str]]:
         """Fetches FRED inputs grouped across Monthly (7d), Weekly (24h), and Daily (6h) DB tiers."""
         monthly_specs = [
@@ -295,10 +296,11 @@ class VPEngine:
             ("RRPONTSYD", 1200), ("T10Y2Y", 1500),
         ]
 
+        net_flag = force_slow_refresh if force_network is None else bool(force_network)
         with ThreadPoolExecutor(max_workers=3) as pool:
-            m_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_MONTHLY, monthly_specs, 7 * 86400, force_slow_refresh, prefetched_db, force_slow_refresh)
-            w_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_WEEKLY, weekly_specs, 86400, force_slow_refresh, prefetched_db, force_slow_refresh)
-            d_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_DAILY, daily_specs, 6 * 3600, force_slow_refresh, prefetched_db, force_slow_refresh)
+            m_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_MONTHLY, monthly_specs, 7 * 86400, force_slow_refresh, prefetched_db, net_flag)
+            w_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_WEEKLY, weekly_specs, 86400, force_slow_refresh, prefetched_db, net_flag)
+            d_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_DAILY, daily_specs, 6 * 3600, force_slow_refresh, prefetched_db, net_flag)
 
             m_data, m_stat = m_fut.result()
             w_data, w_stat = w_fut.result()
@@ -323,32 +325,59 @@ class VPEngine:
         prefetched_db: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Tuple[pd.DataFrame, pd.DataFrame, str]:
         """
-        Loads/persists 15M equity/ETF OHLCV closes + dollar-volumes for 4h in DB (`vp_market_ohlcv_15m_v1`),
-        preventing redundant Yahoo downloads across refreshes and workers.
+        Loads/persists 15M equity/ETF OHLCV closes + dollar-volumes for 4h in DB (`vp_market_ohlcv_15m_v1`).
+        Preserves settled past daily closes immutably and only downloads trailing 5d when extending.
         """
-        if not force_refresh:
+        cached_within_ttl = (
+            prefetched_db.get(_KEY_OHLCV_BATCH)
+            if prefetched_db is not None
+            else StockCompressedStore.get_macro_liquidity_payload(_KEY_OHLCV_BATCH, max_age_seconds=4 * 3600)
+        )
+        if not force_refresh and cached_within_ttl and cached_within_ttl.get("dates") and cached_within_ttl.get("closes"):
             try:
-                cached = (
-                    prefetched_db.get(_KEY_OHLCV_BATCH)
-                    if prefetched_db is not None
-                    else StockCompressedStore.get_macro_liquidity_payload(_KEY_OHLCV_BATCH, max_age_seconds=4 * 3600)
-                )
-                if cached and cached.get("dates") and cached.get("closes"):
-                    idx = pd.to_datetime(cached["dates"])
-                    closes_df = pd.DataFrame(cached["closes"], index=idx)
-                    vol_df = pd.DataFrame(cached.get("volumes") or {}, index=idx)
-                    if not closes_df.empty and "SPY" in closes_df.columns:
-                        return closes_df, vol_df, "db_hit"
+                idx = pd.to_datetime(cached_within_ttl["dates"])
+                closes_df = pd.DataFrame(cached_within_ttl["closes"], index=idx)
+                vol_df = pd.DataFrame(cached_within_ttl.get("volumes") or {}, index=idx)
+                if not closes_df.empty and "SPY" in closes_df.columns:
+                    return closes_df, vol_df, "db_hit"
             except Exception as e:
                 logger.debug(f"[VPEngine] OHLCV cache read notice: {e}")
 
-        # Download unified 15M market batch cleanly once
-        raw = yf.download(all_tickers, period="15mo", interval="1d", progress=False, auto_adjust=True, threads=True)
+        # Recover stale historical OHLCV bundle (up to 30d) so we never re-download 15mo of settled history
+        prev_closes = pd.DataFrame()
+        prev_vols = pd.DataFrame()
+        stale_blob = cached_within_ttl or StockCompressedStore.get_macro_liquidity_payload(
+            _KEY_OHLCV_BATCH, max_age_seconds=30 * 86400
+        )
+        if stale_blob and stale_blob.get("dates") and stale_blob.get("closes"):
+            try:
+                idx = pd.to_datetime(stale_blob["dates"])
+                prev_closes = pd.DataFrame(stale_blob["closes"], index=idx).sort_index()
+                prev_vols = pd.DataFrame(stale_blob.get("volumes") or {}, index=idx).sort_index()
+            except Exception:
+                prev_closes, prev_vols = pd.DataFrame(), pd.DataFrame()
+
+        has_valid_hist = (
+            not prev_closes.empty
+            and len(prev_closes) >= 180
+            and "SPY" in prev_closes.columns
+        )
+        fetch_period = "5d" if has_valid_hist else "15mo"
+
+        raw = yf.download(all_tickers, period=fetch_period, interval="1d", progress=False, auto_adjust=True, threads=True)
         if isinstance(raw.columns, pd.MultiIndex):
-            closes_df = raw["Close"].copy()
-            vol_df = raw["Volume"].copy()
+            new_closes = raw["Close"].copy()
+            new_vols = raw["Volume"].copy()
         else:
-            closes_df, vol_df = pd.DataFrame(), pd.DataFrame()
+            new_closes, new_vols = pd.DataFrame(), pd.DataFrame()
+
+        if has_valid_hist and not new_closes.empty:
+            closes_df = prev_closes.combine_first(new_closes).sort_index().tail(330)
+            vol_df = prev_vols.combine_first(new_vols).sort_index().tail(330)
+        elif has_valid_hist:
+            closes_df, vol_df = prev_closes, prev_vols
+        else:
+            closes_df, vol_df = new_closes, new_vols
 
         # Patch any missing Benchmark ETF columns from BenchmarkETFCacheManager if already warm
         try:
@@ -1588,6 +1617,45 @@ class VPEngine:
         }
 
     @classmethod
+    def refresh_sector_capcycle_cache(cls) -> Dict[str, Dict[str, float]]:
+        """Refreshes and persists 11-GICS Sector Capital Cycle 3.0 metrics from SEC EDGAR."""
+        sector_edgar: Dict[str, Dict[str, float]] = {}
+
+        def _fetch_sec_one(item: Tuple[str, Dict[str, Any]]) -> Tuple[str, Dict[str, float]]:
+            sec_name, cfg = item
+            rows = []
+            for tk in cfg["leaders"]:
+                r = cls._extract_xbrl_capcycle_for_ticker(tk) or cls._extract_yf_capcycle_for_ticker(tk)
+                if r:
+                    rows.append(r)
+            if not rows:
+                return sec_name, {
+                    "capex_rd_to_assets_pct": 0.0,
+                    "da_to_assets_pct": 0.0,
+                    "capex_to_da_ratio": 1.0,
+                    "marginal_roic_pct": 0.0,
+                    "roic_pct": 0.0,
+                }
+            return sec_name, {
+                "capex_rd_to_assets_pct": round(float(np.median([x["capex_rd_to_assets_pct"] for x in rows])), 2),
+                "da_to_assets_pct": round(float(np.median([x["da_to_assets_pct"] for x in rows])), 2),
+                "capex_to_da_ratio": round(float(np.median([x["capex_to_da_ratio"] for x in rows])), 2),
+                "marginal_roic_pct": round(float(np.median([x["marginal_roic_pct"] for x in rows])), 2),
+                "roic_pct": round(float(np.median([x["roic_pct"] for x in rows])), 2),
+            }
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for sec_n, agg in pool.map(_fetch_sec_one, list(SECTOR_CONFIG.items())):
+                sector_edgar[sec_n] = agg
+        try:
+            StockCompressedStore.save_macro_liquidity_payload(
+                _KEY_CAPCYCLE, {"as_of_utc": datetime.now(timezone.utc).isoformat(), "sectors": sector_edgar}
+            )
+        except Exception:
+            pass
+        return sector_edgar
+
+    @classmethod
     def _compute_sector_capcycle_and_crowding(
         cls,
         closes: pd.DataFrame,
@@ -1614,38 +1682,7 @@ class VPEngine:
                 pass
 
         if not sector_edgar:
-            def _fetch_sec_one(item: Tuple[str, Dict[str, Any]]) -> Tuple[str, Dict[str, float]]:
-                sec_name, cfg = item
-                rows = []
-                for tk in cfg["leaders"]:
-                    r = cls._extract_xbrl_capcycle_for_ticker(tk) or cls._extract_yf_capcycle_for_ticker(tk)
-                    if r:
-                        rows.append(r)
-                if not rows:
-                    return sec_name, {
-                        "capex_rd_to_assets_pct": 0.0,
-                        "da_to_assets_pct": 0.0,
-                        "capex_to_da_ratio": 1.0,
-                        "marginal_roic_pct": 0.0,
-                        "roic_pct": 0.0,
-                    }
-                return sec_name, {
-                    "capex_rd_to_assets_pct": round(float(np.median([x["capex_rd_to_assets_pct"] for x in rows])), 2),
-                    "da_to_assets_pct": round(float(np.median([x["da_to_assets_pct"] for x in rows])), 2),
-                    "capex_to_da_ratio": round(float(np.median([x["capex_to_da_ratio"] for x in rows])), 2),
-                    "marginal_roic_pct": round(float(np.median([x["marginal_roic_pct"] for x in rows])), 2),
-                    "roic_pct": round(float(np.median([x["roic_pct"] for x in rows])), 2),
-                }
-
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                for sec_n, agg in pool.map(_fetch_sec_one, list(SECTOR_CONFIG.items())):
-                    sector_edgar[sec_n] = agg
-            try:
-                StockCompressedStore.save_macro_liquidity_payload(
-                    _KEY_CAPCYCLE, {"as_of_utc": datetime.now(timezone.utc).isoformat(), "sectors": sector_edgar}
-                )
-            except Exception:
-                pass
+            sector_edgar = cls.refresh_sector_capcycle_cache()
 
         raw_rows: List[Dict[str, Any]] = []
         for sec_name, cfg in SECTOR_CONFIG.items():
