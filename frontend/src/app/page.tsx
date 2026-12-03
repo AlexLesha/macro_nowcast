@@ -21,6 +21,10 @@ import {
   BarChart3,
   Scale,
   Radar,
+  Database,
+  AlertTriangle,
+  RefreshCw,
+  CheckCircle2,
 } from "lucide-react";
 import { IntelligenceFeed } from "@/components/IntelligenceFeed";
 import { MacroNowcastCard } from "@/components/MacroNowcastCard";
@@ -38,6 +42,15 @@ export default function UnifiedNowcastDashboard() {
   const [vpRadar, setVpRadar] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isSyncingHoldings, setIsSyncingHoldings] = useState(false);
+  const [showEconomyConfirm, setShowEconomyConfirm] = useState(false);
+  const [economyResyncState, setEconomyResyncState] = useState<{
+    status: "IDLE" | "RUNNING" | "COMPLETED" | "FAILED";
+    stage?: string;
+    progress_pct?: number;
+    message?: string;
+    summary?: any;
+    error?: string;
+  }>({ status: "IDLE" });
 
   const handleHoldingsSync = async () => {
     setIsSyncingHoldings(true);
@@ -94,12 +107,68 @@ export default function UnifiedNowcastDashboard() {
 
   useEffect(() => {
     fetchDashboardData(false);
+    fetch(getApiUrl("/api/v1/refresh/economy-history/status"), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((st) => {
+        if (st?.status) setEconomyResyncState(st);
+      })
+      .catch(() => {});
+
     const handleGlobalRefresh = () => {
-      fetchDashboardData(true);
+      fetchDashboardData(false);
     };
     window.addEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
     return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
   }, []);
+
+  useEffect(() => {
+    if (economyResyncState.status !== "RUNNING") return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch(getApiUrl("/api/v1/refresh/economy-history/status"), { cache: "no-store" });
+        if (res.ok) {
+          const st = await res.json();
+          setEconomyResyncState(st);
+          if (st.status === "COMPLETED") {
+            window.dispatchEvent(new CustomEvent("macro-nowcast-global-refresh"));
+            fetchDashboardData(false);
+          }
+        }
+      } catch {
+        // Ignore transient poll errors while resync continues on backend
+      }
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [economyResyncState.status]);
+
+  const handleTriggerEconomyResync = async () => {
+    setShowEconomyConfirm(false);
+    setEconomyResyncState({
+      status: "RUNNING",
+      stage: "initializing",
+      progress_pct: 2,
+      message: "Starting Economy Historical Data Resync...",
+    });
+    try {
+      const res = await fetch(getApiUrl("/api/v1/refresh/economy-history"), {
+        method: "POST",
+      });
+      if (res.ok) {
+        const st = await res.json();
+        setEconomyResyncState(st);
+      } else {
+        setEconomyResyncState({
+          status: "FAILED",
+          error: `HTTP ${res.status} starting Economy Historical Resync.`,
+        });
+      }
+    } catch (err: any) {
+      setEconomyResyncState({
+        status: "FAILED",
+        error: err?.message || "Network error starting Economy Historical Resync.",
+      });
+    }
+  };
 
   // Baseline values synchronized across Executive Summary, Regime Snapshot, and 42 Macro Live Engine
   const rawMonthlyQuad = String(
@@ -654,6 +723,95 @@ export default function UnifiedNowcastDashboard() {
       {/* 5. 3FOURTEEN FCTE CORE 20 HOLDINGS */}
       <div className="space-y-4 pt-2">
         <FcteHoldingsTable />
+      </div>
+
+      {/* 6. ECONOMY HISTORICAL DATA RESYNC (BOTTOM CENTERED MAINTENANCE CONTROL) */}
+      <div className="pt-4 pb-2 flex flex-col items-center justify-center text-center">
+        <div className="w-full max-w-2xl p-6 rounded-2xl bg-[#0c121e] border border-amber-500/30 shadow-xl flex flex-col items-center text-center space-y-4">
+          <div className="flex items-center justify-center gap-2 text-amber-300 font-mono text-xs uppercase tracking-wider font-bold">
+            <Database className="h-4 w-4 text-amber-400" />
+            <span>Economy Historical Database Maintenance</span>
+          </div>
+
+          {!showEconomyConfirm ? (
+            <button
+              type="button"
+              onClick={() => setShowEconomyConfirm(true)}
+              disabled={economyResyncState.status === "RUNNING"}
+              className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl font-mono text-sm font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/50 hover:border-amber-400 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-lg shadow-amber-950/30"
+            >
+              {economyResyncState.status === "RUNNING" ? (
+                <>
+                  <RefreshCw className="h-4 w-4 animate-spin text-amber-300" />
+                  <span>
+                    Resyncing Economy History ({economyResyncState.progress_pct ?? 0}%)...
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Database className="h-4 w-4 text-amber-300" />
+                  <span>Resync Economy Historical Data</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={handleTriggerEconomyResync}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-mono text-xs font-bold bg-rose-600/80 hover:bg-rose-500 text-white border border-rose-400 transition cursor-pointer"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>Confirm Full Economy Resync</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowEconomyConfirm(false)}
+                className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl font-mono text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-start justify-center gap-2 text-xs font-mono text-amber-200/90 bg-amber-950/30 border border-amber-800/40 rounded-xl px-4 py-3 max-w-xl leading-relaxed">
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              <strong>Data Usage Warning:</strong> Clicking this button forces a full resync of all Economy-related historical data (FRED, Treasury, OECD, BIS, Labor/PMI, Global GRID, CFTC &mdash; excluding Options Replay) and writes updated revisions to the database. This operation{" "}
+              <strong className="text-amber-300">will consume a large amount of data transfer and will impact your back-end plan allowance</strong>.
+            </span>
+          </div>
+
+          {economyResyncState.status === "RUNNING" && (
+            <div className="w-full max-w-lg space-y-2 pt-1">
+              <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
+                <div
+                  className="bg-amber-400 h-full transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.max(4, economyResyncState.progress_pct ?? 5))}%` }}
+                />
+              </div>
+              <p className="text-xs font-mono text-slate-300">
+                {economyResyncState.message || "Resyncing Economy historical datasets..."}
+              </p>
+            </div>
+          )}
+
+          {economyResyncState.status === "COMPLETED" && (
+            <div className="inline-flex items-center justify-center gap-2 text-xs font-mono text-emerald-300 bg-emerald-950/40 border border-emerald-700/50 rounded-lg px-3.5 py-2">
+              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span>
+                {economyResyncState.message || "Economy historical data resync completed (Options Replay excluded)."}
+              </span>
+            </div>
+          )}
+
+          {economyResyncState.status === "FAILED" && (
+            <div className="inline-flex items-center justify-center gap-2 text-xs font-mono text-rose-300 bg-rose-950/40 border border-rose-700/50 rounded-lg px-3.5 py-2">
+              <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+              <span>{economyResyncState.error || economyResyncState.message || "Economy historical resync failed."}</span>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

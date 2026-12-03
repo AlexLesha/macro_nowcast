@@ -279,7 +279,7 @@ export default function OptionsLabPage() {
     fetchDashboard(selectedTicker, false);
 
     const handleGlobalRefresh = () => {
-      fetchDashboard(selectedTicker, true);
+      fetchDashboard(selectedTicker, false);
     };
     window.addEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
     return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);

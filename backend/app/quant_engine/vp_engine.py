@@ -35,7 +35,12 @@ from scipy.optimize import minimize
 try:
     from app.config import fetch_fred_series_live
     from app.db import SessionLocal
-    from app.db.stock_compressed_store import StockCompressedStore
+    from app.db.historical_policy import compute_semantic_hash
+    from app.db.stock_compressed_store import (
+        StockCompressedStore,
+        encode_compressed_json,
+        decode_compressed_json,
+    )
     from app.models.db_models import VPRadarSnapshot
     from app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
     from app.quant_engine.scheduled_refresher import is_active_earnings_season
@@ -43,7 +48,12 @@ try:
 except ImportError:
     from backend.app.config import fetch_fred_series_live
     from backend.app.db import SessionLocal
-    from backend.app.db.stock_compressed_store import StockCompressedStore
+    from backend.app.db.historical_policy import compute_semantic_hash
+    from backend.app.db.stock_compressed_store import (
+        StockCompressedStore,
+        encode_compressed_json,
+        decode_compressed_json,
+    )
     from backend.app.models.db_models import VPRadarSnapshot
     from backend.app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
     from backend.app.quant_engine.scheduled_refresher import is_active_earnings_season
@@ -54,6 +64,8 @@ logger = logging.getLogger("macropulse.vp_engine")
 _VP_ASYNC_LOCK: Optional[asyncio.Lock] = None
 _VP_THREAD_LOCK = threading.Lock()
 _VP_MEM_CACHE: Dict[str, Any] = {"payload": None, "ts": 0.0}
+_LAST_VP_PERSIST_HASH: Optional[str] = None
+_LAST_VP_PERSIST_DATE: Optional[date] = None
 
 # Cache Keys & Cadences (5-Tier DB Persistence)
 _KEY_SPY_ARCHIVE = "vp_spy_immutable_archive_2000_2025"  # Tier 0: Permanent (10-year TTL)
@@ -207,6 +219,7 @@ class VPEngine:
         max_age_seconds: int,
         force_refresh: bool = False,
         prefetched_db: Optional[Dict[str, Dict[str, Any]]] = None,
+        force_network: bool = False,
     ) -> Tuple[Dict[str, pd.Series], str]:
         """Loads/persists a frequency-grouped bundle of FRED series in Postgres/SQLite."""
         if not force_refresh:
@@ -235,7 +248,7 @@ class VPEngine:
         def _one(item: Tuple[str, int]) -> Tuple[str, pd.Series]:
             sid, lim = item
             try:
-                return sid, fetch_fred_series_live(sid, limit=lim)
+                return sid, fetch_fred_series_live(sid, limit=lim, force_network=(force_network or force_refresh))
             except Exception:
                 return sid, pd.Series(dtype=float, name=sid)
 
@@ -283,9 +296,9 @@ class VPEngine:
         ]
 
         with ThreadPoolExecutor(max_workers=3) as pool:
-            m_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_MONTHLY, monthly_specs, 7 * 86400, force_slow_refresh, prefetched_db)
-            w_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_WEEKLY, weekly_specs, 86400, False, prefetched_db)
-            d_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_DAILY, daily_specs, 6 * 3600, False, prefetched_db)
+            m_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_MONTHLY, monthly_specs, 7 * 86400, force_slow_refresh, prefetched_db, force_slow_refresh)
+            w_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_WEEKLY, weekly_specs, 86400, force_slow_refresh, prefetched_db, force_slow_refresh)
+            d_fut = pool.submit(cls._cached_fred_bundle, _KEY_FRED_DAILY, daily_specs, 6 * 3600, force_slow_refresh, prefetched_db, force_slow_refresh)
 
             m_data, m_stat = m_fut.result()
             w_data, w_stat = w_fut.result()
@@ -1879,32 +1892,34 @@ class VPEngine:
         }
         return global_context, guides
 
-    @staticmethod
-    def get_vp_summary_for_global_state() -> Dict[str, Any]:
-        """Ultra-fast (<5ms) DB-only VP summary attached to GlobalMacroStateManager (zero circular fetches)."""
+    @classmethod
+    def get_vp_summary_for_global_state(cls) -> Dict[str, Any]:
+        """Ultra-fast RAM-first VP summary attached to GlobalMacroStateManager (zero circular fetches)."""
         try:
-            with SessionLocal() as db:
-                rec = db.query(VPRadarSnapshot).filter_by(id="LATEST").first()
-                if not rec:
-                    return {}
-                payload = json.loads(rec.payload_json) if rec.payload_json else {}
-                oecd = (payload.get("lei_diffusion") or {}).get("oecd_cli_g10") or {}
-                ms = payload.get("breadth_squeeze") or {}
+            snap = cls.get_cached_snapshot()
+            if snap:
+                mr = snap.get("macro_risk") or {}
+                lei = snap.get("lei_diffusion") or {}
+                oecd = lei.get("oecd_cli_g10") or {}
+                liq = snap.get("liquidity") or {}
+                bcfi = liq.get("bcfi") or {}
+                ms = snap.get("breadth_squeeze") or {}
                 return {
-                    "as_of_date": rec.as_of_date.isoformat() if rec.as_of_date else None,
-                    "macro_risk_score": rec.macro_risk_score,
-                    "macro_risk_regime": rec.macro_risk_regime,
-                    "lei_growth_diffusion_pct": rec.lei_growth_diffusion,
-                    "lei_inflation_diffusion_pct": rec.lei_inflation_diffusion,
+                    "as_of_date": snap.get("as_of_date"),
+                    "macro_risk_score": mr.get("score"),
+                    "macro_risk_regime": mr.get("regime"),
+                    "lei_growth_diffusion_pct": lei.get("growth_diffusion_pct"),
+                    "lei_inflation_diffusion_pct": lei.get("inflation_diffusion_pct"),
                     "oecd_g10_cli_diffusion_pct": oecd.get("global_cli_diffusion_pct", 50.0),
-                    "excess_liquidity_z": rec.excess_liquidity_z,
-                    "bcfi_easing_pct": rec.bcfi_easing_pct,
-                    "mehrling_multiplier": rec.mehrling_multiplier,
-                    "breadth_divergence_z": rec.breadth_divergence_z,
-                    "vp_thrust_z": rec.vp_thrust_z,
-                    "vp_autocorrelation": rec.vp_autocorrelation,
+                    "excess_liquidity_z": liq.get("excess_liquidity_z"),
+                    "bcfi_easing_pct": bcfi.get("bcfi_easing_pct"),
+                    "mehrling_multiplier": liq.get("mehrling_multiplier"),
+                    "breadth_divergence_z": ms.get("breadth_divergence_z"),
+                    "vp_thrust_z": ms.get("vp_thrust_z"),
+                    "vp_autocorrelation": ms.get("vp_autocorrelation"),
                     "narrow_breadth_warning": bool(ms.get("narrow_breadth_warning", False)),
                 }
+            return {}
         except Exception:
             return {}
 
@@ -2047,9 +2062,15 @@ class VPEngine:
 
     @staticmethod
     def _persist_snapshot(payload: Dict[str, Any]) -> None:
+        global _LAST_VP_PERSIST_HASH, _LAST_VP_PERSIST_DATE
         today = date.today()
         today_str = today.isoformat()
-        payload_str = json.dumps(payload)
+        sem_hash = compute_semantic_hash(payload)
+        if _LAST_VP_PERSIST_HASH == sem_hash and _LAST_VP_PERSIST_DATE == today:
+            logger.debug("[VPEngine] Skipped identical VPRadarSnapshot DB write (semantic hash unchanged today).")
+            return
+
+        payload_str = encode_compressed_json(payload)
         compact_daily_str = json.dumps({
             "as_of_date": today_str,
             "macro_risk": payload.get("macro_risk", {}),
@@ -2065,11 +2086,13 @@ class VPEngine:
         ms = payload.get("breadth_squeeze", {})
         bcfi = liq.get("bcfi", {})
 
+        from sqlalchemy.orm import load_only
         with SessionLocal() as db:
             try:
                 existing = {
                     r.id: r
                     for r in db.query(VPRadarSnapshot)
+                    .options(load_only(VPRadarSnapshot.id))
                     .filter(VPRadarSnapshot.id.in_(["LATEST", today_str]))
                     .all()
                 }
@@ -2092,7 +2115,9 @@ class VPEngine:
                     rec.payload_json = payload_str if row_id == "LATEST" else compact_daily_str
                     rec.updated_at = datetime.now(timezone.utc)
                 db.commit()
-                logger.info(f"[VPEngine] Persisted VPRadarSnapshot (LATEST & {today_str}) to DB.")
+                _LAST_VP_PERSIST_HASH = sem_hash
+                _LAST_VP_PERSIST_DATE = today
+                logger.info(f"[VPEngine] Persisted ZLIB VPRadarSnapshot (LATEST {len(payload_str)/1024:.1f}KB & {today_str}) to DB.")
             except Exception as e:
                 db.rollback()
                 logger.warning(f"[VPEngine] DB persist error: {e}")
@@ -2122,7 +2147,7 @@ class VPEngine:
             try:
                 rec = db.query(VPRadarSnapshot).filter_by(id="LATEST").first()
                 if rec and rec.payload_json:
-                    payload = cls._ensure_zulauf_cycle(json.loads(rec.payload_json))
+                    payload = cls._ensure_zulauf_cycle(decode_compressed_json(rec.payload_json))
                     payload["refreshing"] = is_vp_refresh_running()
                     _VP_MEM_CACHE["payload"] = payload
                     _VP_MEM_CACHE["ts"] = now

@@ -95,7 +95,7 @@ class LiquidityAllocationService:
     def get_cftc_cached(cls, force_refresh: bool = False) -> List[Dict[str, Any]]:
         if not force_refresh:
             try:
-                cached = StockCompressedStore.get_macro_liquidity_payload(_CFTC_CACHE_KEY, max_age_seconds=21600)
+                cached = StockCompressedStore.get_macro_liquidity_payload(_CFTC_CACHE_KEY, max_age_seconds=86400)
                 if cached and isinstance(cached.get("items"), list) and cached["items"]:
                     return cached["items"]
             except Exception:

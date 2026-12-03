@@ -342,6 +342,15 @@ def refresh_options_vol_history(force_full: bool = False) -> Dict[str, Any]:
             for ts in dates_to_write:
                 td = ts.date()
                 rec = existing_map.get(td)
+                if (
+                    rec is not None
+                    and not need_full
+                    and td < today_utc
+                    and rec.vix is not None
+                    and rec.vrp_z_252d is not None
+                ):
+                    # Past settled trading day is immutable unless full backfill requested
+                    continue
                 if rec is None:
                     rec = OptionsVolHistory(trade_date=td)
                     db.add(rec)
@@ -1365,10 +1374,14 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
             if reg:
                 grid_regime = str(reg.grid_regime or "NEUTRAL").upper()
                 us_quad = str(reg.us_monthly_quad or "QUAD_2").upper()
-            vp = db.query(VPRadarSnapshot).filter_by(id="LATEST").first()
-            if vp:
-                vp_score = float(vp.macro_risk_score or 50.0)
-                vp_regime = str(vp.macro_risk_regime or "NEUTRAL").upper()
+            vp_row = (
+                db.query(VPRadarSnapshot.macro_risk_score, VPRadarSnapshot.macro_risk_regime)
+                .filter_by(id="LATEST")
+                .first()
+            )
+            if vp_row:
+                vp_score = float(vp_row[0] or 50.0)
+                vp_regime = str(vp_row[1] or "NEUTRAL").upper()
     except Exception:
         pass
 

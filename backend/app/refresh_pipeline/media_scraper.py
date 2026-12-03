@@ -276,7 +276,9 @@ class MediaScraper:
             "since_date": self.since_date.isoformat(),
             "harvest_timestamp": datetime.now(timezone.utc).isoformat(),
             "raw_text": raw_text,
-            "item_counts": {author: len(items) for author, items in aggregated_by_author.items()}
+            "item_counts": {author: len(items) for author, items in aggregated_by_author.items()},
+            "live_items_count": total_found,
+            "used_curated_fallback": total_found == 0,
         }
 
     # Backward compatibility methods for existing tests and components

@@ -355,7 +355,10 @@ def synthesize_daily_predictive_state(
 # ==============================================================================
 # 3. DETERMINISTIC HINDSIGHT POSTMORTEM ENGINE (NO LLM COST)
 # ==============================================================================
-def run_postmortem_pass(ticker: str) -> Dict[str, Any]:
+def run_postmortem_pass(
+    ticker: str,
+    prefetched_vol_map: Optional[Dict[date, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """
     Computes forward 1d/5d returns, 5d Max DD, 5d RV, High-Impact flags, and deterministic
     Day T-1 -> Day T verdicts (`CONFIRMED` / `OVERRIDDEN` / `WHIPSAW` / `NEUTRAL`).
@@ -371,17 +374,31 @@ def run_postmortem_pass(ticker: str) -> Dict[str, Any]:
         if not rows:
             return {"ticker": sym, "rows_updated": 0}
 
-        vol_rows = db.query(OptionsVolHistory).all()
-        vol_map: Dict[date, Dict[str, Any]] = {
-            vr.trade_date: {
-                "vix": vr.vix,
-                "term_slope_30_93": vr.term_slope_30_93,
-                "vrp_z_252d": vr.vrp_z_252d,
-                "inverse_etf_vol_ratio": vr.inverse_etf_vol_ratio,
-                "move_index": vr.move_index,
+        if prefetched_vol_map is not None:
+            vol_map = prefetched_vol_map
+        else:
+            vol_rows = (
+                db.query(
+                    OptionsVolHistory.trade_date,
+                    OptionsVolHistory.vix,
+                    OptionsVolHistory.term_slope_30_93,
+                    OptionsVolHistory.vrp_z_252d,
+                    OptionsVolHistory.inverse_etf_vol_ratio,
+                    OptionsVolHistory.move_index,
+                )
+                .filter(OptionsVolHistory.trade_date >= rows[0].trade_date)
+                .all()
+            )
+            vol_map = {
+                vr[0]: {
+                    "vix": vr[1],
+                    "term_slope_30_93": vr[2],
+                    "vrp_z_252d": vr[3],
+                    "inverse_etf_vol_ratio": vr[4],
+                    "move_index": vr[5],
+                }
+                for vr in vol_rows
             }
-            for vr in vol_rows
-        }
 
         n = len(rows)
         closes = [float(r.close or 0.0) for r in rows]
@@ -723,8 +740,14 @@ def _persist_day_chain_result(
 
         blob = metrics.get("compressed_ladder_zlib")
         if blob:
+            from sqlalchemy.orm import load_only
             arch_id = f"{sym}:{trade_date.isoformat()}"
-            arch = db.query(OptionsStrikeDailyArchive).filter_by(id=arch_id).first()
+            arch = (
+                db.query(OptionsStrikeDailyArchive)
+                .options(load_only(OptionsStrikeDailyArchive.id))
+                .filter_by(id=arch_id)
+                .first()
+            )
             if arch is None:
                 arch = OptionsStrikeDailyArchive(
                     id=arch_id,
@@ -747,10 +770,13 @@ async def backfill_ticker_async(
     days: int = 252,
     skip_existing: bool = True,
     ohlcv_only: bool = False,
+    ensure_macro_vol: bool = True,
+    prefetched_vol_map: Optional[Dict[date, Dict[str, Any]]] = None,
+    prefetched_rf_map: Optional[Dict[date, float]] = None,
 ) -> Dict[str, Any]:
     """
     Full resumable backfill pipeline for a single ticker:
-    1. Ensures OptionsVolHistory has ^MOVE and FRED DGS3MO.
+    1. Ensures OptionsVolHistory has ^MOVE and FRED DGS3MO (skipped when batched by sync_daily_base_layer_async).
     2. Seeds unadjusted OHLCV + Cash Volume + OPEX calendar in OptionsDailyReplayLedger.
     3. Concurrently (Semaphore 8) fetches missing historical option chains from MarketData.app,
        solves IV/GEX/vGEX/Vanna/Charm/Skew/BL in asyncio.to_thread, persists ledger + strike archive.
@@ -772,7 +798,8 @@ async def backfill_ticker_async(
     }
 
     try:
-        await asyncio.to_thread(ensure_move_and_rf_backfilled, max(days + 40, 320))
+        if ensure_macro_vol:
+            await asyncio.to_thread(ensure_move_and_rf_backfilled, max(days + 40, 320))
         _BACKFILL_STATUS[sym]["status"] = "SEEDING_OHLCV"
         await asyncio.to_thread(seed_ohlcv_ledger_sync, sym, days)
 
@@ -785,10 +812,16 @@ async def backfill_ticker_async(
                     .limit(days)
                     .all()
                 )
-                rf_map = {
-                    vr.trade_date: float(vr.rf_rate_3m or 4.5)
-                    for vr in db.query(OptionsVolHistory).all()
-                }
+                if prefetched_rf_map is not None:
+                    rf_map = prefetched_rf_map
+                else:
+                    min_td = rows[-1].trade_date if rows else (datetime.now(timezone.utc).date() - timedelta(days=400))
+                    rf_map = {
+                        td: float(rf or 4.5)
+                        for td, rf in db.query(OptionsVolHistory.trade_date, OptionsVolHistory.rf_rate_3m)
+                        .filter(OptionsVolHistory.trade_date >= min_td)
+                        .all()
+                    }
                 to_fetch: List[Dict[str, Any]] = []
                 skipped = 0
                 today_utc = datetime.now(timezone.utc).date()
@@ -908,15 +941,55 @@ def start_backfill_task(ticker: str, days: int = 252, force: bool = False) -> Di
 async def sync_daily_base_layer_async() -> Dict[str, Any]:
     """
     Post-close incremental daily accumulation (~10-20 MarketData.app credits/day):
-    1. Updates OptionsVolHistory (^VIX, ^VIX9D, ^VIX3M, ^VIX6M, ^SKEW, ^COR1M, ^MOVE, DGS3MO, Inv ETF ratio).
-    2. For each of the 10 BASE_LAYER_TICKERS, seeds recent OHLCV and fetches only missing trailing
-       completed session(s) (last 7 days lookback, skipping already-stored MARKETDATA_HIST days).
-    3. Re-runs deterministic postmortem pass.
+    1. Updates OptionsVolHistory & ^MOVE/DGS3MO once cleanly.
+    2. Pre-fetches shared OptionsVolHistory once instead of scanning 20x across 10 tickers.
+    3. For each of the 10 BASE_LAYER_TICKERS, seeds recent OHLCV and fetches only missing trailing
+       completed session(s) (last 10 days lookback, skipping already-stored MARKETDATA_HIST days).
     """
     await asyncio.to_thread(refresh_options_vol_history, False)
+    await asyncio.to_thread(ensure_move_and_rf_backfilled, 60)
+
+    def _load_shared_vol_maps() -> Tuple[Dict[date, Dict[str, Any]], Dict[date, float]]:
+        cutoff = datetime.now(timezone.utc).date() - timedelta(days=450)
+        with SessionLocal() as db:
+            vol_rows = (
+                db.query(
+                    OptionsVolHistory.trade_date,
+                    OptionsVolHistory.vix,
+                    OptionsVolHistory.term_slope_30_93,
+                    OptionsVolHistory.vrp_z_252d,
+                    OptionsVolHistory.inverse_etf_vol_ratio,
+                    OptionsVolHistory.move_index,
+                    OptionsVolHistory.rf_rate_3m,
+                )
+                .filter(OptionsVolHistory.trade_date >= cutoff)
+                .all()
+            )
+            vmap = {
+                vr[0]: {
+                    "vix": vr[1],
+                    "term_slope_30_93": vr[2],
+                    "vrp_z_252d": vr[3],
+                    "inverse_etf_vol_ratio": vr[4],
+                    "move_index": vr[5],
+                }
+                for vr in vol_rows
+            }
+            rmap = {vr[0]: float(vr[6] or 4.5) for vr in vol_rows}
+            return vmap, rmap
+
+    shared_vol_map, shared_rf_map = await asyncio.to_thread(_load_shared_vol_maps)
     results: Dict[str, Any] = {}
     for sym in BASE_LAYER_TICKERS:
-        res = await backfill_ticker_async(sym, days=10, skip_existing=True, ohlcv_only=False)
+        res = await backfill_ticker_async(
+            sym,
+            days=10,
+            skip_existing=True,
+            ohlcv_only=False,
+            ensure_macro_vol=False,
+            prefetched_vol_map=shared_vol_map,
+            prefetched_rf_map=shared_rf_map,
+        )
         results[sym] = {
             "status": res.get("status"),
             "fetched_days": res.get("fetched_days"),

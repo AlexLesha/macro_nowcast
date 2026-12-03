@@ -73,7 +73,7 @@ function TradeIdeasContent() {
   useEffect(() => {
     fetchTradeIdeas(false);
     const handleGlobalRefresh = () => {
-      fetchTradeIdeas(true);
+      fetchTradeIdeas(false);
     };
     window.addEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
     return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);

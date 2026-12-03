@@ -913,7 +913,7 @@ class ScenariosEngine:
         actionable_verdict: Dict[str, Any] = {}
         try:
             from app.quant_engine.macro_plumbing_state import MacroPlumbingAndOptionsStateEngine
-            plumbing_state = MacroPlumbingAndOptionsStateEngine.build_complete_plumbing_and_options_state(force_refresh=force)
+            plumbing_state = MacroPlumbingAndOptionsStateEngine.build_complete_plumbing_and_options_state(force_refresh=False)
             forward_crash_windows = plumbing_state.get("forward_crash_windows", [])
             actionable_verdict = dict(plumbing_state.get("signal_matrix", {}) or {})
         except Exception as e:

@@ -49,6 +49,14 @@ export const RefreshModal: React.FC<RefreshModalProps> = ({
 
     let eventSource: EventSource | null = null;
     let isSubscribed = true;
+    let completedDispatched = false;
+
+    const dispatchCompletionOnce = () => {
+      if (completedDispatched) return;
+      completedDispatched = true;
+      window.dispatchEvent(new CustomEvent("macro-nowcast-global-refresh"));
+      if (onRefreshComplete) onRefreshComplete();
+    };
 
     const startRefresh = async () => {
       setStatus("RUNNING");
@@ -83,8 +91,7 @@ export const RefreshModal: React.FC<RefreshModalProps> = ({
             if (data.stage === "COMPLETED" || data.status === "COMPLETED") {
               setStatus("COMPLETED");
               setProgress(100);
-              window.dispatchEvent(new CustomEvent("macro-nowcast-global-refresh"));
-              if (onRefreshComplete) onRefreshComplete();
+              dispatchCompletionOnce();
             } else if (data.stage === "ERROR" || data.status === "FAILED") {
               setStatus("FAILED");
             }
@@ -94,12 +101,9 @@ export const RefreshModal: React.FC<RefreshModalProps> = ({
         };
 
         eventSource.onmessage = handleEvent;
-        eventSource.addEventListener("progress", handleEvent as EventListener);
-        eventSource.addEventListener("complete", handleEvent as EventListener);
 
         eventSource.onerror = () => {
-          if (status === "RUNNING") {
-            // Check status via REST polling fallback
+          if (!completedDispatched) {
             checkStatusFallback();
           }
         };
@@ -119,8 +123,7 @@ export const RefreshModal: React.FC<RefreshModalProps> = ({
             setProgress(100);
             const diffRes = await fetch(getApiUrl("/api/v1/refresh/diff"));
             if (diffRes.ok) setDiffReport(await diffRes.json());
-            window.dispatchEvent(new CustomEvent("macro-nowcast-global-refresh"));
-            if (onRefreshComplete) onRefreshComplete();
+            dispatchCompletionOnce();
           }
         }
       } catch {

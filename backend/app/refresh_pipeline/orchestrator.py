@@ -14,8 +14,9 @@ Architecture:
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator, Dict, Any, Optional, List
+import hashlib
 
 from app.refresh_pipeline.media_scraper import MediaScraper
 from app.refresh_pipeline.synthesizer import LLMStrategySynthesizer
@@ -82,6 +83,8 @@ class RefreshPipelineOrchestrator:
         self.logs: List[Dict[str, Any]] = []
         self._subscribers: List[asyncio.Queue] = []
         self._task: Optional[asyncio.Task] = None
+        self._last_llm_fingerprint: Optional[str] = None
+        self._last_structured_delta: Any = None
 
     def broadcast(self, event_type: str, data: dict):
         """Dispatches an event payload to all active SSE client queues and stores in logs."""
@@ -142,9 +145,8 @@ class RefreshPipelineOrchestrator:
 
     async def stream_progress(self) -> AsyncGenerator[str, None]:
         """SSE generator subscribing to live pipeline broadcasts without duplicating execution."""
-        # If pipeline recently completed (< 5 min), yield cached results immediately
+        # If pipeline recently completed (< 5 min), yield single unnamed SSE event
         if self.status == "COMPLETED" and self.last_result:
-            yield f"event: complete\ndata: {json.dumps(self.last_result)}\n\n"
             yield f"data: {json.dumps(self.last_result)}\n\n"
             if self.last_diff:
                 yield f"data: {json.dumps({'stage': 'DIFF_REPORT', 'diff': self.last_diff})}\n\n"
@@ -163,7 +165,6 @@ class RefreshPipelineOrchestrator:
             "message": f"Pipeline active ({self.current_stage})...",
             "status": self.status,
         }
-        yield f"event: progress\ndata: {json.dumps(init_payload)}\n\n"
         yield f"data: {json.dumps(init_payload)}\n\n"
 
         try:
@@ -177,7 +178,6 @@ class RefreshPipelineOrchestrator:
                         break
                     continue
 
-                yield f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
                 yield f"data: {json.dumps(data)}\n\n"
 
                 if event_type == "complete":
@@ -278,7 +278,7 @@ class RefreshPipelineOrchestrator:
             def _run_cftc():
                 try:
                     from app.quant_engine.liquidity_allocation_service import LiquidityAllocationService
-                    return LiquidityAllocationService.get_cftc_cached(force_refresh=True)
+                    return LiquidityAllocationService.get_cftc_cached(force_refresh=False)
                 except Exception as e:
                     logger.warning(f"CFTC COT fetch notice: {e}")
                     return None
@@ -298,7 +298,7 @@ class RefreshPipelineOrchestrator:
             def _run_global_grid():
                 try:
                     from app.quant_engine.global_grid_engine import GlobalGridEngine
-                    GlobalGridEngine.build_global_grid_payload(force_refresh=True)
+                    GlobalGridEngine.build_global_grid_payload(force_refresh=False)
                 except Exception as e:
                     logger.warning(f"GlobalGridEngine refresh notice: {e}")
 
@@ -468,24 +468,44 @@ class RefreshPipelineOrchestrator:
             if db:
                 db.close()
 
+    def _sync_get_latest_intel_cutoff(self) -> datetime:
+        """Returns trailing media lookback anchored to the latest IntelligenceDelta (max 7 days)."""
+        now_utc = datetime.now(timezone.utc)
+        min_since = now_utc - timedelta(days=7)
+        db = None
+        try:
+            db = SessionLocal()
+            latest_ts = (
+                db.query(IntelligenceDelta.timestamp_utc)
+                .order_by(IntelligenceDelta.timestamp_utc.desc())
+                .limit(1)
+                .scalar()
+            )
+            if latest_ts is not None:
+                if latest_ts.tzinfo is None:
+                    latest_ts = latest_ts.replace(tzinfo=timezone.utc)
+                return max(min_since, latest_ts - timedelta(hours=1))
+        except Exception:
+            pass
+        finally:
+            if db:
+                db.close()
+        return min_since
+
     def _sync_stage5_commit(self, structured_delta, math_snapshot: dict) -> dict:
         """Synchronous Stage 5 persistence running entirely within a worker thread."""
         db = None
         try:
             db = SessionLocal()
+            author_ids = [f"intel-{a.author_name.lower().replace(' ', '-')}" for a in structured_delta.authors]
+            existing_deltas = {
+                r.id: r
+                for r in db.query(IntelligenceDelta).filter(IntelligenceDelta.id.in_(author_ids)).all()
+            }
+            changed_rows = 0
             for author_item in structured_delta.authors:
                 d_id = f"intel-{author_item.author_name.lower().replace(' ', '-')}"
-                delta_rec = db.query(IntelligenceDelta).filter_by(id=d_id).first()
-                if not delta_rec:
-                    delta_rec = IntelligenceDelta(id=d_id)
-                    db.add(delta_rec)
-                delta_rec.timestamp_utc = datetime.now(timezone.utc)
-                delta_rec.framework_author = f"{author_item.author_name} ({author_item.firm})"
-                delta_rec.source_type = "BATCH_SYNTHESIS"
-                delta_rec.source_title = f"{author_item.author_name}: {author_item.stated_quad_or_regime or 'Macro Stance'}"
-                delta_rec.source_url = author_item.source_url or "https://macro-nowcast.pages.dev"
-                delta_rec.affected_tickers = ", ".join(author_item.bullish_tickers + author_item.bearish_tickers)
-                delta_rec.summary_markdown = (
+                new_summary = (
                     f"### {author_item.author_name} ({author_item.firm})\n\n"
                     f"- **Stated Regime**: `{author_item.stated_quad_or_regime}`\n"
                     f"- **Growth View**: {author_item.growth_view}\n"
@@ -493,9 +513,33 @@ class RefreshPipelineOrchestrator:
                     f"- **Policy & Liquidity**: {author_item.policy_liquidity_view}\n"
                     f"- **Core Quote**: *\"{author_item.key_verbatim_quote}\"*\n"
                 )
-                delta_rec.extracted_json = json.dumps(author_item.model_dump())
+                new_extracted = json.dumps(author_item.model_dump())
 
-            db.commit()
+                delta_rec = existing_deltas.get(d_id)
+                if (
+                    delta_rec is not None
+                    and delta_rec.extracted_json == new_extracted
+                    and delta_rec.summary_markdown == new_summary
+                ):
+                    # No-op suppression: skip rewriting unchanged synthesis delta
+                    continue
+
+                if not delta_rec:
+                    delta_rec = IntelligenceDelta(id=d_id)
+                    db.add(delta_rec)
+                    existing_deltas[d_id] = delta_rec
+                delta_rec.timestamp_utc = datetime.now(timezone.utc)
+                delta_rec.framework_author = f"{author_item.author_name} ({author_item.firm})"
+                delta_rec.source_type = "BATCH_SYNTHESIS"
+                delta_rec.source_title = f"{author_item.author_name}: {author_item.stated_quad_or_regime or 'Macro Stance'}"
+                delta_rec.source_url = author_item.source_url or "https://macro-nowcast.pages.dev"
+                delta_rec.affected_tickers = ", ".join(author_item.bullish_tickers + author_item.bearish_tickers)
+                delta_rec.summary_markdown = new_summary
+                delta_rec.extracted_json = new_extracted
+                changed_rows += 1
+
+            if changed_rows > 0:
+                db.commit()
         except Exception as e:
             if db:
                 db.rollback()
@@ -687,54 +731,85 @@ class RefreshPipelineOrchestrator:
                     "vol_cosigner": "MOVE Index 98.0",
                 }
 
-            # Stage 3: Date-Bounded Media Sweep (15s timeout guard)
+            # Stage 3: Date-Bounded Media Sweep (15s timeout guard, anchored to last synthesis)
             self.current_stage = "media_sweep"
             self.progress_pct = 75
             self.broadcast("progress", {
                 "stage": "media_sweep",
                 "progress_pct": 75,
-                "message": "Sweeping date-bounded macro media, YouTube, and curated RSS feeds...",
+                "message": "Sweeping incremental macro media since last synthesis...",
                 "status": "RUNNING",
             })
 
-            scraper = MediaScraper()
-            raw_sweep = []
+            since_cutoff = await asyncio.to_thread(self._sync_get_latest_intel_cutoff)
+            scraper = MediaScraper(since_date=since_cutoff)
+            raw_sweep: Any = {}
             try:
                 raw_sweep = await asyncio.wait_for(scraper.harvest_all(), timeout=15.0)
             except asyncio.TimeoutError:
-                logger.warning("[Pipeline] Media harvest timed out (15s) - using curated sources")
-                raw_sweep = scraper.scrape_curated_institutional_sources()
+                logger.warning("[Pipeline] Media harvest timed out (15s) - using deterministic quant synthesis")
+                raw_sweep = {"live_items_count": 0, "used_curated_fallback": True, "raw_text": ""}
             except Exception as e:
                 logger.warning(f"Media harvest notice: {e}")
-                raw_sweep = scraper.scrape_curated_institutional_sources()
+                raw_sweep = {"live_items_count": 0, "used_curated_fallback": True, "raw_text": ""}
+
+            live_media_cnt = (
+                int(raw_sweep.get("live_items_count", 0))
+                if isinstance(raw_sweep, dict)
+                else len(raw_sweep or [])
+            )
 
             self.progress_pct = 82
             self.broadcast("progress", {
                 "stage": "media_sweep",
                 "progress_pct": 82,
-                "message": f"Media sweep completed: gathered {len(raw_sweep)} macro articles/commentaries.",
+                "message": f"Media sweep completed: {live_media_cnt} net-new macro items since {since_cutoff.strftime('%Y-%m-%d %H:%M UTC')}.",
                 "status": "RUNNING",
             })
 
-            # Stage 4: Single-Batch LLM Synthesis (20s timeout guard)
+            # Stage 4: Single-Batch LLM Synthesis (20s timeout guard; skips LLM if stale/unchanged)
             self.current_stage = "llm_synthesis"
             self.progress_pct = 88
             self.broadcast("progress", {
                 "stage": "llm_synthesis",
                 "progress_pct": 88,
-                "message": "Synthesizing macro intelligence and author convictions via LLM...",
+                "message": "Evaluating macro deltas & strategist synthesis...",
                 "status": "RUNNING",
             })
 
             synthesizer = LLMStrategySynthesizer()
-            try:
-                structured_delta = await asyncio.wait_for(synthesizer.synthesize(raw_sweep, math_snapshot), timeout=20.0)
-            except asyncio.TimeoutError:
-                logger.warning("[Pipeline] LLM synthesis timed out (20s) - using deterministic strategy synthesis")
-                structured_delta = synthesizer._deterministic_synthesis(math_snapshot)
-            except Exception as e:
-                logger.warning(f"Synthesis notice: {e}")
-                structured_delta = synthesizer._deterministic_synthesis(math_snapshot)
+            fp_payload = {
+                "quad": math_snapshot.get("us_monthly_quad"),
+                "grid": math_snapshot.get("grid_regime"),
+                "net_liq": round(float(math_snapshot.get("net_liquidity_usd_bn", 0.0)), 1),
+                "gdp": round(float(math_snapshot.get("real_gdp_yoy", 0.0)), 2),
+                "cpi": round(float(math_snapshot.get("headline_cpi", 0.0)), 2),
+                "live_media_cnt": live_media_cnt,
+                "raw_text_hash": hashlib.sha256(
+                    (raw_sweep.get("raw_text", "") if isinstance(raw_sweep, dict) else json.dumps(raw_sweep, default=str)).encode("utf-8")
+                ).hexdigest(),
+            }
+            llm_fingerprint = hashlib.sha256(json.dumps(fp_payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+            if llm_fingerprint == self._last_llm_fingerprint and self._last_structured_delta is not None:
+                logger.info("[Pipeline] Skipping Groq LLM call: no new media or material quant changes.")
+                structured_delta = self._last_structured_delta
+            elif live_media_cnt == 0:
+                logger.info("[Pipeline] 0 net-new live media items since cutoff; using deterministic quant synthesis (0 LLM tokens).")
+                structured_delta = await asyncio.to_thread(synthesizer._deterministic_synthesis, math_snapshot)
+                self._last_llm_fingerprint = llm_fingerprint
+                self._last_structured_delta = structured_delta
+            else:
+                try:
+                    structured_delta = await asyncio.wait_for(synthesizer.synthesize(raw_sweep, math_snapshot), timeout=20.0)
+                    self._last_llm_fingerprint = llm_fingerprint
+                    self._last_structured_delta = structured_delta
+                except asyncio.TimeoutError:
+                    logger.warning("[Pipeline] LLM synthesis timed out (20s) - using deterministic strategy synthesis")
+                    structured_delta = await asyncio.to_thread(synthesizer._deterministic_synthesis, math_snapshot)
+                except Exception as e:
+                    logger.warning(f"Synthesis notice: {e}")
+                    structured_delta = await asyncio.to_thread(synthesizer._deterministic_synthesis, math_snapshot)
 
             # Stage 5: Commit Snapshot and Synchronize Trade Ideas (45s timeout guard)
             self.current_stage = "committing"

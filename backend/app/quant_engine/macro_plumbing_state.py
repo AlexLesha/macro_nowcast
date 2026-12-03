@@ -301,7 +301,7 @@ class MacroPlumbingAndOptionsStateEngine:
             # Pull live SPY Put/Call ratio from options DB snapshot if available
             pcr_val = None
             try:
-                opt_snap = StockCompressedStore.get_macro_liquidity_payload("options_lab_SPY", max_age_seconds=86400 * 7)
+                opt_snap = StockCompressedStore.get_macro_liquidity_payload("options_lab_v6_SPY", max_age_seconds=86400 * 7)
                 if opt_snap and isinstance(opt_snap.get("module_5_flow_and_capitulation"), dict):
                     mod5 = opt_snap["module_5_flow_and_capitulation"]
                     for row in mod5.get("cross_asset_flow_table") or []:

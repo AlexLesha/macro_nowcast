@@ -130,7 +130,7 @@ export default function CrossAssetAlphaPage() {
 
   useEffect(() => {
     loadData(false);
-    const onGlobalRefresh = () => loadData(true);
+    const onGlobalRefresh = () => loadData(false);
     window.addEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
     return () => window.removeEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
   }, [loadData]);

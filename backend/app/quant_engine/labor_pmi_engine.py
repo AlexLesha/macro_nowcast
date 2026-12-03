@@ -232,12 +232,16 @@ class LaborAndPMIEngine:
     """Institutional 3-Stage Labor Waterfall + 75/25 Service-Weighted PMI Engine."""
 
     @staticmethod
-    def _fetch_fred_bundle(series_ids: List[str], limit: int) -> Dict[str, Any]:
+    def _fetch_fred_bundle(
+        series_ids: List[str],
+        limit: int,
+        force_network: bool = False,
+    ) -> Dict[str, Any]:
         bundle: Dict[str, Any] = {}
 
         def _fetch_one(sid: str) -> Tuple[str, Optional[Dict[str, Any]]]:
             try:
-                s = fetch_fred_series_live(sid, limit=limit)
+                s = fetch_fred_series_live(sid, limit=limit, force_network=force_network)
                 if s is not None and not s.empty:
                     s_clean = s.dropna()
                     if not s_clean.empty:
@@ -282,7 +286,7 @@ class LaborAndPMIEngine:
                 tiers[cache_key] = f"db_hit ({ttl_label})"
                 return cached["series"]
 
-            fetched = cls._fetch_fred_bundle(series_list, limit=limit)
+            fetched = cls._fetch_fred_bundle(series_list, limit=limit, force_network=force_refresh)
             if fetched:
                 tiers[cache_key] = f"live_refreshed ({ttl_label})"
                 try:

@@ -5,6 +5,17 @@ import httpx
 from sqlalchemy.orm import Session
 from app.models.db_models import MacroSeries
 
+try:
+    from app.db.historical_policy import (
+        should_update_existing_row,
+        values_materially_equal,
+    )
+except ImportError:
+    from backend.app.db.historical_policy import (
+        should_update_existing_row,
+        values_materially_equal,
+    )
+
 logger = logging.getLogger(__name__)
 
 FISCAL_DATA_BASE_URL = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service"
@@ -89,9 +100,21 @@ class TreasuryClient:
             logger.error(f"Error fetching MTS deficits from Treasury API: {e}")
             return []
 
-    def ingest_treasury_data(self, db: Session, force: bool = False) -> Dict[str, int]:
-        """Ingests live TGA balances and MTS deficit outlays into MacroSeries table with batched DB queries."""
-        if not force:
+    def ingest_treasury_data(
+        self,
+        db: Session,
+        force: bool = False,
+        full_historical_resync: bool = False,
+    ) -> Dict[str, int]:
+        """
+        Ingests live TGA balances and MTS deficit outlays into MacroSeries table with batched DB queries.
+
+        Revision Policy (when full_historical_resync=False):
+        - TGA_DAILY is non-revisable past release (append-only for new dates).
+        - MTS_NET_OUTLAYS is revisable only within the trailing 90-day window.
+        """
+        effective_force = force or full_historical_resync
+        if not effective_force:
             try:
                 cutoff = datetime.now(timezone.utc) - timedelta(hours=12)
                 recent = db.query(MacroSeries).filter(MacroSeries.series_id == "TGA_DAILY", MacroSeries.updated_at >= cutoff).first()
@@ -101,22 +124,46 @@ class TreasuryClient:
             except Exception as e:
                 logger.warning(f"Error checking Treasury freshness: {e}")
 
-        tga_data = self.fetch_tga_cash_balance(page_size=120)
-        mts_data = self.fetch_mts_deficits(page_size=60)
-        
+        tga_page = 500 if full_historical_resync else 25
+        mts_page = 240 if full_historical_resync else 12
+        tga_data = self.fetch_tga_cash_balance(page_size=tga_page)
+        mts_data = self.fetch_mts_deficits(page_size=mts_page)
+
         counts = {"TGA_DAILY": 0, "MTS_NET_OUTLAYS": 0}
         now = datetime.now(timezone.utc)
+        today_d = now.date()
 
-        # Batch-fetch existing records to avoid 180 individual DB queries
-        existing_tga = {r.date: r for r in db.query(MacroSeries).filter_by(series_id="TGA_DAILY").all()}
-        existing_mts = {r.date: r for r in db.query(MacroSeries).filter_by(series_id="MTS_NET_OUTLAYS").all()}
+        # Date-scoped batch-fetch existing records to avoid full-series scans and no-op UPDATEs
+        min_tga_dt = min((it["date"] for it in tga_data), default=today_d)
+        min_mts_dt = min((it["date"] for it in mts_data), default=today_d)
+        existing_tga = {
+            r.date: r
+            for r in db.query(MacroSeries)
+            .filter(MacroSeries.series_id == "TGA_DAILY", MacroSeries.date >= min_tga_dt)
+            .all()
+        }
+        existing_mts = {
+            r.date: r
+            for r in db.query(MacroSeries)
+            .filter(MacroSeries.series_id == "MTS_NET_OUTLAYS", MacroSeries.date >= min_mts_dt)
+            .all()
+        }
 
-        # Ingest TGA
+        # Ingest TGA (non-revisable once settled unless full_historical_resync=True)
         for item in tga_data:
             rec_date = item["date"]
             val = item["value"]
             existing = existing_tga.get(rec_date)
             if existing:
+                if not should_update_existing_row(
+                    "TGA_DAILY",
+                    rec_date,
+                    today=today_d,
+                    full_historical_resync=full_historical_resync,
+                ):
+                    continue
+                if values_materially_equal(existing.value, val):
+                    continue
                 existing.value = val
                 existing.updated_at = now
             else:
@@ -131,12 +178,21 @@ class TreasuryClient:
                 existing_tga[rec_date] = new_row
             counts["TGA_DAILY"] += 1
 
-        # Ingest MTS
+        # Ingest MTS (revisable within 90d window during Global Refresh)
         for item in mts_data:
             rec_date = item["date"]
             val = item["value"]
             existing = existing_mts.get(rec_date)
             if existing:
+                if not should_update_existing_row(
+                    "MTS_NET_OUTLAYS",
+                    rec_date,
+                    today=today_d,
+                    full_historical_resync=full_historical_resync,
+                ):
+                    continue
+                if values_materially_equal(existing.value, val):
+                    continue
                 existing.value = val
                 existing.updated_at = now
             else:

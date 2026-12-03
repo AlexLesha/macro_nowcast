@@ -729,7 +729,11 @@ class GlobalGridEngine:
         }
 
     @classmethod
-    def build_global_grid_payload(cls, force_refresh: bool = False) -> Dict[str, Any]:
+    def build_global_grid_payload(
+        cls,
+        force_refresh: bool = False,
+        resync_history: bool = False,
+    ) -> Dict[str, Any]:
         """Main entry point. Enforces weekly recalculation cadence and historical immutability."""
         try:
             from app.db.stock_compressed_store import StockCompressedStore
@@ -738,7 +742,7 @@ class GlobalGridEngine:
 
         cache_key = "global_grid_matrix_complete"
         # 1. Weekly Cache Check: If payload is cached and < 7 days old, return immediately
-        if not force_refresh:
+        if not force_refresh and not resync_history:
             cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=WEEKLY_CACHE_TTL_SECONDS)
             if cached:
                 return cached
@@ -747,10 +751,10 @@ class GlobalGridEngine:
         now_iso = now_dt.isoformat()
         next_weekly_dt = now_dt + timedelta(days=7)
 
-        # 2. Historical Immutability Check: Seed DB records ONLY if table is empty
-        db_records = StockCompressedStore.get_global_grid_records(limit=2500)
-        if not db_records:
-            logger.info("[GlobalGridEngine] Initial one-time historical records seeding into DB...")
+        # 2. Historical Immutability Check: Seed/resync DB records ONLY when empty or explicitly requested
+        db_records = [] if resync_history else StockCompressedStore.get_global_grid_records(limit=2500)
+        if not db_records or resync_history:
+            logger.info("[GlobalGridEngine] Resyncing historical GRID records into DB...")
             all_generated = cls.generate_comprehensive_history()
             StockCompressedStore.save_global_grid_records_bulk(all_generated)
             db_records = StockCompressedStore.get_global_grid_records(limit=2500)

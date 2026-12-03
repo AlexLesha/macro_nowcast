@@ -171,7 +171,7 @@ export default function FrameworkSynthesisPage() {
     fetchSynthesisData(false);
 
     // Listen to top navigation "Refresh Data" button
-    const handleGlobalRefresh = () => fetchSynthesisData(true);
+    const handleGlobalRefresh = () => fetchSynthesisData(false);
     window.addEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
     return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
   }, []);
@@ -208,7 +208,6 @@ export default function FrameworkSynthesisPage() {
           <button
             onClick={() => {
               fetchSynthesisData(true);
-              window.dispatchEvent(new CustomEvent("macro-nowcast-global-refresh"));
             }}
             disabled={isLoading}
             className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"

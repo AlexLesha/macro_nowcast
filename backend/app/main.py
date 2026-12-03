@@ -165,16 +165,10 @@ async def get_42_macro_dashboard(force: bool = False):
 
     def _compute():
         try:
-            from backend.app.db.stock_compressed_store import StockCompressedStore
             from backend.app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
         except ImportError:
-            from app.db.stock_compressed_store import StockCompressedStore
             from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
 
-        if not force:
-            cached = StockCompressedStore.get_macro_liquidity_payload("live_42macro_dashboard", max_age_seconds=900)
-            if cached:
-                return cached
         return FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=force)
 
     return await asyncio.to_thread(_compute)
@@ -388,19 +382,7 @@ async def run_daily_cron_scan(
         logger.warning(f"[Cron] AdaptiveDataRefresher notice: {e}")
         results["warmup"] = {"error": str(e)}
 
-    # 2. Recalculate Trade Ideas Payload
-    try:
-        try:
-            from backend.app.quant_engine.trade_ideas_engine import TradeIdeasEngine
-        except ImportError:
-            from app.quant_engine.trade_ideas_engine import TradeIdeasEngine
-        ti_res = TradeIdeasEngine.build_trade_ideas_payload(force_refresh=True)
-        results["trade_ideas"] = {"status": ti_res.get("status"), "tracked": ti_res.get("total_candidates_tracked")}
-    except Exception as e:
-        logger.warning(f"[Cron] TradeIdeasEngine notice: {e}")
-        results["trade_ideas"] = {"error": str(e)}
-
-    # 3. Trigger Global Refresh Pipeline
+    # 2. Trigger Global Refresh Pipeline (already recomputes TradeIdeasEngine in Stage 5)
     try:
         try:
             from backend.app.refresh_pipeline.orchestrator import refresh_orchestrator
@@ -570,12 +552,25 @@ def get_macro_plumbing_options_state_main(force: bool = False):
 @app.get("/v1/synthesis/dashboard")
 @app.get("/synthesis/dashboard")
 def get_synthesis_dashboard_main(force: bool = False):
-    """Synthesizes real-time metrics across Prometheus, Hedgeye, 42 Macro, and 3Fourteen Research."""
+    """Synthesizes real-time metrics across Prometheus, Hedgeye, 42 Macro, and 3Fourteen Research (w/ 15m DB+L1 cache)."""
+    try:
+        from app.db.stock_compressed_store import StockCompressedStore
+    except ImportError:
+        from backend.app.db.stock_compressed_store import StockCompressedStore
+
+    if not force:
+        cached = StockCompressedStore.get_macro_liquidity_payload("framework_synthesis_dashboard", max_age_seconds=900)
+        if cached:
+            return cached
+
     from app.db import SessionLocal
     from app.api.routes import get_synthesis_dashboard
     db = SessionLocal()
     try:
-        return get_synthesis_dashboard(db)
+        res = get_synthesis_dashboard(db)
+        if isinstance(res, dict):
+            StockCompressedStore.save_macro_liquidity_payload("framework_synthesis_dashboard", res)
+        return res
     finally:
         db.close()
 

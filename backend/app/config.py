@@ -124,6 +124,11 @@ _FRED_SERIES_CACHE: Dict[str, Dict[str, Any]] = {}
 _OHLCV_BATCH_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
+def clear_fred_series_cache() -> None:
+    """Clears the in-process FRED series cache (used before/after historical resyncs)."""
+    _FRED_SERIES_CACHE.clear()
+
+
 def fetch_fred_series_live(series_id: str, limit: int = 400, ttl_sec: int = 900, force_network: bool = False) -> pd.Series:
     """
     High-performance macroeconomic series provider with multi-tier failover:

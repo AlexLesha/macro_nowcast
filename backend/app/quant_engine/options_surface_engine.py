@@ -197,21 +197,23 @@ class OptionsAndVolatilitySurfaceEngine:
     ) -> Tuple[pd.DataFrame, pd.DataFrame, str]:
         """
         Tier 2: Merges BenchmarkETFCacheManager (26 ETFs) with 6h DB-cached Vol & Leveraged ETF strip.
-        Eliminates redundant Yahoo calls across page loads and cross-asset volatility requests.
+        Preserves settled past daily closes immutably and only fetches trailing bars when extending.
         """
         bench_df = BenchmarkETFCacheManager.get_benchmark_closes()
         bench_df = _strip_tz(bench_df) if isinstance(bench_df, pd.DataFrame) else pd.DataFrame()
 
-        cached = None if force_refresh else prefetched_db.get(_KEY_VOL_DAILY)
+        cached = prefetched_db.get(_KEY_VOL_DAILY)
         vol_close = pd.DataFrame()
         vol_volume = pd.DataFrame()
         tier_status = "db_6h"
+        cached_age_sec = None
 
         if isinstance(cached, dict) and cached.get("dates") and cached.get("close"):
             try:
                 idx = pd.to_datetime(cached["dates"])
                 vol_close = pd.DataFrame(cached["close"], index=idx).sort_index()
                 vol_volume = pd.DataFrame(cached.get("volume") or {}, index=idx).sort_index()
+                cached_age_sec = cached.get("_cached_age_seconds")
             except Exception:
                 vol_close = pd.DataFrame()
 
@@ -221,14 +223,28 @@ class OptionsAndVolatilitySurfaceEngine:
             and clean_tk not in {x["ticker"] for x in FLOW_SCAN_ETFS}
         )
 
-        if vol_close.empty or need_custom_tk:
+        # If existing cached daily vol strip is fresh (< 4h) and has no missing ticker, skip full rewrite
+        has_fresh_cache = (
+            not vol_close.empty
+            and not need_custom_tk
+            and (not force_refresh or (cached_age_sec is not None and float(cached_age_sec) < 4 * 3600))
+        )
+
+        if not has_fresh_cache:
             req_list = list(set(VOL_AND_LEVERED_TICKERS + ([clean_tk] if need_custom_tk else [])))
-            c_new, v_new = fetch_ohlcv_Slot_with_failover(req_list, period="1y")
+            # When historical bars already exist in DB and we aren't missing a custom ticker, only fetch trailing 5d
+            fetch_period = "5d" if (not vol_close.empty and not need_custom_tk) else "1y"
+            c_new, v_new = fetch_ohlcv_Slot_with_failover(req_list, period=fetch_period)
             c_new = _strip_tz(c_new)
             v_new = _strip_tz(v_new)
             if not c_new.empty:
-                vol_close = c_new if vol_close.empty else vol_close.combine_first(c_new)
-                vol_volume = v_new if vol_volume.empty else vol_volume.combine_first(v_new)
+                if vol_close.empty:
+                    vol_close = c_new
+                    vol_volume = v_new
+                else:
+                    # Keep settled past dates immutable from vol_close; append new dates cleanly
+                    vol_close = vol_close.combine_first(c_new)
+                    vol_volume = vol_volume.combine_first(v_new)
                 tier_status = "live_refreshed_6h_db"
                 try:
                     c_dict = {
@@ -1499,12 +1515,11 @@ class OptionsAndVolatilitySurfaceEngine:
         try:
             keys_req = {
                 _KEY_VOL_ARCHIVE: _TTL_ARCHIVE,
+                _KEY_VOL_DAILY: _TTL_DAILY,
                 "raw_liquidity_engine": 24 * 3600,
             }
             if not force_slow:
                 keys_req[_KEY_STRUCTURAL_PRIORS] = _TTL_PRIORS
-            if not force_refresh:
-                keys_req[_KEY_VOL_DAILY] = _TTL_DAILY
             prefetched_db = StockCompressedStore.get_macro_liquidity_payloads_batch(keys_req)
         except Exception as e:
             logger.debug(f"[OptionsEngine] Batch DB prefetch note: {e}")
@@ -1567,7 +1582,7 @@ class OptionsAndVolatilitySurfaceEngine:
             except ImportError:
                 from backend.app.quant_engine.macro_plumbing_state import MacroPlumbingAndOptionsStateEngine
             macro_plumbing = MacroPlumbingAndOptionsStateEngine.build_complete_plumbing_and_options_state(
-                force_refresh=force_refresh,
+                force_refresh=False,
                 us_liq=raw_liq.get("us_net_liquidity"),
                 bond_stress=bond_stress_cached or None,
             )

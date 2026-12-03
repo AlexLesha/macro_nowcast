@@ -136,7 +136,7 @@ export default function GlobalGridHistoricalPage() {
 
   useEffect(() => {
     loadMatrix(false);
-    const handleGlobalRefresh = () => loadMatrix(true);
+    const handleGlobalRefresh = () => loadMatrix(false);
     window.addEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
     return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
   }, []);

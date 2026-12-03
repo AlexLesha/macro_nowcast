@@ -11,10 +11,13 @@ import os
 import math
 import json
 import time
+import zlib
+import base64
 import sqlite3
 import logging
+import threading
 from datetime import datetime, timezone, timedelta
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 
 try:
     from app.config import settings
@@ -23,6 +26,40 @@ except ImportError:
     _DB_URL = os.getenv("DATABASE_URL", "sqlite:///./macro_pulse.db")
 
 logger = logging.getLogger("macropulse.stock_compressed_store")
+
+try:
+    from app.db.historical_policy import compute_semantic_hash
+except ImportError:
+    try:
+        from backend.app.db.historical_policy import compute_semantic_hash
+    except ImportError:
+        compute_semantic_hash = None
+
+_POOL_LOCK = threading.Lock()
+_PG_POOLS: Dict[str, Any] = {}
+_L1_LOCK = threading.Lock()
+_L1_MACRO_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_L1_MACRO_HASHES: Dict[str, Tuple[float, str]] = {}
+_L1_SEC_META: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+
+
+def _encode_payload(obj: Any) -> str:
+    """Compact JSON + zlib + base64 wire encoding (~5-8x smaller over Neon)."""
+    raw_bytes = json.dumps(obj, separators=(",", ":"), default=str).encode("utf-8")
+    comp_bytes = zlib.compress(raw_bytes, level=6)
+    return "ZLIB:" + base64.b64encode(comp_bytes).decode("ascii")
+
+
+def _decode_payload(raw: str) -> Any:
+    """Transparently decodes both ZLIB:-compressed and legacy plain JSON strings."""
+    if isinstance(raw, str) and raw.startswith("ZLIB:"):
+        comp_bytes = base64.b64decode(raw[5:])
+        return json.loads(zlib.decompress(comp_bytes).decode("utf-8"))
+    return json.loads(raw)
+
+
+encode_compressed_json = _encode_payload
+decode_compressed_json = _decode_payload
 
 
 def _get_pg_dsn(url: str) -> str:
@@ -35,28 +72,71 @@ def _get_pg_dsn(url: str) -> str:
     return dsn
 
 
+def _get_pg_pool(dsn: str):
+    from psycopg2 import pool as pg_pool
+    with _POOL_LOCK:
+        p = _PG_POOLS.get(dsn)
+        if p is None or getattr(p, "closed", False):
+            p = pg_pool.ThreadedConnectionPool(minconn=1, maxconn=10, dsn=dsn)
+            _PG_POOLS[dsn] = p
+        return p
+
+
 class _ClosingContext:
-    """Context manager wrapper that commits/rollbacks and guarantees connection closure on exit."""
-    def __init__(self, conn):
+    """Context manager that returns pooled connections cleanly or closes direct ones."""
+    def __init__(self, conn, pool=None):
         self.conn = conn
+        self.pool = pool
+
     def __enter__(self):
         self.conn.__enter__()
         return self.conn
+
     def __exit__(self, exc_type, exc_val, exc_tb):
         try:
             return self.conn.__exit__(exc_type, exc_val, exc_tb)
         finally:
             try:
-                self.conn.close()
+                if self.pool is not None:
+                    self.pool.putconn(self.conn, close=bool(getattr(self.conn, "closed", 0)))
+                else:
+                    self.conn.close()
             except Exception:
-                pass
+                try:
+                    self.conn.close()
+                except Exception:
+                    pass
+
 
 def _pg_connect(*args, **kwargs):
     import psycopg2
-    return _ClosingContext(psycopg2.connect(*args, **kwargs))
+    dsn = args[0] if args else kwargs.get("dsn")
+    if dsn and len(args) <= 1 and not kwargs:
+        try:
+            pool = _get_pg_pool(dsn)
+            conn = pool.getconn()
+            if getattr(conn, "closed", 0):
+                pool.putconn(conn, close=True)
+                conn = pool.getconn()
+            else:
+                try:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT 1;")
+                    conn.rollback()
+                except Exception:
+                    try:
+                        pool.putconn(conn, close=True)
+                    except Exception:
+                        pass
+                    conn = pool.getconn()
+            return _ClosingContext(conn, pool=pool)
+        except Exception:
+            pass
+    return _ClosingContext(psycopg2.connect(*args, **kwargs), pool=None)
+
 
 def _sqlite_connect(*args, **kwargs):
-    return _ClosingContext(sqlite3.connect(*args, **kwargs))
+    return _ClosingContext(sqlite3.connect(*args, **kwargs), pool=None)
 
 
 
@@ -367,26 +447,37 @@ class StockCompressedStore:
 
     @classmethod
     def get_stock_payload(cls, ticker: str, max_age_days: int = 7) -> Optional[Dict[str, Any]]:
-        """Returns the pre-computed full dossier in <10ms."""
+        """Returns the pre-computed full dossier in <10ms without transferring duplicate legacy columns."""
         clean_t = ticker.strip().upper()
         db_url = cls.get_db_url()
 
         if "postgres" in db_url:
             try:
-                import psycopg2
                 dsn = _get_pg_dsn(db_url)
-                row = None
                 with _pg_connect(dsn) as conn:
                     with conn.cursor() as cursor:
                         cursor.execute("""
-                            SELECT header_strip_json, solvency_matrix_json, hedgeye_pods_json,
-                                   historical_12q_json, options_surface_json, forensic_dossier_json,
-                                   full_payload_json, is_earnings_season, updated_at, gics_industry
+                            SELECT full_payload_json, is_earnings_season, updated_at, gics_industry
                             FROM stock_payload_cache WHERE ticker = %s;
                         """, (clean_t,))
                         row = cursor.fetchone()
-                if row:
-                    return cls._format_payload(row, clean_t, max_age_days)
+                        if row:
+                            full_json, is_earn, updated_raw, ind = row
+                            if full_json:
+                                return cls._format_payload(
+                                    (None, None, None, None, None, None, full_json, is_earn, updated_raw, ind),
+                                    clean_t,
+                                    max_age_days,
+                                )
+                            cursor.execute("""
+                                SELECT header_strip_json, solvency_matrix_json, hedgeye_pods_json,
+                                       historical_12q_json, options_surface_json, forensic_dossier_json,
+                                       full_payload_json, is_earnings_season, updated_at, gics_industry
+                                FROM stock_payload_cache WHERE ticker = %s;
+                            """, (clean_t,))
+                            legacy_row = cursor.fetchone()
+                            if legacy_row:
+                                return cls._format_payload(legacy_row, clean_t, max_age_days)
             except Exception as e:
                 logger.debug(f"[StockCompressedStore] Postgres read error for {clean_t}: {e}")
         else:
@@ -397,14 +488,27 @@ class StockCompressedStore:
                 with _sqlite_connect(db_path) as conn:
                     cursor = conn.cursor()
                     cursor.execute("""
-                        SELECT header_strip_json, solvency_matrix_json, hedgeye_pods_json,
-                               historical_12q_json, options_surface_json, forensic_dossier_json,
-                               full_payload_json, is_earnings_season, updated_at, gics_industry
+                        SELECT full_payload_json, is_earnings_season, updated_at, gics_industry
                         FROM stock_payload_cache WHERE ticker = ?;
                     """, (clean_t,))
                     row = cursor.fetchone()
                     if row:
-                        return cls._format_payload(row, clean_t, max_age_days)
+                        full_json, is_earn, updated_raw, ind = row
+                        if full_json:
+                            return cls._format_payload(
+                                (None, None, None, None, None, None, full_json, is_earn, updated_raw, ind),
+                                clean_t,
+                                max_age_days,
+                            )
+                        cursor.execute("""
+                            SELECT header_strip_json, solvency_matrix_json, hedgeye_pods_json,
+                                   historical_12q_json, options_surface_json, forensic_dossier_json,
+                                   full_payload_json, is_earnings_season, updated_at, gics_industry
+                            FROM stock_payload_cache WHERE ticker = ?;
+                        """, (clean_t,))
+                        legacy_row = cursor.fetchone()
+                        if legacy_row:
+                            return cls._format_payload(legacy_row, clean_t, max_age_days)
             except Exception as e:
                 logger.debug(f"[StockCompressedStore] SQLite read error for {clean_t}: {e}")
         return None
@@ -417,18 +521,18 @@ class StockCompressedStore:
         payload: Dict[str, Any],
         is_earnings_season: bool = False,
     ):
-        """Stores the full analysis into the compressed cache."""
+        """Stores the full analysis into the compressed cache (eliminating 2x duplicate sub-column writes)."""
         clean_t = ticker.strip().upper()
         now_dt = datetime.now(timezone.utc)
         now_str = now_dt.isoformat()
 
-        h_json = json.dumps(payload.get("header_strip") or payload.get("header_metrics") or {})
-        s_json = json.dumps(payload.get("solvency_matrix") or {})
-        p_json = json.dumps(payload.get("hedgeye_3_pods") or payload.get("hedgeye_pods") or {})
-        hist_json = json.dumps(payload.get("historical_12q") or payload.get("financial_walk_12q") or [])
-        opt_json = json.dumps(payload.get("options_surface") or {})
-        dos_json = json.dumps(payload.get("forensic_dossier") or payload.get("groq_dossier") or {})
-        full_json = json.dumps(payload)
+        h_json = "{}"
+        s_json = "{}"
+        p_json = "{}"
+        hist_json = "[]"
+        opt_json = "{}"
+        dos_json = "{}"
+        full_json = _encode_payload(payload)
 
         db_url = cls.get_db_url()
         if "postgres" in db_url:
@@ -506,7 +610,7 @@ class StockCompressedStore:
         # If full payload json was saved, return full dictionary with metadata flags
         if full_json:
             try:
-                full_obj = json.loads(full_json)
+                full_obj = _decode_payload(full_json)
                 if isinstance(full_obj, dict):
                     full_obj["cache_hit"] = True
                     full_obj["is_stale"] = is_stale
@@ -763,13 +867,18 @@ class StockCompressedStore:
     # =========================================================================
     @classmethod
     def get_sec_metadata(cls, ticker: str) -> Optional[Dict[str, Any]]:
-        """Returns cached SEC entity name, 10-digit CIK, and SIC code/desc in 0ms."""
+        """Returns cached SEC entity name, 10-digit CIK, and SIC code/desc (L1 RAM -> DB)."""
         clean_t = ticker.strip().upper()
+        with _L1_LOCK:
+            hit = _L1_SEC_META.get(clean_t)
+            if hit and (time.time() - hit[0]) < 3600:
+                return dict(hit[1])
+
         db_url = cls.get_db_url()
+        res_meta: Optional[Dict[str, Any]] = None
 
         if "postgres" in db_url:
             try:
-                import psycopg2
                 dsn = _get_pg_dsn(db_url)
                 with _pg_connect(dsn) as conn:
                     with conn.cursor() as cursor:
@@ -779,7 +888,7 @@ class StockCompressedStore:
                         """, (clean_t,))
                         row = cursor.fetchone()
                         if row:
-                            return {
+                            res_meta = {
                                 "cik10": row[0],
                                 "entity_name": row[1],
                                 "sic_code": row[2],
@@ -800,7 +909,7 @@ class StockCompressedStore:
                     """, (clean_t,))
                     row = cursor.fetchone()
                     if row:
-                        return {
+                        res_meta = {
                             "cik10": row[0],
                             "entity_name": row[1],
                             "sic_code": row[2],
@@ -810,6 +919,11 @@ class StockCompressedStore:
                         }
             except Exception as e:
                 logger.warning(f"[StockCompressedStore] SQLite SEC meta read error for {clean_t}: {e}")
+
+        if res_meta is not None:
+            with _L1_LOCK:
+                _L1_SEC_META[clean_t] = (time.time(), dict(res_meta))
+            return res_meta
 
         return None
 
@@ -824,10 +938,22 @@ class StockCompressedStore:
         gics_sector: str = "",
         gics_industry: str = "",
     ) -> None:
-        """Persists verified SEC EDGAR CIK and classification metadata."""
+        """Persists verified SEC EDGAR CIK and classification metadata and updates L1 RAM cache."""
         clean_t = ticker.strip().upper()
         if not cik10:
             return
+        with _L1_LOCK:
+            _L1_SEC_META[clean_t] = (
+                time.time(),
+                {
+                    "cik10": cik10,
+                    "entity_name": entity_name,
+                    "sic_code": sic_code,
+                    "sic_description": sic_description,
+                    "gics_sector": gics_sector,
+                    "gics_industry": gics_industry,
+                },
+            )
         now_epoch = int(time.time())
         db_url = cls.get_db_url()
 
@@ -1016,27 +1142,65 @@ class StockCompressedStore:
     # OPT-6: Macro Liquidity & Multi-Horizon Allocation DB Cache (macro_liquidity_cache)
     # =========================================================================
     @classmethod
+    def _l1_get(cls, cache_key: str, max_age_seconds: int) -> Optional[Dict[str, Any]]:
+        with _L1_LOCK:
+            hit = _L1_MACRO_CACHE.get(cache_key)
+            if not hit:
+                return None
+            db_upd_ts, cached_obj = hit
+            age_sec = max(0.0, time.time() - db_upd_ts)
+            if age_sec < max_age_seconds:
+                out = dict(cached_obj)
+                out["_cache_hit"] = True
+                out["_cached_age_seconds"] = round(age_sec, 1)
+                return out
+        return None
+
+    @classmethod
+    def _l1_set(cls, cache_key: str, db_upd_ts: float, clean_obj: Dict[str, Any]) -> None:
+        with _L1_LOCK:
+            if len(_L1_MACRO_CACHE) >= 128 and cache_key not in _L1_MACRO_CACHE:
+                oldest_k = min(_L1_MACRO_CACHE.items(), key=lambda kv: kv[1][0])[0]
+                _L1_MACRO_CACHE.pop(oldest_k, None)
+            _L1_MACRO_CACHE[cache_key] = (db_upd_ts, clean_obj)
+
+    @classmethod
     def get_macro_liquidity_payload(cls, cache_key: str = "full_liquidity_allocation", max_age_seconds: int = 900) -> Optional[Dict[str, Any]]:
-        """Returns pre-computed synthesized macro liquidity & asset allocation payload in <10ms."""
+        """Returns pre-computed synthesized macro liquidity payload (L1 RAM -> ZLIB Neon/SQLite w/ SQL-side TTL)."""
+        l1_hit = cls._l1_get(cache_key, max_age_seconds)
+        if l1_hit is not None:
+            return l1_hit
+
         db_url = cls.get_db_url()
         now_dt = datetime.now(timezone.utc)
+        ttl_secs = max(0, int(max_age_seconds))
 
         if "postgres" in db_url:
             try:
-                import psycopg2
                 dsn = _get_pg_dsn(db_url)
                 with _pg_connect(dsn) as conn:
                     with conn.cursor() as cursor:
-                        cursor.execute("SELECT payload_json, updated_at FROM macro_liquidity_cache WHERE cache_key = %s;", (cache_key,))
+                        cursor.execute(
+                            """
+                            SELECT payload_json, updated_at
+                            FROM macro_liquidity_cache
+                            WHERE cache_key = %s
+                              AND updated_at >= NOW() - (%s * INTERVAL '1 second');
+                            """,
+                            (cache_key, ttl_secs),
+                        )
                         row = cursor.fetchone()
                         if row:
-                            payload_json, updated_at = row
-                            age_sec = (now_dt - updated_at).total_seconds()
-                            if age_sec < max_age_seconds:
-                                data = json.loads(payload_json)
-                                data["_cache_hit"] = True
-                                data["_cached_age_seconds"] = round(age_sec, 1)
-                                return data
+                            payload_raw, updated_at = row
+                            age_sec = max(0.0, (now_dt - updated_at).total_seconds())
+                            data = _decode_payload(payload_raw)
+                            if isinstance(data, dict):
+                                cls._l1_set(cache_key, updated_at.timestamp(), data)
+                                out = dict(data)
+                                out["_cache_hit"] = True
+                                out["_cached_age_seconds"] = round(age_sec, 1)
+                                return out
+                            return data
             except Exception as e:
                 logger.debug(f"[StockCompressedStore] Postgres macro liquidity cache read note: {e}")
         else:
@@ -1047,13 +1211,17 @@ class StockCompressedStore:
                     cursor.execute("SELECT payload_json, updated_at FROM macro_liquidity_cache WHERE cache_key = ?;", (cache_key,))
                     row = cursor.fetchone()
                     if row:
-                        payload_json, updated_at_str = row
+                        payload_raw, updated_at_str = row
                         upd_dt = datetime.fromisoformat(str(updated_at_str).replace("Z", "+00:00"))
-                        age_sec = (now_dt - upd_dt).total_seconds()
-                        if age_sec < max_age_seconds:
-                            data = json.loads(payload_json)
-                            data["_cache_hit"] = True
-                            data["_cached_age_seconds"] = round(age_sec, 1)
+                        age_sec = max(0.0, (now_dt - upd_dt).total_seconds())
+                        if age_sec < ttl_secs:
+                            data = _decode_payload(payload_raw)
+                            if isinstance(data, dict):
+                                cls._l1_set(cache_key, upd_dt.timestamp(), data)
+                                out = dict(data)
+                                out["_cache_hit"] = True
+                                out["_cached_age_seconds"] = round(age_sec, 1)
+                                return out
                             return data
             except Exception as e:
                 logger.debug(f"[StockCompressedStore] SQLite macro liquidity cache read note: {e}")
@@ -1062,15 +1230,30 @@ class StockCompressedStore:
 
     @classmethod
     def get_macro_liquidity_payloads_batch(cls, keys_max_age: Any) -> Dict[str, Dict[str, Any]]:
-        """Batch-fetches multiple macro_liquidity_cache keys in a single DB round-trip."""
+        """Batch-fetches multiple macro_liquidity_cache keys using L1 RAM first + SQL-side TTL filtering on Neon."""
         if not keys_max_age:
             return {}
         if not isinstance(keys_max_age, dict):
             keys_max_age = dict(keys_max_age)
+
+        out: Dict[str, Dict[str, Any]] = {}
+        missing_keys: List[str] = []
+        missing_ttls: List[int] = []
+
+        for k, ttl in keys_max_age.items():
+            ttl_i = max(0, int(ttl or 900))
+            hit = cls._l1_get(k, ttl_i)
+            if hit is not None:
+                out[k] = hit
+            else:
+                missing_keys.append(k)
+                missing_ttls.append(ttl_i)
+
+        if not missing_keys:
+            return out
+
         db_url = cls.get_db_url()
         now_dt = datetime.now(timezone.utc)
-        keys = list(keys_max_age.keys())
-        out: Dict[str, Dict[str, Any]] = {}
 
         if "postgres" in db_url:
             try:
@@ -1078,66 +1261,96 @@ class StockCompressedStore:
                 with _pg_connect(dsn) as conn:
                     with conn.cursor() as cursor:
                         cursor.execute(
-                            "SELECT cache_key, payload_json, updated_at FROM macro_liquidity_cache WHERE cache_key = ANY(%s);",
-                            (keys,),
+                            """
+                            SELECT m.cache_key, m.payload_json, m.updated_at
+                            FROM macro_liquidity_cache m
+                            JOIN (SELECT unnest(%s::text[]) AS k, unnest(%s::bigint[]) AS ttl) t
+                              ON m.cache_key = t.k
+                            WHERE m.updated_at >= NOW() - (t.ttl * INTERVAL '1 second');
+                            """,
+                            (missing_keys, missing_ttls),
                         )
-                        for k, payload_json, updated_at in cursor.fetchall():
-                            max_age = keys_max_age.get(k, 900)
-                            age_sec = (now_dt - updated_at).total_seconds()
-                            if age_sec < max_age:
-                                data = json.loads(payload_json)
-                                data["_cache_hit"] = True
-                                data["_cached_age_seconds"] = round(age_sec, 1)
+                        for k, payload_raw, updated_at in cursor.fetchall():
+                            age_sec = max(0.0, (now_dt - updated_at).total_seconds())
+                            data = _decode_payload(payload_raw)
+                            if isinstance(data, dict):
+                                cls._l1_set(k, updated_at.timestamp(), data)
+                                copy_d = dict(data)
+                                copy_d["_cache_hit"] = True
+                                copy_d["_cached_age_seconds"] = round(age_sec, 1)
+                                out[k] = copy_d
+                            else:
                                 out[k] = data
             except Exception as e:
                 logger.debug(f"[StockCompressedStore] Postgres batch cache read notice: {e}")
         else:
             db_path = db_url.replace("sqlite:///", "")
             try:
-                placeholders = ",".join("?" for _ in keys)
+                placeholders = ",".join("?" for _ in missing_keys)
                 with _sqlite_connect(db_path) as conn:
                     cursor = conn.cursor()
                     cursor.execute(
                         f"SELECT cache_key, payload_json, updated_at FROM macro_liquidity_cache WHERE cache_key IN ({placeholders});",
-                        tuple(keys),
+                        tuple(missing_keys),
                     )
-                    for k, payload_json, updated_at_str in cursor.fetchall():
+                    for k, payload_raw, updated_at_str in cursor.fetchall():
                         max_age = keys_max_age.get(k, 900)
                         upd_dt = datetime.fromisoformat(str(updated_at_str).replace("Z", "+00:00"))
-                        age_sec = (now_dt - upd_dt).total_seconds()
+                        age_sec = max(0.0, (now_dt - upd_dt).total_seconds())
                         if age_sec < max_age:
-                            data = json.loads(payload_json)
-                            data["_cache_hit"] = True
-                            data["_cached_age_seconds"] = round(age_sec, 1)
-                            out[k] = data
+                            data = _decode_payload(payload_raw)
+                            if isinstance(data, dict):
+                                cls._l1_set(k, upd_dt.timestamp(), data)
+                                copy_d = dict(data)
+                                copy_d["_cache_hit"] = True
+                                copy_d["_cached_age_seconds"] = round(age_sec, 1)
+                                out[k] = copy_d
+                            else:
+                                out[k] = data
             except Exception as e:
                 logger.debug(f"[StockCompressedStore] SQLite batch cache read notice: {e}")
 
         return out
 
     @classmethod
-    def save_macro_liquidity_payload(cls, cache_key: str, payload: Dict[str, Any]) -> None:
-        """Persists synthesized macro liquidity payload into database."""
+    def save_macro_liquidity_payload(
+        cls,
+        cache_key: str,
+        payload: Dict[str, Any],
+        skip_if_unchanged_within_sec: int = 1800,
+    ) -> None:
+        """Persists ZLIB-compressed macro liquidity payload into database and L1 RAM cache."""
         db_url = cls.get_db_url()
         now_dt = datetime.now(timezone.utc)
+        now_ts = now_dt.timestamp()
         now_iso = now_dt.isoformat()
         payload_copy = dict(payload)
         payload_copy.pop("_cache_hit", None)
         payload_copy.pop("_cached_age_seconds", None)
-        p_json = json.dumps(payload_copy)
+
+        sem_hash = compute_semantic_hash(payload_copy) if compute_semantic_hash else None
+        if skip_if_unchanged_within_sec > 0 and sem_hash:
+            with _L1_LOCK:
+                prev_entry = _L1_MACRO_HASHES.get(cache_key)
+            if prev_entry:
+                prev_ts, prev_hash = prev_entry
+                if prev_hash == sem_hash and (now_ts - prev_ts) < skip_if_unchanged_within_sec:
+                    cls._l1_set(cache_key, now_ts, payload_copy)
+                    logger.debug(
+                        f"[StockCompressedStore] Skipped identical DB write for {cache_key} "
+                        f"(unchanged within {skip_if_unchanged_within_sec}s)."
+                    )
+                    return
+
+        cls._l1_set(cache_key, now_ts, payload_copy)
+        p_json = _encode_payload(payload_copy)
 
         if "postgres" in db_url:
             try:
-                import psycopg2
                 dsn = _get_pg_dsn(db_url)
                 with _pg_connect(dsn) as conn:
                     with conn.cursor() as cursor:
                         cursor.execute("""
-                            CREATE TABLE IF NOT EXISTS macro_liquidity_cache (
-                                cache_key VARCHAR(64) PRIMARY KEY,
-                                payload_json TEXT NOT NULL,
-                                updated_at TIMESTAMP WITH TIME ZONE NOT NULL
-                            );
                             INSERT INTO macro_liquidity_cache (cache_key, payload_json, updated_at)
                             VALUES (%s, %s, %s)
                             ON CONFLICT (cache_key) DO UPDATE SET
@@ -1145,7 +1358,10 @@ class StockCompressedStore:
                                 updated_at = EXCLUDED.updated_at;
                         """, (cache_key, p_json, now_dt))
                         conn.commit()
-                        logger.info(f"[StockCompressedStore] Successfully saved macro liquidity snapshot ({cache_key}) into Postgres.")
+                        if sem_hash:
+                            with _L1_LOCK:
+                                _L1_MACRO_HASHES[cache_key] = (now_ts, sem_hash)
+                        logger.info(f"[StockCompressedStore] Saved ZLIB macro liquidity snapshot ({cache_key}, {len(p_json)/1024:.1f}KB) into Postgres.")
             except Exception as e:
                 logger.warning(f"[StockCompressedStore] Postgres macro liquidity write error: {e}")
         else:
@@ -1154,11 +1370,6 @@ class StockCompressedStore:
                 with _sqlite_connect(db_path) as conn:
                     cursor = conn.cursor()
                     cursor.execute("""
-                        CREATE TABLE IF NOT EXISTS macro_liquidity_cache (
-                            cache_key TEXT PRIMARY KEY,
-                            payload_json TEXT NOT NULL,
-                            updated_at TEXT NOT NULL
-                        );
                         INSERT INTO macro_liquidity_cache (cache_key, payload_json, updated_at)
                         VALUES (?, ?, ?)
                         ON CONFLICT (cache_key) DO UPDATE SET
@@ -1166,7 +1377,10 @@ class StockCompressedStore:
                             updated_at = excluded.updated_at;
                     """, (cache_key, p_json, now_iso))
                     conn.commit()
-                    logger.info(f"[StockCompressedStore] Successfully saved macro liquidity snapshot ({cache_key}) into SQLite.")
+                    if sem_hash:
+                        with _L1_LOCK:
+                            _L1_MACRO_HASHES[cache_key] = (now_ts, sem_hash)
+                    logger.info(f"[StockCompressedStore] Saved ZLIB macro liquidity snapshot ({cache_key}) into SQLite.")
             except Exception as e:
                 logger.warning(f"[StockCompressedStore] SQLite macro liquidity write error: {e}")
 

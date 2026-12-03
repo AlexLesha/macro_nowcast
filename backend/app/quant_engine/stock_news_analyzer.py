@@ -383,7 +383,7 @@ class StockHotNewsEngine:
         # Compute deterministic 2-week price metrics (High, Low, Net Move %, Range %, Volatility %)
         metrics = cls._compute_2w_price_metrics(days_context)
 
-        # Only invoke Groq if there are un-cached days
+        # Only invoke Groq for un-cached / live days (never re-synthesize immutable DB past days)
         un_cached_days = [d for d in days_context if not d.get("_db_cached")]
         groq_result = None
         if un_cached_days:
@@ -392,7 +392,7 @@ class StockHotNewsEngine:
                 entity_name=entity_name,
                 sector=sector,
                 industry=industry,
-                days_context=days_context,
+                days_context=un_cached_days,
                 metrics=metrics,
             )
 
@@ -413,9 +413,13 @@ class StockHotNewsEngine:
         payload["metrics"] = metrics
         payload["net_price_change_pct"] = metrics.get("net_price_change_pct", 0.0)
 
-        # Merge in any pre-cached DB days (and clean legacy price action sentences & cited figures)
-        for i, day_dict in enumerate(payload.get("days", [])):
-            d_date = day_dict.get("date")
+        # Merge pre-cached DB days with newly generated un-cached days in exact trading_days order
+        generated_by_date: Dict[str, Dict[str, Any]] = {
+            d.get("date"): d for d in payload.get("days", []) if d.get("date")
+        }
+        merged_days: List[Dict[str, Any]] = []
+        for day_ctx in days_context:
+            d_date = day_ctx.get("date")
             if d_date in cached_days_by_date:
                 cached_d = dict(cached_days_by_date[d_date])
                 raw_b = cached_d.get("bullet_points", [])
@@ -427,21 +431,24 @@ class StockHotNewsEngine:
                         and not re.match(r"^Key cited figures", str(b), re.I)
                     ]
                     cached_d["bullet_points"] = cleaned_b if cleaned_b else ["No events"]
-                payload["days"][i] = cached_d
-            else:
+                merged_days.append(cached_d)
+            elif d_date in generated_by_date:
+                day_dict = dict(generated_by_date[d_date])
                 raw_b = day_dict.get("bullet_points", [])
                 if isinstance(raw_b, list):
                     day_dict["bullet_points"] = [
                         b for b in raw_b
                         if not re.match(r"^Key cited figures", str(b), re.I)
                     ]
+                merged_days.append(day_dict)
+        payload["days"] = merged_days
 
-        # OPT-2: Persist newly synthesized days into database
+        # OPT-2: Persist ONLY newly synthesized completed sessions (skip already-cached immutable DB days)
         try:
             from app.db.stock_compressed_store import StockCompressedStore
             for day_item in payload.get("days", []):
-                # Only persist completed sessions (before today) into permanent DB
-                if day_item.get("date") and day_item.get("date") < today_dt.strftime("%Y-%m-%d"):
+                d_date = day_item.get("date")
+                if d_date and d_date not in cached_days_by_date and d_date < today_dt.strftime("%Y-%m-%d"):
                     StockCompressedStore.save_daily_news_day(clean_t, day_item)
         except Exception as e:
             logger.warning(f"[StockHotNewsEngine] Error persisting daily news to DB for {clean_t}: {e}")
@@ -692,7 +699,7 @@ CRITICAL FORMATTING INSTRUCTIONS:
                 raw_text = raw_text.split("```")[1].split("```")[0].strip()
 
             data = json.loads(raw_text)
-            if data.get("days") and len(data["days"]) >= 8:
+            if data.get("days") and len(data["days"]) >= len(days_context):
                 data["source"] = "GROQ_LLAMA_3_3_70B"
                 data["metrics"] = m
                 for d in data["days"]:

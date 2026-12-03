@@ -322,13 +322,18 @@ from app.quant_engine.macro_nowcast import (
 @api_router.get("/quant/growth-nowcast")
 def get_growth_nowcast(db: Session = Depends(get_db)):
     """Computes real and nominal GDP growth nowcasts, Kalecki-Levy impulse, and housing alert."""
-    # Query latest macro series from DB
-    records = db.query(MacroSeries).all()
+    cutoff = date.today() - timedelta(days=400)
+    records = (
+        db.query(MacroSeries.series_id, MacroSeries.yoy_roc, MacroSeries.value)
+        .filter(MacroSeries.date >= cutoff)
+        .order_by(MacroSeries.date.asc())
+        .all()
+    )
     series_map = {}
-    for r in records:
-        series_map[r.series_id] = r.yoy_roc if r.yoy_roc is not None else r.value
-        if r.series_id == "CES2023610001" and r.value is not None:
-            series_map["CES2023610001_VAL"] = r.value
+    for s_id, yoy_roc, val in records:
+        series_map[s_id] = yoy_roc if yoy_roc is not None else val
+        if s_id == "CES2023610001" and val is not None:
+            series_map["CES2023610001_VAL"] = val
 
     return compute_growth_nowcast(series_map)
 
@@ -336,8 +341,14 @@ def get_growth_nowcast(db: Session = Depends(get_db)):
 @api_router.get("/quant/inflation-nowcast")
 def get_inflation_nowcast(db: Session = Depends(get_db)):
     """Computes Headline CPI and Core PCE nowcasts via 3Fourteen 3 Vectors and Prometheus decomposition."""
-    records = db.query(MacroSeries).all()
-    series_map = {r.series_id: (r.yoy_roc if r.yoy_roc is not None else r.value) for r in records}
+    cutoff = date.today() - timedelta(days=400)
+    records = (
+        db.query(MacroSeries.series_id, MacroSeries.yoy_roc, MacroSeries.value)
+        .filter(MacroSeries.date >= cutoff)
+        .order_by(MacroSeries.date.asc())
+        .all()
+    )
+    series_map = {s_id: (yoy_roc if yoy_roc is not None else val) for s_id, yoy_roc, val in records}
     return compute_inflation_nowcast(series_map)
 
 
@@ -615,17 +626,29 @@ def get_current_regime(db: Session = Depends(get_db)):
         db.add(snapshot)
         db.commit()
     else:
-        # Keep stored snapshot synchronized with live US Quad and 42 Macro GRID regime
-        snapshot.us_monthly_quad = live_fields["us_monthly_quad"]
-        snapshot.us_quarterly_quad = live_fields["us_quarterly_quad"]
-        snapshot.quad_1_prob = live_fields["quad_1_prob"]
-        snapshot.quad_2_prob = live_fields["quad_2_prob"]
-        snapshot.quad_3_prob = live_fields["quad_3_prob"]
-        snapshot.quad_4_prob = live_fields["quad_4_prob"]
-        snapshot.grid_regime = live_fields["grid_regime"]
-        snapshot.grid_scores_json = live_fields["grid_scores_json"]
-        snapshot.kiss_weights_json = live_fields["kiss_weights_json"]
-        db.commit()
+        # Only commit to Neon when snapshot fields actually changed (zero write overhead on normal GETs)
+        changed = (
+            snapshot.us_monthly_quad != live_fields["us_monthly_quad"]
+            or snapshot.us_quarterly_quad != live_fields["us_quarterly_quad"]
+            or snapshot.quad_1_prob != live_fields["quad_1_prob"]
+            or snapshot.quad_2_prob != live_fields["quad_2_prob"]
+            or snapshot.quad_3_prob != live_fields["quad_3_prob"]
+            or snapshot.quad_4_prob != live_fields["quad_4_prob"]
+            or snapshot.grid_regime != live_fields["grid_regime"]
+            or snapshot.grid_scores_json != live_fields["grid_scores_json"]
+            or snapshot.kiss_weights_json != live_fields["kiss_weights_json"]
+        )
+        if changed:
+            snapshot.us_monthly_quad = live_fields["us_monthly_quad"]
+            snapshot.us_quarterly_quad = live_fields["us_quarterly_quad"]
+            snapshot.quad_1_prob = live_fields["quad_1_prob"]
+            snapshot.quad_2_prob = live_fields["quad_2_prob"]
+            snapshot.quad_3_prob = live_fields["quad_3_prob"]
+            snapshot.quad_4_prob = live_fields["quad_4_prob"]
+            snapshot.grid_regime = live_fields["grid_regime"]
+            snapshot.grid_scores_json = live_fields["grid_scores_json"]
+            snapshot.kiss_weights_json = live_fields["kiss_weights_json"]
+            db.commit()
 
     return snapshot.to_dict()
 
@@ -705,7 +728,15 @@ def get_quant_signals(ticker: str = "SPY", db: Session = Depends(get_db)):
     """Computes VAMS, Hedgeye Risk Ranges, 42-Market Grid, KISS & Dr. Mo portfolios, and Pod 1-2-3 / FCTE screens."""
     daily_rows = []
     try:
-        daily_rows = db.query(MarketDaily).filter_by(ticker=ticker).order_by(MarketDaily.date).all()
+        daily_rows = list(
+            reversed(
+                db.query(MarketDaily)
+                .filter_by(ticker=ticker)
+                .order_by(MarketDaily.date.desc())
+                .limit(520)
+                .all()
+            )
+        )
     except Exception as e:
         logger.debug(f"DB query MarketDaily fallback: {e}")
 
@@ -898,6 +929,31 @@ def get_refresh_diff(db: Session = Depends(get_db)):
         },
         new_deltas=deltas
     )
+
+
+@api_router.post("/v1/refresh/economy-history")
+@api_router.post("/refresh/economy-history")
+async def trigger_economy_historical_resync():
+    """
+    Triggers heavy full Economy historical data resync in background (FRED, Treasury,
+    OECD CLI, BIS CB rates, Labor/PMI, Global GRID, CFTC). Explicitly excludes Options Replay.
+    """
+    try:
+        from app.refresh_pipeline.economy_resync import economy_resync_orchestrator
+    except ImportError:
+        from backend.app.refresh_pipeline.economy_resync import economy_resync_orchestrator
+    return economy_resync_orchestrator.trigger()
+
+
+@api_router.get("/v1/refresh/economy-history/status")
+@api_router.get("/refresh/economy-history/status")
+async def get_economy_historical_resync_status():
+    """Returns live progress and summary for the Economy historical data resync job."""
+    try:
+        from app.refresh_pipeline.economy_resync import economy_resync_orchestrator
+    except ImportError:
+        from backend.app.refresh_pipeline.economy_resync import economy_resync_orchestrator
+    return economy_resync_orchestrator.get_status()
 
 
 @api_router.get("/v1/export-html")

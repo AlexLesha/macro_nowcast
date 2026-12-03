@@ -141,12 +141,6 @@ class GlobalMacroStateManager:
         force_refresh: bool = False,
     ) -> Dict[str, Any]:
         """Synthesizes live indicators into a single unified global state dictionary."""
-        db = None
-        try:
-            db = SessionLocal()
-        except Exception:
-            pass
-
         try:
             # 1. Growth & Inflation Nowcast
             growth = compute_growth_nowcast()
@@ -267,7 +261,7 @@ class GlobalMacroStateManager:
                     "fed_total_assets_bn": round(fed_assets_val, 1),
                     "global_liquidity_usd_tn": glob_liq.get("global_liquidity_usd_tn", 106.4),
                     "debt_to_liquidity_pct": round(debt_to_liq, 1),
-                    "global_liquidity_tap": liq_suite.get("global_liquidity_tap") or us_nl.get("global_liquidity_tap"),
+                    "global_liquidity_tap": liq_suite.get("global_liquidity_tap") or us_liq.get("global_liquidity_tap"),
                 },
                 "volatility_and_plumbing": {
                     "vix": round(vix_val, 2),

@@ -1,6 +1,6 @@
 import io
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import httpx
@@ -9,6 +9,19 @@ import pandas as pd
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.models.db_models import MacroSeries
+
+try:
+    from app.db.historical_policy import (
+        is_revisable_series,
+        should_update_existing_row,
+        values_materially_equal,
+    )
+except ImportError:
+    from backend.app.db.historical_policy import (
+        is_revisable_series,
+        should_update_existing_row,
+        values_materially_equal,
+    )
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -183,14 +196,31 @@ class FredClient:
             logger.error(f"Error persisting FRED records for {series_id}: {e}")
             return 0
 
-    def ingest_all_series(self, db: Session, series_list: Optional[List[str]] = None, limit_records: int = 120, force: bool = False) -> Dict[str, int]:
-        """Ingests configured FRED macro series with concurrent fetching and smart 12-hour DB freshness caching."""
+    def ingest_all_series(
+        self,
+        db: Session,
+        series_list: Optional[List[str]] = None,
+        limit_records: Optional[int] = 120,
+        force: bool = False,
+        full_historical_resync: bool = False,
+    ) -> Dict[str, int]:
+        """
+        Ingests configured FRED macro series with concurrent fetching and smart 12-hour DB freshness caching.
+
+        Revision Policy (when full_historical_resync=False):
+        - Non-revisable series (yields, FX, spreads, oil, policy rates): past dates already in DB are
+          treated as final/immutable and NEVER updated (append-only for new dates).
+        - Revisable series (GDP, CPI/PCE, JOLTS, payrolls, M2, IP): existing observations older than
+          90 days (3 months) are frozen during Global Refresh; only rows within 90 days are updated
+          if values materially changed.
+        """
         targets = series_list or settings.FRED_SERIES
         results = {}
+        effective_force = force or full_historical_resync
 
         # 1. Identify series that already have fresh records in DB (<12 hours old)
         stale_targets = list(targets)
-        if not force:
+        if not effective_force:
             try:
                 cutoff = datetime.now(timezone.utc) - timedelta(hours=12)
                 fresh_rows = (
@@ -225,6 +255,7 @@ class FredClient:
                     raw_dfs[s_id] = pd.DataFrame()
 
         # 3. Process and persist transformed series into DB
+        today_d = datetime.now(timezone.utc).date()
         for s_id in stale_targets:
             raw_df = raw_dfs.get(s_id, pd.DataFrame())
             if raw_df.empty:
@@ -232,12 +263,28 @@ class FredClient:
                 continue
             try:
                 transformed_df = self.compute_transformations(raw_df)
-                if limit_records:
+                if limit_records and not full_historical_resync:
                     transformed_df = transformed_df.tail(limit_records)
 
                 now = datetime.now(timezone.utc)
-                existing_records = {r.date: r for r in db.query(MacroSeries).filter_by(series_id=s_id).all()}
+                incoming_dates = [idx_d.date() for idx_d in transformed_df.index]
+                min_dt = min(incoming_dates) if incoming_dates else today_d
+
+                if full_historical_resync:
+                    existing_records = {
+                        r.date: r
+                        for r in db.query(MacroSeries).filter(MacroSeries.series_id == s_id).all()
+                    }
+                else:
+                    existing_records = {
+                        r.date: r
+                        for r in db.query(MacroSeries)
+                        .filter(MacroSeries.series_id == s_id, MacroSeries.date >= min_dt)
+                        .all()
+                    }
+
                 inserted_count = 0
+                revisable = is_revisable_series(s_id)
 
                 for idx_date, row in transformed_df.iterrows():
                     record_date = idx_date.date()
@@ -248,12 +295,28 @@ class FredClient:
 
                     db_item = existing_records.get(record_date)
                     if db_item:
+                        if not should_update_existing_row(
+                            s_id,
+                            record_date,
+                            today=today_d,
+                            full_historical_resync=full_historical_resync,
+                        ):
+                            # Either non-revisable (never update past release) or revisable > 3 months
+                            continue
+                        if (
+                            values_materially_equal(db_item.value, val)
+                            and values_materially_equal(db_item.yoy_roc, yoy)
+                            and values_materially_equal(db_item.mom_roc, mom)
+                            and values_materially_equal(db_item.z_score_3y, z_score)
+                        ):
+                            continue
                         db_item.value = val
                         db_item.yoy_roc = yoy
                         db_item.mom_roc = mom
                         db_item.z_score_3y = z_score
                         db_item.updated_at = now
                     else:
+                        # For non-full Global Refresh on revisable series, still insert any genuinely missing date
                         db_item = MacroSeries(
                             series_id=s_id,
                             source="FRED",
@@ -268,11 +331,15 @@ class FredClient:
                         existing_records[record_date] = db_item
                     inserted_count += 1
 
-                db.commit()
                 results[s_id] = inserted_count
             except Exception as e:
-                db.rollback()
-                logger.error(f"Error persisting {s_id}: {e}")
+                logger.error(f"Error staging {s_id}: {e}")
                 results[s_id] = 0
+
+        try:
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            logger.error(f"Error committing FRED batch: {e}")
 
         return results

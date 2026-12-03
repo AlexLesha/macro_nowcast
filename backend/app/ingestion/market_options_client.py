@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from typing import List, Dict, Any, Optional, Tuple
 import numpy as np
 import pandas as pd
@@ -8,6 +8,11 @@ import httpx
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.models.db_models import MarketDaily, OptionsMicrostructure
+
+try:
+    from app.db.historical_policy import values_materially_equal
+except ImportError:
+    from backend.app.db.historical_policy import values_materially_equal
 
 logger = logging.getLogger(__name__)
 
@@ -208,16 +213,40 @@ class MarketOptionsClient:
             analyzed = self.compute_market_analytics(ticker, df, asset_class=asset_class)
             recent = analyzed.tail(days_back)
 
-            # Pre-load existing records for this ticker in a single query (<5ms)
-            existing_items = {r.date: r for r in db.query(MarketDaily).filter_by(ticker=ticker).all()}
+            # Pre-load only dates within the incoming window (prevents multi-year full scan)
+            incoming_dates = [dt.date() for dt in recent.index]
+            min_dt = min(incoming_dates) if incoming_dates else date.today()
+            existing_items = {
+                r.date: r
+                for r in db.query(MarketDaily)
+                .filter(MarketDaily.ticker == ticker, MarketDaily.date >= min_dt)
+                .all()
+            }
 
+            today_utc = datetime.now(timezone.utc).date()
             for dt, row in recent.iterrows():
                 rec_date = dt.date()
                 close_val = float(row["close"]) if pd.notnull(row.get("close")) else None
                 if close_val is None:
                     continue
 
+                vol_val = float(row["volume"]) if pd.notnull(row.get("volume")) else None
+                vams_val = float(row["vams_score"]) if pd.notnull(row.get("vams_score")) else None
+                vams_st = str(row["vams_state"]) if pd.notnull(row.get("vams_state")) else "NEUTRAL"
+
                 item = existing_items.get(rec_date)
+                if item is not None:
+                    # Settled past market sessions (< today UTC) are non-revisable & never updated
+                    if rec_date < today_utc:
+                        continue
+                    if (
+                        values_materially_equal(item.close, close_val)
+                        and values_materially_equal(item.volume, vol_val)
+                        and values_materially_equal(item.vams_score, vams_val)
+                        and item.vams_state == vams_st
+                    ):
+                        continue
+
                 if not item:
                     item = MarketDaily(ticker=ticker, asset_class=asset_class, date=rec_date)
                     db.add(item)
@@ -227,11 +256,11 @@ class MarketOptionsClient:
                 item.high = float(row["high"]) if pd.notnull(row.get("high")) else None
                 item.low = float(row["low"]) if pd.notnull(row.get("low")) else None
                 item.close = close_val
-                item.volume = float(row["volume"]) if pd.notnull(row.get("volume")) else None
+                item.volume = vol_val
                 item.rv_21d = float(row["rv_21d"]) if pd.notnull(row.get("rv_21d")) else None
                 item.iv_30d = float(row["iv_30d"]) if pd.notnull(row.get("iv_30d")) else None
-                item.vams_score = float(row["vams_score"]) if pd.notnull(row.get("vams_score")) else None
-                item.vams_state = str(row["vams_state"]) if pd.notnull(row.get("vams_state")) else "NEUTRAL"
+                item.vams_score = vams_val
+                item.vams_state = vams_st
                 item.rr_trade_low = float(row["rr_trade_low"]) if pd.notnull(row.get("rr_trade_low")) else None
                 item.rr_trade_high = float(row["rr_trade_high"]) if pd.notnull(row.get("rr_trade_high")) else None
                 item.rr_trend_pivot = float(row["rr_trend_pivot"]) if pd.notnull(row.get("rr_trend_pivot")) else None
@@ -243,10 +272,6 @@ class MarketOptionsClient:
         try:
             db.commit()
             logger.info(f"Finished market ingestion: {total_ingested} records")
-            return total_ingested
-        except Exception as e:
-            db.rollback()
-            logger.error(f"Error persisting market daily records: {e}")
             return total_ingested
         except Exception as e:
             db.rollback()

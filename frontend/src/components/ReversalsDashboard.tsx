@@ -194,7 +194,7 @@ export function ReversalsDashboard({ isSubPage = false, initialData = null }: Re
     if (!initialData) {
       fetchScan(false);
     }
-    const handleGlobalRefresh = () => fetchScan(true);
+    const handleGlobalRefresh = () => fetchScan(false);
     window.addEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
     return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
   }, [initialData]);

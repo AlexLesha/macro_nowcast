@@ -286,7 +286,7 @@ export default function FortyTwoMacroSubPage() {
     fetch42Macro(false);
 
     const handleGlobalRefresh = () => {
-      fetch42Macro(true);
+      fetch42Macro(false);
     };
     window.addEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
     return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
@@ -416,7 +416,6 @@ export default function FortyTwoMacroSubPage() {
             <button
               onClick={() => {
                 fetch42Macro(true);
-                window.dispatchEvent(new CustomEvent("macro-nowcast-global-refresh"));
               }}
               disabled={isRefreshing}
               className="flex items-center gap-1.5 px-3 py-1 bg-cyan-950/80 border border-cyan-800 hover:border-cyan-600 text-cyan-300 rounded text-xs font-mono font-medium transition shadow-sm hover:shadow-cyan-950/50 disabled:opacity-50"

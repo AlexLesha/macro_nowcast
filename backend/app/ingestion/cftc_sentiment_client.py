@@ -15,6 +15,17 @@ import pandas as pd
 from sqlalchemy.orm import Session
 from app.models.db_models import MacroSeries, IntelligenceDelta
 
+try:
+    from app.db.historical_policy import (
+        should_update_existing_row,
+        values_materially_equal,
+    )
+except ImportError:
+    from backend.app.db.historical_policy import (
+        should_update_existing_row,
+        values_materially_equal,
+    )
+
 logger = logging.getLogger("macropulse.cftc_client")
 
 CFTC_CONTRACT_CODES = {
@@ -124,34 +135,83 @@ class CftcSentimentClient:
         list_res = inst.fetch_cot_summary()
         return {item["contract"]: item for item in list_res}
 
-    def ingest_cftc_sentiment(self, db: Session, benchmarks: Optional[List[Dict[str, Any]]] = None) -> int:
-        """Stores CFTC positioning indicators into MacroSeries & IntelligenceDelta."""
+    @staticmethod
+    def _parse_report_date(raw_date: Any, fallback: date) -> date:
+        if isinstance(raw_date, date) and not isinstance(raw_date, datetime):
+            return raw_date
+        if isinstance(raw_date, datetime):
+            return raw_date.date()
+        if isinstance(raw_date, str) and len(raw_date.strip()) >= 10:
+            try:
+                return datetime.strptime(raw_date.strip()[:10], "%Y-%m-%d").date()
+            except ValueError:
+                pass
+        return fallback
+
+    def ingest_cftc_sentiment(
+        self,
+        db: Session,
+        benchmarks: Optional[List[Dict[str, Any]]] = None,
+        full_historical_resync: bool = False,
+    ) -> int:
+        """Stores CFTC positioning indicators keyed by actual report_date into MacroSeries."""
         if benchmarks is None:
             benchmarks = self.fetch_cot_summary()
-        today = date.today()
+        if not benchmarks:
+            return 0
         now = datetime.now(timezone.utc)
+        today_d = now.date()
 
-        for item in benchmarks:
+        item_dates = [
+            self._parse_report_date(item.get("report_date"), today_d)
+            for item in benchmarks
+        ]
+        target_ids = [f"CFTC_COT_{item['ticker']}" for item in benchmarks]
+        unique_dates = list(set(item_dates))
+
+        existing_map = {
+            (r.series_id, r.date): r
+            for r in db.query(MacroSeries)
+            .filter(MacroSeries.series_id.in_(target_ids), MacroSeries.date.in_(unique_dates))
+            .all()
+        }
+
+        written = 0
+        for item, rec_date in zip(benchmarks, item_dates):
             series_id = f"CFTC_COT_{item['ticker']}"
-            existing = db.query(MacroSeries).filter_by(series_id=series_id, date=today).first()
+            val = float(item["net_position"])
+            z_val = round((item.get("percentile_52w", item.get("percentile_3y", 50.0)) - 50.0) / 25.0, 2)
+            existing = existing_map.get((series_id, rec_date))
             if not existing:
                 existing = MacroSeries(
                     series_id=series_id,
                     source="CFTC_COT",
-                    date=today,
-                    value=float(item["net_position"]),
-                    z_score_3y=round((item.get("percentile_52w", item.get("percentile_3y", 50.0)) - 50.0) / 25.0, 2),
+                    date=rec_date,
+                    value=val,
+                    z_score_3y=z_val,
                     updated_at=now,
                 )
                 db.add(existing)
+                existing_map[(series_id, rec_date)] = existing
+                written += 1
             else:
-                existing.value = float(item["net_position"])
-                existing.z_score_3y = round((item.get("percentile_52w", item.get("percentile_3y", 50.0)) - 50.0) / 25.0, 2)
+                if not should_update_existing_row(
+                    series_id,
+                    rec_date,
+                    today=today_d,
+                    full_historical_resync=full_historical_resync,
+                ):
+                    continue
+                if values_materially_equal(existing.value, val) and values_materially_equal(existing.z_score_3y, z_val):
+                    continue
+                existing.value = val
+                existing.z_score_3y = z_val
                 existing.updated_at = now
+                written += 1
 
         try:
             db.commit()
-            return len(benchmarks)
+            return written
         except Exception as e:
             db.rollback()
             logger.error(f"Error persisting CFTC COT records: {e}")

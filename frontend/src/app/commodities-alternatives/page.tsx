@@ -35,7 +35,7 @@ export default function CommoditiesAlternativesPage() {
     loadData(false);
 
     const handleGlobalRefresh = () => {
-      loadData(true);
+      loadData(false);
     };
     window.addEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
     return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
