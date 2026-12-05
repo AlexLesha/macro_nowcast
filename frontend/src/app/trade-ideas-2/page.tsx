@@ -45,6 +45,7 @@ function TradeIdeas2Content() {
   const [activeTab, setActiveTab] = useState<SectionTab>("short_horizon");
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
   const [tierFilter, setTierFilter] = useState<string>("ALL");
   const [assetFilter, setAssetFilter] = useState<string>("ALL");
   const [algoFilter, setAlgoFilter] = useState<string>("ALL");
@@ -61,21 +62,48 @@ function TradeIdeas2Content() {
     }
   }, [searchParams]);
 
-  const fetchDiscovery = (force = false) => {
-    setLoading(true);
-    fetch(getApiUrl(`/api/v1/trade-ideas-2?force=${force}`), {
-      cache: "no-store",
-    })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((json) => {
-        setData(json);
-      })
-      .catch((err) => {
-        console.warn("Trade Ideas 2 fetch notice:", err);
-      })
-      .finally(() => {
-        setLoading(false);
+  const fetchDiscovery = async (force = false, silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
+    try {
+      const res = await fetch(getApiUrl(`/api/v1/trade-ideas-2?force=${force}`), {
+        cache: "no-store",
       });
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const errText = await res.text();
+          if (errText) {
+            try {
+              const parsed = JSON.parse(errText);
+              detail = parsed?.detail || parsed?.message || errText;
+            } catch {
+              detail = errText;
+            }
+          }
+        } catch {
+          // Ignore body parse errors
+        }
+        throw new Error(
+          `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ""}${detail ? ` — ${detail}` : ""}`
+        );
+      }
+      const json = await res.json();
+      setData(json);
+      if (json?.status === "error" || (json?.last_build_error && json?.status !== "ok")) {
+        setError(String(json?.last_build_error || json?.message || "Trade Ideas 2 engine reported an error."));
+      } else {
+        setError(null);
+      }
+    } catch (err: any) {
+      const msg = err?.message ? String(err.message) : "Network error fetching Trade Ideas 2 API.";
+      setError(msg);
+    } finally {
+      if (!silent) {
+        setLoading(false);
+      }
+    }
   };
 
   useEffect(() => {
@@ -88,20 +116,33 @@ function TradeIdeas2Content() {
     return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
   }, []);
 
-  const macroContext = data?.macro_context || {
-    active_regime: "SYNCING",
-    hedgeye_monthly_quad: "Quad 2",
-    probability_risk_on_pct: 50.0,
-    net_liquidity_usd_bn: 0.0,
-    net_liquidity_4w_roc_bn: 0.0,
-    opex_cycle_phase: "Pre-OpEx Structural Pin",
-    dealer_gamma_regime: "POSITIVE_GAMMA",
-    term_structure: "CONTANGO",
-    move_index: 95.0,
-    accord_2_watch: false,
-    prometheus_fcti_z: 0.0,
-    prometheus_liquidity_state: "NEUTRAL",
-  };
+  const isBuilding = Boolean(data?.status === "building" || data?.refreshing);
+
+  useEffect(() => {
+    if (!isBuilding) return;
+    const timer = setInterval(() => {
+      fetchDiscovery(false, true);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [isBuilding]);
+
+  const macroContext = data?.macro_context || null;
+
+  const diagnosticFailures = useMemo(() => {
+    const entries: Array<{ name: string; error: string }> = [];
+    const diag = data?.scanner_diagnostics;
+    if (!diag || typeof diag !== "object") return entries;
+    for (const groupKey of ["feeds", "scanners"] as const) {
+      const group = diag[groupKey];
+      if (!group || typeof group !== "object") continue;
+      for (const [k, v] of Object.entries<any>(group)) {
+        if (v && typeof v === "object" && (v.status === "error" || v.error)) {
+          entries.push({ name: k, error: String(v.error || "Unknown feed error") });
+        }
+      }
+    }
+    return entries;
+  }, [data?.scanner_diagnostics]);
 
   const activeRawList: any[] = useMemo(() => {
     if (!data?.scanners) return [];
@@ -387,82 +428,144 @@ function TradeIdeas2Content() {
               ))}
 
               <button
-                onClick={() => fetchDiscovery(false)}
-                disabled={loading}
+                onClick={() => fetchDiscovery(true)}
+                disabled={loading || isBuilding}
                 className="px-3 py-2 rounded-lg border border-cyan-500/50 bg-cyan-950/40 text-cyan-300 hover:bg-cyan-900/50 transition disabled:opacity-50 flex items-center gap-1.5 font-bold"
-                title="Lightweight TTL-respecting incremental scan refresh"
+                title="Trigger non-blocking incremental discovery refresh"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-                <span>{loading ? "Scanning..." : "Refresh"}</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${loading || isBuilding ? "animate-spin" : ""}`} />
+                <span>{isBuilding ? "Building..." : loading ? "Scanning..." : "Refresh"}</span>
               </button>
             </div>
           </div>
 
           {/* PROJECT-GLOBAL MACRO REGIME RIBBON (+ PROMETHEUS FCTI) */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 pt-1">
-            <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
-              <div className="text-[10px] uppercase font-mono text-slate-400">
-                <MetricTip term="QUAD REGIME">Macro Regime</MetricTip>
+          {macroContext ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 pt-1">
+              <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
+                <div className="text-[10px] uppercase font-mono text-slate-400">
+                  <MetricTip term="QUAD REGIME">Macro Regime</MetricTip>
+                </div>
+                <div className="text-xs font-bold font-mono text-cyan-300 truncate">{macroContext.active_regime}</div>
+                <div className="text-[10px] text-slate-500">{macroContext.hedgeye_monthly_quad} &bull; {macroContext.probability_risk_on_pct}%</div>
               </div>
-              <div className="text-xs font-bold font-mono text-cyan-300 truncate">{macroContext.active_regime}</div>
-              <div className="text-[10px] text-slate-500">{macroContext.hedgeye_monthly_quad} &bull; {macroContext.probability_risk_on_pct}%</div>
-            </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
-              <div className="text-[10px] uppercase font-mono text-slate-400">
-                <MetricTip term="US NET LIQUIDITY">US Net Liquidity</MetricTip>
+              <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
+                <div className="text-[10px] uppercase font-mono text-slate-400">
+                  <MetricTip term="US NET LIQUIDITY">US Net Liquidity</MetricTip>
+                </div>
+                <div className="text-xs font-bold font-mono text-emerald-400 truncate">${macroContext.net_liquidity_usd_bn}B</div>
+                <div className={`text-[10px] font-mono ${Number(macroContext.net_liquidity_4w_roc_bn) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                  4W: {Number(macroContext.net_liquidity_4w_roc_bn) >= 0 ? "+" : ""}{macroContext.net_liquidity_4w_roc_bn}B
+                </div>
               </div>
-              <div className="text-xs font-bold font-mono text-emerald-400 truncate">${macroContext.net_liquidity_usd_bn}B</div>
-              <div className={`text-[10px] font-mono ${Number(macroContext.net_liquidity_4w_roc_bn) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                4W: {Number(macroContext.net_liquidity_4w_roc_bn) >= 0 ? "+" : ""}{macroContext.net_liquidity_4w_roc_bn}B
-              </div>
-            </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
-              <div className="text-[10px] uppercase font-mono text-slate-400">
-                <MetricTip term="FCTI">Prometheus FCTI</MetricTip>
+              <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
+                <div className="text-[10px] uppercase font-mono text-slate-400">
+                  <MetricTip term="FCTI">Prometheus FCTI</MetricTip>
+                </div>
+                <div className={`text-xs font-bold font-mono truncate ${macroContext.prometheus_liquidity_state === "TIGHTENING" ? "text-rose-400" : macroContext.prometheus_liquidity_state === "EASING" ? "text-emerald-400" : "text-amber-300"}`}>
+                  {Number(macroContext.prometheus_fcti_z ?? 0) >= 0 ? "+" : ""}{Number(macroContext.prometheus_fcti_z ?? 0).toFixed(2)}σ
+                </div>
+                <div className="text-[10px] text-slate-500 truncate">{macroContext.prometheus_liquidity_state}</div>
               </div>
-              <div className={`text-xs font-bold font-mono truncate ${macroContext.prometheus_liquidity_state === "TIGHTENING" ? "text-rose-400" : macroContext.prometheus_liquidity_state === "EASING" ? "text-emerald-400" : "text-amber-300"}`}>
-                {Number(macroContext.prometheus_fcti_z ?? 0) >= 0 ? "+" : ""}{Number(macroContext.prometheus_fcti_z ?? 0).toFixed(2)}σ
-              </div>
-              <div className="text-[10px] text-slate-500 truncate">{macroContext.prometheus_liquidity_state}</div>
-            </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
-              <div className="text-[10px] uppercase font-mono text-slate-400">
-                <MetricTip term="OPEX">OpEx Phase</MetricTip>
+              <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
+                <div className="text-[10px] uppercase font-mono text-slate-400">
+                  <MetricTip term="OPEX">OpEx Phase</MetricTip>
+                </div>
+                <div className="text-xs font-bold font-mono text-amber-300 truncate">{macroContext.opex_cycle_phase}</div>
+                <div className="text-[10px] text-slate-500 truncate">{macroContext.term_structure}</div>
               </div>
-              <div className="text-xs font-bold font-mono text-amber-300 truncate">{macroContext.opex_cycle_phase}</div>
-              <div className="text-[10px] text-slate-500 truncate">{macroContext.term_structure}</div>
-            </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
-              <div className="text-[10px] uppercase font-mono text-slate-400">
-                <MetricTip term="VGEX">Dealer GEX</MetricTip>
+              <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
+                <div className="text-[10px] uppercase font-mono text-slate-400">
+                  <MetricTip term="VGEX">Dealer GEX</MetricTip>
+                </div>
+                <div className="text-xs font-bold font-mono text-purple-300 truncate">{String(macroContext.dealer_gamma_regime).split("_")[0]} GEX</div>
+                <div className="text-[10px] text-slate-500">Microstructure</div>
               </div>
-              <div className="text-xs font-bold font-mono text-purple-300 truncate">{String(macroContext.dealer_gamma_regime).split("_")[0]} GEX</div>
-              <div className="text-[10px] text-slate-500">Microstructure</div>
-            </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
-              <div className="text-[10px] uppercase font-mono text-slate-400">
-                <MetricTip term="MOVE INDEX">MOVE Index</MetricTip>
+              <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
+                <div className="text-[10px] uppercase font-mono text-slate-400">
+                  <MetricTip term="MOVE INDEX">MOVE Index</MetricTip>
+                </div>
+                <div className="text-xs font-bold font-mono text-blue-300">{macroContext.move_index}</div>
+                <div className="text-[10px] text-slate-500">Rates Vol</div>
               </div>
-              <div className="text-xs font-bold font-mono text-blue-300">{macroContext.move_index}</div>
-              <div className="text-[10px] text-slate-500">Rates Vol</div>
-            </div>
 
-            <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
-              <div className="text-[10px] uppercase font-mono text-slate-400">
-                <MetricTip term="ACCORD 2.0">Accord 2.0</MetricTip>
+              <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1">
+                <div className="text-[10px] uppercase font-mono text-slate-400">
+                  <MetricTip term="ACCORD 2.0">Accord 2.0</MetricTip>
+                </div>
+                <div className={`text-xs font-bold font-mono ${macroContext.accord_2_watch ? "text-amber-400" : "text-emerald-400"}`}>
+                  {macroContext.accord_2_watch ? "ACTIVE ALERT" : "MONITORING"}
+                </div>
+                <div className="text-[10px] text-slate-500">Fiscal Dominance</div>
               </div>
-              <div className={`text-xs font-bold font-mono ${macroContext.accord_2_watch ? "text-amber-400" : "text-emerald-400"}`}>
-                {macroContext.accord_2_watch ? "ACTIVE ALERT" : "MONITORING"}
-              </div>
-              <div className="text-[10px] text-slate-500">Fiscal Dominance</div>
             </div>
-          </div>
+          ) : loading && !error ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 pt-1">
+              {Array.from({ length: 7 }).map((_, idx) => (
+                <div key={idx} className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80 animate-pulse space-y-2">
+                  <div className="h-2.5 w-20 bg-slate-800 rounded" />
+                  <div className="h-3.5 w-24 bg-slate-700/80 rounded" />
+                  <div className="h-2.5 w-16 bg-slate-800 rounded" />
+                </div>
+              ))}
+            </div>
+          ) : null}
         </section>
+
+        {/* REAL API ERROR BANNER */}
+        {error && (
+          <section className="rounded-xl border border-rose-500/60 bg-rose-950/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-rose-100">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5 min-w-0">
+                <div className="font-bold text-rose-300 uppercase tracking-wider">Trade Ideas 2 API Error</div>
+                <div className="text-rose-100/90 break-words">{error}</div>
+              </div>
+            </div>
+            <button
+              onClick={() => fetchDiscovery(false)}
+              disabled={loading}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold transition disabled:opacity-50 shrink-0"
+            >
+              Retry
+            </button>
+          </section>
+        )}
+
+        {/* BACKGROUND BUILD / POLLING BANNER */}
+        {isBuilding && (
+          <section className="rounded-xl border border-cyan-500/50 bg-cyan-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-cyan-100">
+            <div className="flex items-center gap-2.5">
+              <RefreshCw className="w-4 h-4 text-cyan-400 animate-spin shrink-0" />
+              <span>
+                {data?.message || "Hydrating 8 autonomous discovery scanners in background (auto-polling every 5s)..."}
+              </span>
+            </div>
+            <span className="text-[11px] text-cyan-300/80 uppercase">Background Build Active</span>
+          </section>
+        )}
+
+        {/* PER-FEED / SCANNER ISOLATED DIAGNOSTICS */}
+        {diagnosticFailures.length > 0 && (
+          <section className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-2.5 text-[11px] font-mono text-amber-200 space-y-1">
+            <div className="font-bold text-amber-300 uppercase flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+              <span>Partial Feed Warnings ({diagnosticFailures.length}) &mdash; Healthy scanners remain active</span>
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-amber-200/85">
+              {diagnosticFailures.map((d) => (
+                <span key={d.name}>
+                  <strong className="text-amber-300">{d.name}:</strong> {d.error}
+                </span>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* INTERACTIVE FILTERS BAR */}
         <section className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-800 bg-[#111827]">
@@ -651,9 +754,11 @@ function TradeIdeas2Content() {
 
           {filteredList.length === 0 ? (
             <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-6 text-xs font-mono text-slate-400 text-center">
-              {loading
-                ? "Running multi-horizon discovery scanners across DB caches & SEC feeds..."
-                : "No setups currently clear all 2 Hard Gates under your active filters."}
+              {error
+                ? "Discovery payload failed to load. See the red error banner above and click Retry."
+                : loading || isBuilding
+                  ? "Building 8 autonomous discovery scanners in background (auto-polling every 5s)..."
+                  : "No setups currently clear all 2 Hard Gates under your active filters."}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

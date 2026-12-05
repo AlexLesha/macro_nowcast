@@ -340,14 +340,22 @@ def get_trade_ideas(force: bool = False):
 @app.get("/api/v1/trade-ideas-2")
 @app.get("/api/trade-ideas-2")
 async def get_trade_ideas_2(force: bool = False):
-    """Trade Ideas 2.0 Autonomous Multi-Horizon Discovery Engine (off-loop via asyncio.to_thread)."""
+    """Trade Ideas 2.0 Autonomous Multi-Horizon Discovery Engine (non-blocking cache + background build)."""
     import asyncio
     try:
         from app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
     except ImportError:
         from backend.app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
 
-    return await asyncio.to_thread(TradeIdeas2Engine.build_payload, force, force)
+    if not force:
+        cached = await asyncio.to_thread(TradeIdeas2Engine.get_cached_payload, False)
+        if cached is not None:
+            return cached
+
+    # Cold/empty cache miss or explicit force refresh: launch single-flight background build & return immediately
+    TradeIdeas2Engine.start_background_build(force_refresh=force)
+    stale = await asyncio.to_thread(TradeIdeas2Engine.get_cached_payload, True)
+    return await asyncio.to_thread(TradeIdeas2Engine.build_in_progress_response, stale)
 
 
 @app.get("/api/v1/trade-ideas/stat-arb")
