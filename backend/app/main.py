@@ -342,20 +342,29 @@ def get_trade_ideas(force: bool = False):
 async def get_trade_ideas_2(force: bool = False):
     """Trade Ideas 2.0 Autonomous Multi-Horizon Discovery Engine (non-blocking cache + background build)."""
     import asyncio
+    from fastapi.responses import JSONResponse
+
     try:
-        from app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
-    except ImportError:
-        from backend.app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
+        try:
+            from app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
+        except ImportError:
+            from backend.app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
 
-    if not force:
-        cached = await asyncio.to_thread(TradeIdeas2Engine.get_cached_payload, False)
-        if cached is not None:
-            return cached
+        if not force:
+            cached = await asyncio.to_thread(TradeIdeas2Engine.get_cached_payload, False)
+            if cached is not None:
+                return cached
 
-    # Cold/empty cache miss or explicit force refresh: launch single-flight background build & return immediately
-    TradeIdeas2Engine.start_background_build(force_refresh=force)
-    stale = await asyncio.to_thread(TradeIdeas2Engine.get_cached_payload, True)
-    return await asyncio.to_thread(TradeIdeas2Engine.build_in_progress_response, stale)
+        # Cold/empty cache miss or explicit force refresh: launch single-flight background build & return immediately
+        TradeIdeas2Engine.start_background_build(force_refresh=force)
+        stale = await asyncio.to_thread(TradeIdeas2Engine.get_cached_payload, True)
+        return await asyncio.to_thread(TradeIdeas2Engine.build_in_progress_response, stale)
+    except Exception as exc:
+        logger.error("[TradeIdeas2] Endpoint error: %s", exc, exc_info=True)
+        return JSONResponse(
+            status_code=500,
+            content={"status": "error", "detail": f"{type(exc).__name__}: {exc}"},
+        )
 
 
 @app.get("/api/v1/trade-ideas/stat-arb")

@@ -24,13 +24,16 @@ import math
 from typing import Dict, Any, List, Optional, Tuple
 import numpy as np
 import pandas as pd
-import lightgbm as lgb
-from sklearn.calibration import CalibratedClassifierCV
+
+try:
+    import lightgbm as lgb
+except Exception:
+    lgb = None
 
 logger = logging.getLogger("macropulse.meta_labeling")
 
 # Global singleton model cache
-_GLOBAL_LIGHTGBM_MODEL: Optional[lgb.LGBMClassifier] = None
+_GLOBAL_LIGHTGBM_MODEL: Optional[Any] = None
 
 
 class MetaLabelingEngine:
@@ -109,15 +112,38 @@ class MetaLabelingEngine:
 
         return pd.Series(labels, index=indices)
 
+    @staticmethod
+    def _logistic_meta_probability(
+        vams_score: float,
+        ibs: float,
+        rvol_20d: float,
+        residual_z_60d: float,
+        macro_regime_throttle: float,
+        rsi_14d: float,
+    ) -> float:
+        """Pure NumPy/math empirical logit fallback matching the synthetic LightGBM calibration surface."""
+        logit = (
+            0.8 * float(macro_regime_throttle)
+            + 0.6 * (1.2 if ibs < 0.25 else -0.4)
+            + 0.5 * (float(vams_score) / 1.5)
+            + 0.7 * (1.0 if residual_z_60d < -1.5 else 0.0)
+            + 0.4 * (0.8 if rvol_20d > 1.8 else -0.2)
+            + 0.3 * (0.6 if rsi_14d < 35.0 else -0.3)
+            - 0.5
+        )
+        return float(1.0 / (1.0 + math.exp(-max(-20.0, min(20.0, logit)))))
+
     @classmethod
-    def get_or_train_lightgbm_model(cls) -> lgb.LGBMClassifier:
+    def get_or_train_lightgbm_model(cls) -> Optional[Any]:
         """
         Retrieves or initializes a lightweight calibrated LightGBM classifier.
-        Trained on representative historical distribution of the 6 core quantitative features.
+        Returns None cleanly if `lightgbm` (or libgomp) is unavailable in the runtime environment.
         """
         global _GLOBAL_LIGHTGBM_MODEL
         if _GLOBAL_LIGHTGBM_MODEL is not None:
             return _GLOBAL_LIGHTGBM_MODEL
+        if lgb is None:
+            return None
 
         # Create calibrated training set based on empirical quantitative distribution
         np.random.seed(42)
@@ -212,14 +238,21 @@ class MetaLabelingEngine:
             "rsi_14d": float(rsi_14d),
         }])
 
-        # 3. Model Inference
+        # 3. Model Inference (LightGBM when installed, otherwise deterministic empirical logit fallback)
         model = cls.get_or_train_lightgbm_model()
-        try:
-            prob_arr = model.predict_proba(feat_df)[0]
-            prob_success = float(prob_arr[1])
-        except Exception as e:
-            logger.debug(f"[MetaLabeling] Model prediction error: {e}")
-            prob_success = 0.55
+        if model is not None:
+            try:
+                prob_arr = model.predict_proba(feat_df)[0]
+                prob_success = float(prob_arr[1])
+            except Exception as e:
+                logger.debug(f"[MetaLabeling] Model prediction error: {e}")
+                prob_success = cls._logistic_meta_probability(
+                    vams_score, ibs, rvol_20d, residual_z_60d, macro_regime_throttle, rsi_14d
+                )
+        else:
+            prob_success = cls._logistic_meta_probability(
+                vams_score, ibs, rvol_20d, residual_z_60d, macro_regime_throttle, rsi_14d
+            )
 
         # Factor in Macro Regime Kill Switch
         if macro_regime_throttle == 0.0:
