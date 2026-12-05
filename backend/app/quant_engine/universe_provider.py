@@ -531,6 +531,44 @@ _ISHARES_SMALL_MICRO_URLS = {
     "IWC": "https://www.ishares.com/us/products/239716/ishares-microcap-etf/1467271812596.ajax?fileType=csv&fileName=IWC_holdings&dataType=fund",
 }
 
+_FALLBACK_SMALL_MID_UNIVERSE: List[Dict[str, str]] = [
+    {"ticker": "AAOI", "name": "Applied Optoelectronics", "sector": "Information Technology", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "ACLS", "name": "Axcelis Technologies", "sector": "Information Technology", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "AEIS", "name": "Advanced Energy Industries", "sector": "Information Technology", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "ALRM", "name": "Alarm.com Holdings", "sector": "Information Technology", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "AMSC", "name": "American Superconductor", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "ANIP", "name": "ANI Pharmaceuticals", "sector": "Health Care", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "AROC", "name": "Archrock Inc.", "sector": "Energy", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "ATI", "name": "ATI Inc.", "sector": "Materials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "AVNT", "name": "Avient Corp.", "sector": "Materials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "AXTI", "name": "AXT Inc.", "sector": "Information Technology", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "BCPC", "name": "Balchem Corp.", "sector": "Materials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "BMI", "name": "Badger Meter Inc.", "sector": "Information Technology", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "BRBR", "name": "BellRing Brands", "sector": "Consumer Staples", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "BTSG", "name": "BrightSpring Health", "sector": "Health Care", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "CADE", "name": "Cadence Bank", "sector": "Financials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "CALM", "name": "Cal-Maine Foods", "sector": "Consumer Staples", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "CECO", "name": "CECO Environmental", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "CENX", "name": "Century Aluminum", "sector": "Materials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "CHX", "name": "ChampionX Corp.", "sector": "Energy", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "CORT", "name": "Corcept Therapeutics", "sector": "Health Care", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "CRS", "name": "Carpenter Technology", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "CSWI", "name": "CSW Industrials", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "DY", "name": "Dycom Industries", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "ESE", "name": "ESCO Technologies", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "FIX", "name": "Comfort Systems USA", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "FORM", "name": "FormFactor Inc.", "sector": "Information Technology", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "GFF", "name": "Griffon Corp.", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "HLIT", "name": "Harmonic Inc.", "sector": "Information Technology", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "KTOS", "name": "Kratos Defense & Security", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "MOD", "name": "Modine Manufacturing", "sector": "Consumer Discretionary", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "MTRN", "name": "Materion Corp.", "sector": "Materials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "MYRG", "name": "MYR Group Inc.", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "PLXS", "name": "Plexus Corp.", "sector": "Information Technology", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "POWL", "name": "Powell Industries", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+    {"ticker": "STRL", "name": "Sterling Infrastructure", "sector": "Industrials", "sector_etf": "IWM", "source_index": "R2000_CURATED"},
+]
+
 
 def _scrape_ishares_holdings_csv(etf: str, max_rows: int = 350) -> List[Dict[str, str]]:
     """Fetches free public iShares CSV holdings (IWM/IWC) cleanly with strict timeout."""
@@ -604,6 +642,8 @@ def _get_trade_ideas_2_universe(force_refresh: bool = False, force_network: bool
             if item["ticker"] not in seen_sm:
                 seen_sm.add(item["ticker"])
                 small_micro.append(item)
+        if not small_micro:
+            small_micro = list(_FALLBACK_SMALL_MID_UNIVERSE)
 
     base_eq = UniverseProvider.get_liquid_universe(force_refresh=False) if force_network else list(CORE_REPRESENTATIVE_UNIVERSE)
     payload = {

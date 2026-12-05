@@ -189,6 +189,14 @@ function TradeIdeas2Content() {
         </span>
       );
     }
+    if (alarm === "WATCH") {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 border border-slate-600 text-slate-300 text-[10px] font-mono font-semibold">
+          <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
+          PRE-SPLIT WATCH
+        </span>
+      );
+    }
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400 text-amber-300 text-[10px] font-mono font-bold animate-pulse">
         <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
@@ -228,13 +236,13 @@ function TradeIdeas2Content() {
                 </Link>
                 <span
                   className={`text-xs px-2 py-0.5 rounded font-mono font-bold border ${isShort
-                      ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
-                      : isTier1
-                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
-                        : "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
+                    ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
+                    : isTier1
+                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                      : "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
                     }`}
                 >
-                  {idea.outlier_score}/100 &bull; {idea.conviction_tier || (isTier1 ? "T1" : "T2")}
+                  {idea.outlier_score} &bull; {idea.conviction_tier || (isTier1 ? "T1" : "T2")}
                 </span>
                 {renderAlarmBadge(idea.flashing_alarm)}
               </div>
@@ -249,25 +257,38 @@ function TradeIdeas2Content() {
           </div>
 
           {/* Telemetry Strip */}
-          <div className="flex flex-wrap items-center gap-2 text-xs font-mono p-2 rounded bg-black/40 border border-slate-800/80">
-            <span className="text-white font-bold">
-              ${Number(idea.live_price ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </span>
-            <span className="text-slate-500">|</span>
-            <span className={isShort ? "text-rose-400 font-semibold" : "text-emerald-400 font-semibold"}>
-              Range: {idea.range_bar_pct}%
-            </span>
-            <span className="text-slate-500">|</span>
-            <span className="text-amber-300">
-              {idea.rsi_label || "14W RSI"}: {idea.rsi}
-            </span>
-            <span className="text-slate-500">|</span>
-            <span className="text-cyan-300">vs SPY: {idea.relative_vs_spy_percentile}th %ile</span>
-            <span className="text-slate-500">|</span>
-            <span className="text-slate-300">
-              <MetricTip term="RVOL">5d RVOL</MetricTip>: {idea.rvol_5d ?? 1.0}x
-            </span>
-          </div>
+          {idea.pre_trading || Number(idea.live_price ?? 0) <= 0 ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono p-2 rounded bg-black/40 border border-amber-500/30 text-amber-200">
+              <span className="px-1.5 py-0.5 rounded bg-amber-950/80 border border-amber-700/60 text-amber-300 font-bold text-[10px]">
+                Pre-Distribution Filing
+              </span>
+              <span className="text-slate-300">{idea.form || "Form 10-12B"}</span>
+              <span className="text-slate-500">|</span>
+              <span className="text-cyan-300">Filed: {idea.file_date || "Recent"}</span>
+              <span className="text-slate-500">|</span>
+              <span className="text-slate-400">Awaiting Regular-Way Trading</span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono p-2 rounded bg-black/40 border border-slate-800/80">
+              <span className="text-white font-bold">
+                ${Number(idea.live_price ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+              <span className="text-slate-500">|</span>
+              <span className={isShort ? "text-rose-400 font-semibold" : "text-emerald-400 font-semibold"}>
+                Range: {idea.range_bar_pct}%
+              </span>
+              <span className="text-slate-500">|</span>
+              <span className="text-amber-300">
+                {idea.rsi_label || "14W RSI"}: {idea.rsi}
+              </span>
+              <span className="text-slate-500">|</span>
+              <span className="text-cyan-300">vs SPY: {idea.relative_vs_spy_percentile}th %ile</span>
+              <span className="text-slate-500">|</span>
+              <span className="text-slate-300">
+                <MetricTip term="RVOL">5d RVOL</MetricTip>: {idea.rvol_5d ?? 1.0}x
+              </span>
+            </div>
+          )}
 
           {/* Probable Range */}
           {idea.prob_low && idea.prob_high && (
@@ -322,11 +343,11 @@ function TradeIdeas2Content() {
         {/* Footer Actionable & Stop */}
         <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
           <div className={`text-xs font-semibold flex items-start gap-1 ${isShort ? "text-rose-300" : "text-emerald-400"}`}>
-            <span>►:</span>
+            <span>► </span>
             <span className="text-slate-200">{idea.actionable_direction}</span>
           </div>
           <div className="text-xs font-mono text-rose-300/90 flex items-start gap-1">
-            <span>■:</span>
+            <span>■ </span>
             <span className="text-slate-300">{idea.invalidation_stop}</span>
           </div>
         </div>
@@ -413,12 +434,12 @@ function TradeIdeas2Content() {
                     setAssetFilter("ALL");
                   }}
                   className={`px-3 py-2 rounded-lg border font-semibold transition flex items-center gap-1.5 ${activeTab === tKey
-                      ? tKey === "spinoff_watchlist"
-                        ? "bg-amber-600/90 border-amber-400 text-white"
-                        : tKey === "supply_chain_bottlenecks"
-                          ? "bg-indigo-600 border-indigo-400 text-white"
-                          : "bg-blue-600 border-blue-400 text-white"
-                      : "bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800"
+                    ? tKey === "spinoff_watchlist"
+                      ? "bg-amber-600/90 border-amber-400 text-white"
+                      : tKey === "supply_chain_bottlenecks"
+                        ? "bg-indigo-600 border-indigo-400 text-white"
+                        : "bg-blue-600 border-blue-400 text-white"
+                    : "bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800"
                     }`}
                 >
                   <span>{TAB_LABELS[tKey]}</span>

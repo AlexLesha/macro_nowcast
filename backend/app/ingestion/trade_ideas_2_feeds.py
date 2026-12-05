@@ -348,7 +348,7 @@ def fetch_lazy_prices_10q_diffs(
 
     target_set: Set[str] = {t.strip().upper() for t in tickers if t}
     today = datetime.now(timezone.utc).date()
-    start_dt = (today - timedelta(days=120)).isoformat()
+    start_dt = (today - timedelta(days=180)).isoformat()
     new_processed = 0
 
     try:
@@ -357,7 +357,8 @@ def fetch_lazy_prices_10q_diffs(
                 r = client.get(
                     SEC_EFTS_URL,
                     params={
-                        "q": f'"{tk}" AND ("backlog" OR "supply constraint" OR "lead time" OR "pricing power")',
+                        "entityName": tk,
+                        "q": '"backlog" OR "supply constraint" OR "lead time" OR "pricing power"',
                         "forms": "10-Q",
                         "dateRange": "custom",
                         "startdt": start_dt,
@@ -369,6 +370,7 @@ def fetch_lazy_prices_10q_diffs(
                 hits = ((r.json() or {}).get("hits") or {}).get("hits") or []
                 if not hits:
                     continue
+                hits.sort(key=lambda h: str((h.get("_source") or {}).get("file_date") or ""), reverse=True)
                 top = hits[0]
                 src = top.get("_source") or {}
                 adsh = str(src.get("adsh") or top.get("_id") or "")

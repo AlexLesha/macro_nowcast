@@ -701,46 +701,8 @@ class TradeIdeas2Engine:
             return cls._IS_BUILDING
 
     @classmethod
-    def get_cached_payload(cls, allow_stale: bool = False) -> Optional[Dict[str, Any]]:
-        """
-        Reads cached Trade Ideas 2 master payload (L1 RAM -> ZLIB Postgres).
-        Rejects 0-idea empty snapshots unless `allow_stale=True` so a cold-cache
-        deadlock automatically self-heals on next request.
-        """
-        now = time.time()
-        with _MEM_LOCK:
-            if _MEM_CACHE["payload"] and (allow_stale or (now - _MEM_CACHE["timestamp"]) < _MEM_CACHE["ttl_sec"]):
-                mem_hit = _MEM_CACHE["payload"]
-                total_cnt = int(((mem_hit.get("counts") or {}).get("total")) or 0)
-                if allow_stale or total_cnt > 0:
-                    hit = dict(mem_hit)
-                    hit["_cache_tier"] = "memory"
-                    hit["refreshing"] = cls.is_building()
-                    return _sanitize_floats(hit)
-        try:
-            max_age = (30 * 86400) if allow_stale else (6 * 3600)
-            db_cached = StockCompressedStore.get_macro_liquidity_payload(
-                _TI2_MASTER_CACHE_KEY, max_age_seconds=max_age
-            )
-            if db_cached and db_cached.get("scanners"):
-                total_cnt = int(((db_cached.get("counts") or {}).get("total")) or 0)
-                if allow_stale or total_cnt > 0:
-                    if not allow_stale:
-                        with _MEM_LOCK:
-                            _MEM_CACHE["payload"] = db_cached
-                            _MEM_CACHE["timestamp"] = now
-                    hit = dict(db_cached)
-                    hit["_cache_tier"] = "database" if not allow_stale else "stale_database"
-                    hit["refreshing"] = cls.is_building()
-                    return _sanitize_floats(hit)
-        except Exception as e:
-            logger.debug(f"[TradeIdeas2] DB cache lookup notice: {e}")
-        return None
-
-    @classmethod
-    def build_in_progress_response(cls, stale_payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """Returns immediate <50ms HTTP 200 payload from RAM/DB only (never triggers synchronous network recompute)."""
-        macro_ctx: Optional[Dict[str, Any]] = None
+    def _load_fast_macro_context(cls) -> Optional[Dict[str, Any]]:
+        """Reads cached GlobalMacroStateManager from RAM/Postgres only (never triggers synchronous recompute)."""
         try:
             try:
                 from app.quant_engine.global_macro_state import (
@@ -760,8 +722,66 @@ class TradeIdeas2Engine:
                 )
             if isinstance(gms, dict) and "regime" in gms and "liquidity" in gms:
                 macro_ctx, _ = cls._build_macro_context(gms)
+                return macro_ctx
         except Exception:
-            macro_ctx = None
+            pass
+        return None
+
+    @staticmethod
+    def _has_feed_errors(payload: Dict[str, Any]) -> bool:
+        feeds = ((payload.get("scanner_diagnostics") or {}).get("feeds") or {})
+        if not isinstance(feeds, dict):
+            return False
+        return any(isinstance(v, dict) and v.get("status") == "error" for v in feeds.values())
+
+    @classmethod
+    def get_cached_payload(cls, allow_stale: bool = False) -> Optional[Dict[str, Any]]:
+        """
+        Reads cached Trade Ideas 2 master payload (L1 RAM -> ZLIB Postgres).
+        Rejects 0-idea empty snapshots or snapshots with failed critical feeds
+        (unless `allow_stale=True`) so transient failures self-heal on next request.
+        Always overlays the latest cached `GlobalMacroStateManager` context when present.
+        """
+        now = time.time()
+        with _MEM_LOCK:
+            if _MEM_CACHE["payload"] and (allow_stale or (now - _MEM_CACHE["timestamp"]) < _MEM_CACHE["ttl_sec"]):
+                mem_hit = _MEM_CACHE["payload"]
+                total_cnt = int(((mem_hit.get("counts") or {}).get("total")) or 0)
+                if allow_stale or (total_cnt > 0 and not cls._has_feed_errors(mem_hit)):
+                    hit = dict(mem_hit)
+                    live_mc = cls._load_fast_macro_context()
+                    if live_mc is not None:
+                        hit["macro_context"] = live_mc
+                    hit["_cache_tier"] = "memory"
+                    hit["refreshing"] = cls.is_building()
+                    return _sanitize_floats(hit)
+        try:
+            max_age = (30 * 86400) if allow_stale else (6 * 3600)
+            db_cached = StockCompressedStore.get_macro_liquidity_payload(
+                _TI2_MASTER_CACHE_KEY, max_age_seconds=max_age
+            )
+            if db_cached and db_cached.get("scanners"):
+                total_cnt = int(((db_cached.get("counts") or {}).get("total")) or 0)
+                if allow_stale or (total_cnt > 0 and not cls._has_feed_errors(db_cached)):
+                    if not allow_stale:
+                        with _MEM_LOCK:
+                            _MEM_CACHE["payload"] = db_cached
+                            _MEM_CACHE["timestamp"] = now
+                    hit = dict(db_cached)
+                    live_mc = cls._load_fast_macro_context()
+                    if live_mc is not None:
+                        hit["macro_context"] = live_mc
+                    hit["_cache_tier"] = "database" if not allow_stale else "stale_database"
+                    hit["refreshing"] = cls.is_building()
+                    return _sanitize_floats(hit)
+        except Exception as e:
+            logger.debug(f"[TradeIdeas2] DB cache lookup notice: {e}")
+        return None
+
+    @classmethod
+    def build_in_progress_response(cls, stale_payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Returns immediate <50ms HTTP 200 payload from RAM/DB only (never triggers synchronous network recompute)."""
+        macro_ctx = cls._load_fast_macro_context()
 
         if stale_payload and isinstance(stale_payload, dict):
             out = dict(stale_payload)
@@ -1147,13 +1167,13 @@ class TradeIdeas2Engine:
                 sma200 = s.rolling(min(len(s), 200)).mean()
                 sma200_slope_pct = abs((float(sma200.iloc[-1]) / max(1e-6, float(sma200.iloc[max(0, len(sma200) - 21)]))) - 1.0) * 100.0 if len(sma200.dropna()) >= 25 else 0.5
 
-                gate1 = ((-75.0 <= dd_from_hi <= -18.0) or (base_90.shape[0] >= 90 and base_width_pct <= 26.0)) and (rv_pct <= 45.0) and (sma200_slope_pct <= 3.5)
+                gate1 = ((-75.0 <= dd_from_hi <= -18.0) or (base_90.shape[0] >= 90 and base_width_pct <= 28.0)) and (rv_pct <= 55.0) and (sma200_slope_pct <= 5.0)
                 low_20 = float(s.tail(20).min())
                 low_60 = float(s.tail(60).min())
                 donchian_50 = float(s.iloc[-51:-1].max()) if len(s) >= 55 else float(s.iloc[:-1].max())
                 rvol_5d = (float(v_s.tail(5).mean()) / max(1.0, float(v_s.tail(50).mean()))) if len(v_s) >= 25 else 1.25
 
-                gate2 = (low_20 >= low_60 * 0.995) and (spot >= donchian_50 * 0.97) and (rvol_5d >= 1.10)
+                gate2 = (low_20 >= low_60 * 0.99) and (spot >= donchian_50 * 0.95) and (rvol_5d >= 1.05)
                 if not (gate1 and gate2):
                     continue
 
@@ -1249,6 +1269,7 @@ class TradeIdeas2Engine:
         # S3: Bubble Climax & Lopsided-Expansion Short Scanner (LPPL + Peak Margin)
         def _scan_s3() -> List[Dict[str, Any]]:
             out: List[Dict[str, Any]] = []
+            cands: List[Tuple[float, str, pd.Series, float, float, float]] = []
             for tk in scan_eq:
                 if tk not in closes_df.columns:
                     continue
@@ -1260,9 +1281,12 @@ class TradeIdeas2Engine:
                 ma20w = s.rolling(min(len(s), 100)).mean()
                 ma20w_std = s.rolling(min(len(s), 100)).std().replace(0.0, np.nan)
                 dep_z = ((spot - float(ma20w.iloc[-1])) / max(1e-6, float(ma20w_std.iloc[-1]))) if pd.notnull(ma20w_std.iloc[-1]) else 0.0
-                if not (ret_12m >= 60.0 or dep_z >= 2.0):
+                if not (ret_12m >= 55.0 or dep_z >= 1.85):
                     continue
+                cands.append((ret_12m + dep_z * 25.0, tk, s, spot, ret_12m, dep_z))
 
+            cands.sort(key=lambda x: x[0], reverse=True)
+            for _, tk, s, spot, ret_12m, dep_z in cands[:10]:
                 lppl = VPEngine.fit_lppl_window(np.log(s.tail(min(len(s), 150)).values.astype(np.float64)))
                 _, _, _, bear_macd_div = _weekly_macd_state(s)
                 climax_rev = bool(len(s) >= 5 and spot < float(s.tail(5).max()) * 0.96 and dep_z >= 1.75)
@@ -1530,13 +1554,56 @@ class TradeIdeas2Engine:
 
         def _scan_l3() -> List[Dict[str, Any]]:
             out: List[Dict[str, Any]] = []
+            dedup_spinoffs: Dict[str, Dict[str, Any]] = {}
             for sp in spinoffs:
-                tk = str(sp.get("ticker", "")).upper()
-                if not tk or tk not in closes_df.columns:
+                tk = str(sp.get("ticker", "")).upper().strip()
+                if not tk:
                     continue
-                s = closes_df[tk].dropna().astype(float)
+                prev = dedup_spinoffs.get(tk)
+                if prev is None or str(sp.get("file_date", "")) >= str(prev.get("file_date", "")):
+                    dedup_spinoffs[tk] = sp
+
+            for tk, sp in dedup_spinoffs.items():
+                has_form4 = tk in form4_by_tk
+                has_13d = tk in activists
+                s = closes_df[tk].dropna().astype(float) if tk in closes_df.columns else pd.Series(dtype=float)
+
                 if len(s) < 20:
+                    # Pre-distribution SEC Form 10 registrant (not yet trading regular-way) -> Stage WATCH card
+                    f_form = str(sp.get("form") or "10-12B")
+                    f_date = str(sp.get("file_date") or "Recent")
+                    sc_watch = 66.0 if (has_form4 or has_13d) else 58.0
+                    out.append({
+                        "ticker": f"${tk}",
+                        "raw_ticker": tk,
+                        "name": sp.get("company_name", tk),
+                        "asset_class": "Spin-Off Registration (Pre-Split)",
+                        "algorithm": "L3",
+                        "algorithm_label": "L3 • Spin-Off (WATCH)",
+                        "theme": "Spin-Off & Index Deletion",
+                        "order_tier": "2nd Order",
+                        "live_price": 0.0,
+                        "pre_trading": True,
+                        "outlier_score": sc_watch,
+                        "conviction_tier": "TIER2",
+                        "flashing_alarm": "WATCH",
+                        "spinoff_stage": "WATCH",
+                        "file_date": f_date,
+                        "form": f_form,
+                        "has_activist_13d": has_13d,
+                        "has_insider_form4": has_form4,
+                        "metric_tags": ["FORM 10", "VWAP", "13D/13G"],
+                        "plain_english_summary": (
+                            f"{tk} ({sp.get('company_name', tk)}) filed SEC {f_form} on {f_date} ({sp.get('source', 'SEC EDGAR')}). "
+                            f"Currently in Pre-Distribution `WATCH` status awaiting Day-1 regular-way separation and index-deletion supply exhaustion."
+                        ),
+                        "actionable_direction": "Track when-issued / Day-1 trading; wait for forced-selling volume decay & Anchored VWAP reclaim",
+                        "invalidation_stop": "Cancel watch if separation is withdrawn or Net Debt/EBITDA exceeds 3.5x",
+                        "meta_labeling": False,
+                        "is_short": False,
+                    })
                     continue
+
                 v_s = volumes_df[tk].dropna() if (not volumes_df.empty and tk in volumes_df.columns) else pd.Series(dtype=float)
 
                 sec_gates = _get_sec_fundamental_gates(tk, allow_fetch=False)
@@ -1555,8 +1622,6 @@ class TradeIdeas2Engine:
                     avwap = float(s.mean())
                 above_avwap = spot >= avwap
 
-                has_form4 = tk in form4_by_tk
-                has_13d = tk in activists
                 forced_selling_done = (40.0 <= float_turnover_pct <= 75.0 and vol_decay_ratio <= 0.70) or vol_decay_ratio <= 0.60
 
                 if has_form4 and above_avwap:
