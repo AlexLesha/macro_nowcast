@@ -227,25 +227,24 @@ function TradeIdeas2Content() {
                   <ExternalLink className="w-3.5 h-3.5 text-slate-500 hover:text-cyan-400" />
                 </Link>
                 <span
-                  className={`text-xs px-2 py-0.5 rounded font-mono font-bold border ${
-                    isShort
+                  className={`text-xs px-2 py-0.5 rounded font-mono font-bold border ${isShort
                       ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
                       : isTier1
                         ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
                         : "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
-                  }`}
+                    }`}
                 >
-                  {idea.outlier_score}/100 &bull; {idea.conviction_tier || (isTier1 ? "Tier 1" : "Tier 2")}
+                  {idea.outlier_score}/100 &bull; {idea.conviction_tier || (isTier1 ? "T1" : "T2")}
                 </span>
                 {renderAlarmBadge(idea.flashing_alarm)}
               </div>
-              <div className="text-xs text-slate-400 font-medium mt-0.5">{idea.name}</div>
             </div>
             <div className="text-right shrink-0 space-y-1">
               <span className="block px-2 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-cyan-300 border border-slate-700">
                 {idea.algorithm_label || idea.algorithm}
               </span>
               <span className="block text-[10px] font-mono text-slate-400">{idea.asset_class}</span>
+              <div className="text-xs text-slate-400 font-medium mt-0.5">{idea.name}</div>
             </div>
           </div>
 
@@ -323,11 +322,11 @@ function TradeIdeas2Content() {
         {/* Footer Actionable & Stop */}
         <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
           <div className={`text-xs font-semibold flex items-start gap-1 ${isShort ? "text-rose-300" : "text-emerald-400"}`}>
-            <span>► Actionable:</span>
+            <span>►:</span>
             <span className="text-slate-200">{idea.actionable_direction}</span>
           </div>
           <div className="text-xs font-mono text-rose-300/90 flex items-start gap-1">
-            <span>■ Stop / Invalidation:</span>
+            <span>■:</span>
             <span className="text-slate-300">{idea.invalidation_stop}</span>
           </div>
         </div>
@@ -413,15 +412,14 @@ function TradeIdeas2Content() {
                     setAlgoFilter("ALL");
                     setAssetFilter("ALL");
                   }}
-                  className={`px-3 py-2 rounded-lg border font-semibold transition flex items-center gap-1.5 ${
-                    activeTab === tKey
+                  className={`px-3 py-2 rounded-lg border font-semibold transition flex items-center gap-1.5 ${activeTab === tKey
                       ? tKey === "spinoff_watchlist"
                         ? "bg-amber-600/90 border-amber-400 text-white"
                         : tKey === "supply_chain_bottlenecks"
                           ? "bg-indigo-600 border-indigo-400 text-white"
                           : "bg-blue-600 border-blue-400 text-white"
                       : "bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800"
-                  }`}
+                    }`}
                 >
                   <span>{TAB_LABELS[tKey]}</span>
                 </button>
@@ -696,9 +694,8 @@ function TradeIdeas2Content() {
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-cyan-300">{fg.series_id}</span>
                     <span
-                      className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
-                        fg.is_tightening ? "bg-amber-950 text-amber-300 border border-amber-700" : "bg-slate-800 text-slate-300"
-                      }`}
+                      className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${fg.is_tightening ? "bg-amber-950 text-amber-300 border border-amber-700" : "bg-slate-800 text-slate-300"
+                        }`}
                     >
                       {fg.signal}
                     </span>
