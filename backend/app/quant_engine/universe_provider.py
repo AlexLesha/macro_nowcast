@@ -470,3 +470,160 @@ class UniverseProvider:
         blackout_set = cls.get_blackout_tickers()
         return clean_tk in blackout_set
 
+
+# ==============================================================================
+# Trade Ideas 2.0 Slow-Moving Universe (35 Country ETFs + 26 Commodities/FX + IWM/IWC)
+# ==============================================================================
+
+LIQUID_COUNTRY_OPTIONS_TIER: Set[str] = {
+    "EEM", "FXI", "KWEB", "EWZ", "EWJ", "EFA", "INDA", "EWY", "EWW",
+}
+
+COUNTRY_35_ETF_UNIVERSE: List[Dict[str, Any]] = [
+    {"ticker": "EWA", "country": "Australia", "iso3": "AUS", "commodity_export_proxies": ["COPX", "CPER", "GLD"], "is_commodity_exporter": True},
+    {"ticker": "EWC", "country": "Canada", "iso3": "CAN", "commodity_export_proxies": ["USO", "GLD", "CPER"], "is_commodity_exporter": True},
+    {"ticker": "EWZ", "country": "Brazil", "iso3": "BRA", "commodity_export_proxies": ["SOYB", "USO", "CPER"], "is_commodity_exporter": True},
+    {"ticker": "ECH", "country": "Chile", "iso3": "CHL", "commodity_export_proxies": ["CPER", "COPX"], "is_commodity_exporter": True},
+    {"ticker": "EPU", "country": "Peru", "iso3": "PER", "commodity_export_proxies": ["CPER", "GLD", "SLV"], "is_commodity_exporter": True},
+    {"ticker": "EWW", "country": "Mexico", "iso3": "MEX", "commodity_export_proxies": ["SLV", "USO"], "is_commodity_exporter": True},
+    {"ticker": "EZA", "country": "South Africa", "iso3": "ZAF", "commodity_export_proxies": ["GLD", "PPLT"], "is_commodity_exporter": True},
+    {"ticker": "ENOR", "country": "Norway", "iso3": "NOR", "commodity_export_proxies": ["USO", "UNG"], "is_commodity_exporter": True},
+    {"ticker": "KSA", "country": "Saudi Arabia", "iso3": "SAU", "commodity_export_proxies": ["USO"], "is_commodity_exporter": True},
+    {"ticker": "EIDO", "country": "Indonesia", "iso3": "IDN", "commodity_export_proxies": ["PDBC", "DBA"], "is_commodity_exporter": True},
+    {"ticker": "EWJ", "country": "Japan", "iso3": "JPN", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWG", "country": "Germany", "iso3": "DEU", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWU", "country": "United Kingdom", "iso3": "GBR", "commodity_export_proxies": ["USO"], "is_commodity_exporter": False},
+    {"ticker": "EWQ", "country": "France", "iso3": "FRA", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWL", "country": "Switzerland", "iso3": "CHE", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWI", "country": "Italy", "iso3": "ITA", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWP", "country": "Spain", "iso3": "ESP", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWN", "country": "Netherlands", "iso3": "NLD", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWD", "country": "Sweden", "iso3": "SWE", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EPOL", "country": "Poland", "iso3": "POL", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "FXI", "country": "China Large-Cap", "iso3": "CHN", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "KWEB", "country": "China Internet", "iso3": "CHN", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "MCHI", "country": "China Broad", "iso3": "CHN", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "INDA", "country": "India", "iso3": "IND", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWY", "country": "South Korea", "iso3": "KOR", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWT", "country": "Taiwan", "iso3": "TWN", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWH", "country": "Hong Kong", "iso3": "HKG", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWS", "country": "Singapore", "iso3": "SGP", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "THD", "country": "Thailand", "iso3": "THA", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EWM", "country": "Malaysia", "iso3": "MYS", "commodity_export_proxies": ["PDBC"], "is_commodity_exporter": True},
+    {"ticker": "TUR", "country": "Turkey", "iso3": "TUR", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "ARGT", "country": "Argentina", "iso3": "ARG", "commodity_export_proxies": ["SOYB", "COPX"], "is_commodity_exporter": True},
+    {"ticker": "GREK", "country": "Greece", "iso3": "GRC", "commodity_export_proxies": [], "is_commodity_exporter": False},
+    {"ticker": "EEM", "country": "Emerging Markets", "iso3": "EM", "commodity_export_proxies": ["PDBC", "CPER"], "is_commodity_exporter": True},
+    {"ticker": "EFA", "country": "Developed ex-US (EAFE)", "iso3": "EAFE", "commodity_export_proxies": [], "is_commodity_exporter": False},
+]
+
+for _c in COUNTRY_35_ETF_UNIVERSE:
+    _c["is_liquid_options_tier"] = _c["ticker"] in LIQUID_COUNTRY_OPTIONS_TIER
+
+COMMODITIES_FX_26_UNIVERSE: List[str] = [
+    "GLD", "SLV", "GDX", "SIL", "PPLT", "COPX", "CPER", "XME", "URA",
+    "USO", "UNG", "XOP", "OIH", "DBA", "CORN", "WEAT", "SOYB", "CANE",
+    "DBC", "PDBC", "UUP", "FXE", "FXY", "FXB", "FXA", "FXC",
+]
+
+_ISHARES_SMALL_MICRO_URLS = {
+    "IWM": "https://www.ishares.com/us/products/239710/ishares-russell-2000-etf/1467271812596.ajax?fileType=csv&fileName=IWM_holdings&dataType=fund",
+    "IWC": "https://www.ishares.com/us/products/239716/ishares-microcap-etf/1467271812596.ajax?fileType=csv&fileName=IWC_holdings&dataType=fund",
+}
+
+
+def _scrape_ishares_holdings_csv(etf: str, max_rows: int = 350) -> List[Dict[str, str]]:
+    """Fetches free public iShares CSV holdings (IWM/IWC) cleanly with strict timeout."""
+    url = _ISHARES_SMALL_MICRO_URLS.get(etf.upper())
+    if not url:
+        return []
+    out: List[Dict[str, str]] = []
+    try:
+        with httpx.Client(headers=HTTP_HEADERS, timeout=10.0, follow_redirects=True) as client:
+            r = client.get(url)
+            if r.status_code != 200 or not r.text:
+                return []
+            lines = r.text.splitlines()
+            hdr_idx = None
+            for i, ln in enumerate(lines[:30]):
+                if "Ticker" in ln and "Name" in ln and "Asset Class" in ln:
+                    hdr_idx = i
+                    break
+            if hdr_idx is None:
+                return []
+            df = pd.read_csv(io.StringIO("\n".join(lines[hdr_idx:])), on_bad_lines="skip")
+            for _, row in df.iterrows():
+                if str(row.get("Asset Class", "")).strip() != "Equity":
+                    continue
+                tk = str(row.get("Ticker", "")).strip().upper().replace(".", "-")
+                if not tk or len(tk) > 5 or not tk.replace("-", "").isalpha() or tk in ("USD", "CASH"):
+                    continue
+                sec = str(row.get("Sector", "Industrials")).strip()
+                out.append({
+                    "ticker": tk,
+                    "name": str(row.get("Name", tk)).strip()[:80],
+                    "sector": sec,
+                    "sector_etf": GICS_SECTOR_TO_ETF.get(sec, "IWM"),
+                    "source_index": etf.upper(),
+                })
+                if len(out) >= max_rows:
+                    break
+    except Exception as e:
+        logger.debug(f"[UniverseProvider] iShares {etf} CSV fetch notice: {e}")
+    return out
+
+
+def _get_trade_ideas_2_universe(force_refresh: bool = False, force_network: bool = True) -> Dict[str, Any]:
+    """
+    Monthly (30d DB TTL) Trade Ideas 2.0 discovery universe stored in DB (`trade_ideas_2_universe_v1`).
+    Never retained permanently in module-level RAM so production memory stays minimal.
+    """
+    cache_key = "trade_ideas_2_universe_v1"
+    try:
+        try:
+            from app.db.stock_compressed_store import StockCompressedStore
+        except ImportError:
+            from backend.app.db.stock_compressed_store import StockCompressedStore
+    except Exception:
+        StockCompressedStore = None  # type: ignore
+
+    if not force_refresh and StockCompressedStore is not None:
+        try:
+            cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=30 * 86400)
+            if cached and cached.get("countries_35") and cached.get("commodities_fx_26"):
+                return cached
+        except Exception:
+            pass
+
+    small_micro: List[Dict[str, str]] = []
+    if force_network:
+        iwm = _scrape_ishares_holdings_csv("IWM", max_rows=300)
+        iwc = _scrape_ishares_holdings_csv("IWC", max_rows=200)
+        seen_sm: Set[str] = set()
+        for item in iwm + iwc:
+            if item["ticker"] not in seen_sm:
+                seen_sm.add(item["ticker"])
+                small_micro.append(item)
+
+    base_eq = UniverseProvider.get_liquid_universe(force_refresh=False) if force_network else list(CORE_REPRESENTATIVE_UNIVERSE)
+    payload = {
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "equities": base_eq,
+        "small_microcaps": small_micro,
+        "countries_35": COUNTRY_35_ETF_UNIVERSE,
+        "commodities_fx_26": COMMODITIES_FX_26_UNIVERSE,
+    }
+    if StockCompressedStore is not None:
+        try:
+            StockCompressedStore.save_macro_liquidity_payload(cache_key, payload)
+        except Exception as e:
+            logger.debug(f"[UniverseProvider] trade_ideas_2_universe_v1 save notice: {e}")
+    return payload
+
+
+UniverseProvider.get_trade_ideas_2_universe = classmethod(
+    lambda cls, force_refresh=False, force_network=True: _get_trade_ideas_2_universe(
+        force_refresh=force_refresh, force_network=force_network
+    )
+)
+

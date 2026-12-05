@@ -92,6 +92,16 @@ class AdaptiveDataRefresher:
         except Exception as rep_err:
             logger.warning(f"[Refresher] Options Replay daily sync notice: {rep_err}")
 
+        # 1.6 Incremental Trade Ideas 2.0 TTL-respecting refresh
+        try:
+            try:
+                from app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
+            except ImportError:
+                from backend.app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
+            await asyncio.to_thread(TradeIdeas2Engine.build_payload, False, False)
+        except Exception as ti2_err:
+            logger.warning(f"[Refresher] Trade Ideas 2 incremental sync notice: {ti2_err}")
+
         # 2. Check for freshly filed earnings if in active season
         updates_count = 0
         if active_season:

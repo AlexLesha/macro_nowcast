@@ -882,6 +882,15 @@ class VPEngine:
     # ==========================================================================
     # 4. REAL-TIME LPPL BUBBLE & CRASH CLIMAX SCANNER (FILIMONOV-SORNETTE)
     # ==========================================================================
+    @classmethod
+    def fit_lppl_window(cls, log_prices: np.ndarray) -> Optional[Dict[str, Any]]:
+        """Public shared wrapper for Filimonov-Sornette LPPL bubble climax detection."""
+        res = cls._fit_lppl_window(log_prices)
+        if not res:
+            return None
+        clean = {k: v for k, v in res.items() if k != "fitted_prices"}
+        return clean
+
     @staticmethod
     def _fit_lppl_window(log_prices: np.ndarray) -> Optional[Dict[str, Any]]:
         n = len(log_prices)

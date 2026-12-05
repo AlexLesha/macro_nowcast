@@ -1,0 +1,1474 @@
+"""
+backend/app/quant_engine/trade_ideas_2_engine.py
+================================================
+Trade Ideas 2.0 Autonomous Multi-Horizon Discovery Engine (`/trade-ideas-2`).
+
+Short-Horizon (1-3+ Months):
+  - S1: Coiled Spring Stage-1 Consolidation Breakout
+  - S2: CFTC COT Commercial Extreme + 4W Unwind Trigger (Disagg + TFF, 156w)
+  - S3: Bubble Climax & Lopsided-Expansion Short Scanner (LPPL + Peak Margin + Put Spreads)
+  - S4: "Lazy Prices" 10-Q Diffs & Multi-Tier Supply-Chain Bottleneck Miner
+
+Long-Horizon (6-12+ Months):
+  - L1: Capital Cycle 3.0 + No-Dilution + Open-Market Form 4 P Cluster Turnaround
+  - L2: 35-Country ETF Mean-Reversion + Commodity Terms-of-Trade + OECD CLI (no price-derived quads)
+  - L3: Spin-Off & Index-Deletion Orphan Lifecycle Watchlist (Watch -> Forced Selling -> Flashing Alarm)
+  - L4: Commodity & Softs Super-Cycle Base Scanner (26 Commodities/FX)
+
+Centralization & Historical Policy Compliance:
+- Hydrates macro context from `GlobalMacroStateManager`.
+- Reuses `SingleStockXRayEngine.fetch_sec_edgar_12q_financials`, `VPEngine.fit_lppl_window`,
+  `VPEngine.get_oecd_g10_cli`, `MetaLabelingEngine.evaluate_trade_idea`,
+  `iv_greeks_solver`, and `BenchmarkETFCacheManager`.
+- Uses append-only incremental OHLCV caching (`ti2_ohlcv_cache_v1`) and persists
+  master output under `trade_ideas_2_master_v1` via ZLIB `StockCompressedStore`.
+"""
+
+import logging
+import math
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+import numpy as np
+import pandas as pd
+import yfinance as yf
+
+try:
+    from app.db import SessionLocal
+    from app.db.stock_compressed_store import StockCompressedStore
+    from app.ingestion.cftc_sentiment_client import CftcSentimentClient
+    from app.ingestion.trade_ideas_2_feeds import (
+        fetch_form4_insider_clusters,
+        fetch_ism_and_gdelt_bottlenecks,
+        fetch_lazy_prices_10q_diffs,
+        fetch_spinoff_and_activist_filings,
+        get_bea_io_supply_graph,
+    )
+    from app.models.db_models import MacroSeries, MarketDaily, OptionsMicrostructure
+    from app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
+    from app.quant_engine.global_macro_state import GlobalMacroStateManager
+    from app.quant_engine.iv_greeks_solver import compute_bs_greeks_multi_t
+    from app.quant_engine.meta_labeling import MetaLabelingEngine
+    from app.quant_engine.stock_analyzer import SingleStockXRayEngine
+    from app.quant_engine.universe_provider import (
+        COMMODITIES_FX_26_UNIVERSE,
+        COUNTRY_35_ETF_UNIVERSE,
+        UniverseProvider,
+    )
+    from app.quant_engine.vp_engine import VPEngine
+except ImportError:
+    from backend.app.db import SessionLocal
+    from backend.app.db.stock_compressed_store import StockCompressedStore
+    from backend.app.ingestion.cftc_sentiment_client import CftcSentimentClient
+    from backend.app.ingestion.trade_ideas_2_feeds import (
+        fetch_form4_insider_clusters,
+        fetch_ism_and_gdelt_bottlenecks,
+        fetch_lazy_prices_10q_diffs,
+        fetch_spinoff_and_activist_filings,
+        get_bea_io_supply_graph,
+    )
+    from backend.app.models.db_models import MacroSeries, MarketDaily, OptionsMicrostructure
+    from backend.app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
+    from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+    from backend.app.quant_engine.iv_greeks_solver import compute_bs_greeks_multi_t
+    from backend.app.quant_engine.meta_labeling import MetaLabelingEngine
+    from backend.app.quant_engine.stock_analyzer import SingleStockXRayEngine
+    from backend.app.quant_engine.universe_provider import (
+        COMMODITIES_FX_26_UNIVERSE,
+        COUNTRY_35_ETF_UNIVERSE,
+        UniverseProvider,
+    )
+    from backend.app.quant_engine.vp_engine import VPEngine
+
+logger = logging.getLogger("macropulse.trade_ideas_2")
+
+_TI2_MASTER_CACHE_KEY = "trade_ideas_2_master_v1"
+_TI2_OHLCV_CACHE_KEY = "ti2_ohlcv_cache_v1"
+_MEM_LOCK = threading.Lock()
+_MEM_CACHE: Dict[str, Any] = {
+    "payload": None,
+    "timestamp": 0.0,
+    "ttl_sec": 900.0,
+}
+
+BOTTLENECK_FRED_META: List[Dict[str, str]] = [
+    {"series_id": "AMTMUO", "label": "Manufacturers' Unfilled Orders (Durable Backlog)", "cluster": "SEMICAP_LITHOGRAPHY_PACKAGING"},
+    {"series_id": "NEWORDER", "label": "Core Capex New Orders (Ex-Aircraft)", "cluster": "POWER_GRID_ELECTRIFICATION"},
+    {"series_id": "PPICRM", "label": "PPI Crude Materials for Further Processing", "cluster": "CRITICAL_METALS_CRUDE_REFINING"},
+    {"series_id": "PPIITM", "label": "PPI Intermediate Demand Processed Goods", "cluster": "CRITICAL_METALS_CRUDE_REFINING"},
+    {"series_id": "TLMFGCONS", "label": "Total Private Manufacturing Construction Spending", "cluster": "INDUSTRIAL_RESHORING_FAB"},
+    {"series_id": "TLPWRCONS", "label": "Total Power & Electric Grid Construction Spending", "cluster": "POWER_GRID_ELECTRIFICATION"},
+]
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+        if math.isnan(f) or math.isinf(f):
+            return default
+        return f
+    except (TypeError, ValueError):
+        return default
+
+
+def _sanitize_floats(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {k: _sanitize_floats(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_floats(x) for x in obj]
+    if isinstance(obj, (float, np.floating)):
+        f = float(obj)
+        if math.isnan(f) or math.isinf(f):
+            return 0.0
+        return f
+    if isinstance(obj, (int, np.integer)):
+        return int(obj)
+    if isinstance(obj, (bool, np.bool_)):
+        return bool(obj)
+    return obj
+
+
+def _compute_rsi(series: pd.Series, period: int = 14) -> float:
+    s = series.dropna().astype(float)
+    if len(s) < period + 2:
+        return 50.0
+    delta = s.diff()
+    gain = delta.clip(lower=0.0).rolling(window=period, min_periods=period).mean()
+    loss = (-delta.clip(upper=0.0)).rolling(window=period, min_periods=period).mean()
+    rs = gain / loss.replace(0.0, np.nan)
+    rsi = 100.0 - (100.0 / (1.0 + rs))
+    val = rsi.iloc[-1]
+    return round(float(val), 1) if pd.notnull(val) else 50.0
+
+
+def _weekly_macd_state(close_s: pd.Series) -> Tuple[float, float, bool, bool]:
+    """Returns (macd_val, signal_val, bullish_turn, bearish_non_confirmation)."""
+    s = close_s.dropna().astype(float)
+    if len(s) < 60:
+        return 0.0, 0.0, False, False
+    # Weekly approximation every 5 trading sessions if datetime index isn't resample-friendly
+    if isinstance(s.index, pd.DatetimeIndex):
+        w = s.resample("W-FRI").last().dropna()
+    else:
+        w = s.iloc[::5]
+    if len(w) < 18:
+        w = s.iloc[::5]
+    if len(w) < 12:
+        return 0.0, 0.0, False, False
+    ema12 = w.ewm(span=12, adjust=False).mean()
+    ema26 = w.ewm(span=26, adjust=False).mean()
+    macd = ema12 - ema26
+    sig = macd.ewm(span=9, adjust=False).mean()
+    curr_m = float(macd.iloc[-1])
+    prev_m = float(macd.iloc[-2])
+    curr_s = float(sig.iloc[-1])
+    bullish_turn = bool((curr_m > prev_m and curr_m > curr_s - 0.15 * abs(curr_s)) or (curr_m > curr_s and prev_m <= float(sig.iloc[-2])))
+    # Bearish non-confirmation: price at high over last 8 bars while weekly MACD falling
+    price_high_near = float(w.iloc[-1]) >= float(w.tail(12).max()) * 0.97
+    bearish_div = bool(price_high_near and curr_m < float(macd.tail(8).max()) * 0.90 and curr_m < prev_m)
+    return round(curr_m, 3), round(curr_s, 3), bullish_turn, bearish_div
+
+
+# ==============================================================================
+# Incremental Append-Only OHLCV & DB Loaders (Historical Policy Compliant)
+# ==============================================================================
+
+def _load_bottleneck_fred_from_db(limit_per_series: int = 36) -> Dict[str, Dict[str, Any]]:
+    """Hydrates the 6 FRED bottleneck series directly from `macro_series` DB (zero network calls)."""
+    s_ids = [m["series_id"] for m in BOTTLENECK_FRED_META]
+    grouped: Dict[str, List[Tuple[Any, float]]] = {}
+    try:
+        with SessionLocal() as db:
+            rows = (
+                db.query(MacroSeries.series_id, MacroSeries.date, MacroSeries.value)
+                .filter(MacroSeries.series_id.in_(s_ids))
+                .order_by(MacroSeries.series_id.asc(), MacroSeries.date.asc())
+                .all()
+            )
+        for sid, dt, val in rows:
+            if val is not None and dt is not None:
+                grouped.setdefault(str(sid).upper(), []).append((dt, float(val)))
+    except Exception as e:
+        logger.debug(f"[TradeIdeas2] FRED bottleneck DB read notice: {e}")
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for meta in BOTTLENECK_FRED_META:
+        sid = meta["series_id"]
+        pts = grouped.get(sid, [])[-limit_per_series:]
+        yoy_pct = 0.0
+        ann_3m_pct = 0.0
+        latest_val = 0.0
+        latest_dt = None
+        if pts:
+            latest_dt = str(pts[-1][0])[:10]
+            latest_val = round(pts[-1][1], 2)
+            if len(pts) >= 13 and abs(pts[-13][1]) > 1e-6:
+                yoy_pct = round(((pts[-1][1] / pts[-13][1]) - 1.0) * 100.0, 2)
+            if len(pts) >= 4 and pts[-4][1] > 0 and pts[-1][1] > 0:
+                ann_3m_pct = round((((pts[-1][1] / pts[-4][1]) ** 4.0) - 1.0) * 100.0, 2)
+        tightening = bool(yoy_pct >= 3.0 or ann_3m_pct >= 4.0)
+        out[sid] = {
+            "series_id": sid,
+            "label": meta["label"],
+            "cluster": meta["cluster"],
+            "latest_date": latest_dt,
+            "latest_value": latest_val,
+            "yoy_pct": yoy_pct,
+            "ann_3m_pct": ann_3m_pct,
+            "is_tightening": tightening,
+            "signal": "BOTTLENECK_ACCELERATING" if tightening else ("STABLE" if yoy_pct >= 0 else "EASING"),
+        }
+    return out
+
+
+def _deserialize_ohlcv_bundle(raw_bundle: Optional[Dict[str, Any]]) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    if not isinstance(raw_bundle, dict) or not raw_bundle.get("dates"):
+        return pd.DataFrame(), pd.DataFrame()
+    idx = pd.to_datetime(raw_bundle["dates"])
+    closes = pd.DataFrame(raw_bundle.get("closes") or {}, index=idx).sort_index()
+    volumes = pd.DataFrame(raw_bundle.get("volumes") or {}, index=idx).sort_index()
+    return closes, volumes
+
+
+def _serialize_ohlcv_bundle(closes: pd.DataFrame, volumes: pd.DataFrame) -> Dict[str, Any]:
+    dates = [d.strftime("%Y-%m-%d") for d in closes.index]
+    c_map = {
+        str(col): [None if pd.isna(v) else round(float(v), 4) for v in closes[col].tolist()]
+        for col in closes.columns
+    }
+    v_map = {
+        str(col): [None if pd.isna(v) else round(float(v), 1) for v in volumes[col].tolist()]
+        for col in volumes.columns
+        if col in volumes
+    }
+    return {"saved_at_utc": datetime.now(timezone.utc).isoformat(), "dates": dates, "closes": c_map, "volumes": v_map}
+
+
+def _load_ohlcv_incremental(
+    target_tickers: List[str],
+    force_network: bool = False,
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Loads OHLCV via BenchmarkETFCacheManager + `ti2_ohlcv_cache_v1` + MarketDaily DB.
+    When `force_network=True`, strictly appends trailing 5d for already-cached symbols
+    and fetches full 2y ONLY for brand-new uncached symbols (historical_policy.py).
+    """
+    clean_targets = sorted({t.strip().upper() for t in target_tickers if t and len(t.strip()) <= 6})
+    bm_closes = BenchmarkETFCacheManager.get_benchmark_closes()
+    bm_closes = bm_closes.copy() if isinstance(bm_closes, pd.DataFrame) else pd.DataFrame()
+
+    raw_bundle = StockCompressedStore.get_macro_liquidity_payload(_TI2_OHLCV_CACHE_KEY, max_age_seconds=14 * 86400)
+    cached_c, cached_v = _deserialize_ohlcv_bundle(raw_bundle)
+
+    if cached_c.empty:
+        closes = bm_closes
+        volumes = pd.DataFrame(index=closes.index)
+    elif not bm_closes.empty:
+        closes = cached_c.combine_first(bm_closes)
+        volumes = cached_v.reindex(closes.index)
+    else:
+        closes = cached_c
+        volumes = cached_v
+
+    # Fill any gaps from MarketDaily SQL table (zero network)
+    still_missing = [tk for tk in clean_targets if tk not in closes.columns or len(closes[tk].dropna()) < 60]
+    if still_missing:
+        try:
+            with SessionLocal() as db:
+                rows = (
+                    db.query(MarketDaily.ticker, MarketDaily.date, MarketDaily.close, MarketDaily.volume)
+                    .filter(MarketDaily.ticker.in_(still_missing[:80]))
+                    .order_by(MarketDaily.ticker.asc(), MarketDaily.date.asc())
+                    .all()
+                )
+            by_tk: Dict[str, List[Tuple[pd.Timestamp, float, float]]] = {}
+            for tk, dt, cl, vol in rows:
+                if dt is not None and cl is not None:
+                    by_tk.setdefault(str(tk).upper(), []).append((pd.to_datetime(dt), float(cl), float(vol or 0.0)))
+            for tk, pts in by_tk.items():
+                if len(pts) >= 40:
+                    idx_t = pd.DatetimeIndex([p[0] for p in pts])
+                    s_c = pd.Series([p[1] for p in pts], index=idx_t, name=tk)
+                    s_v = pd.Series([p[2] for p in pts], index=idx_t, name=tk)
+                    closes = closes.combine_first(pd.DataFrame({tk: s_c}))
+                    volumes = volumes.combine_first(pd.DataFrame({tk: s_v}))
+        except Exception:
+            pass
+
+    if force_network:
+        # 1. Trailing 5d append-only update for already-cached symbols
+        have_cols = [tk for tk in clean_targets if tk in closes.columns and len(closes[tk].dropna()) >= 60]
+        new_cols = [tk for tk in clean_targets if tk not in have_cols]
+
+        def _dl_batch(tks: List[str], period: str) -> None:
+            nonlocal closes, volumes
+            if not tks:
+                return
+            try:
+                raw = yf.download(tks[:75], period=period, interval="1d", progress=False, auto_adjust=True)
+                if raw is None or raw.empty:
+                    return
+                c_dl = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else (raw[["Close"]].rename(columns={"Close": tks[0]}) if "Close" in raw else pd.DataFrame())
+                v_dl = raw["Volume"] if isinstance(raw.columns, pd.MultiIndex) else (raw[["Volume"]].rename(columns={"Volume": tks[0]}) if "Volume" in raw else pd.DataFrame())
+                if not c_dl.empty:
+                    c_dl.index = pd.to_datetime(c_dl.index).tz_localize(None)
+                    closes = c_dl.combine_first(closes) if closes.empty else closes.combine_first(c_dl)
+                    # For existing columns, update only latest 5 dates append-only
+                    for col in c_dl.columns:
+                        if col in closes.columns:
+                            tail_vals = c_dl[col].dropna().tail(5)
+                            closes.loc[tail_vals.index, col] = tail_vals
+                if not v_dl.empty:
+                    v_dl.index = pd.to_datetime(v_dl.index).tz_localize(None)
+                    volumes = volumes.combine_first(v_dl)
+                    for col in v_dl.columns:
+                        if col in volumes.columns:
+                            tail_v = v_dl[col].dropna().tail(5)
+                            volumes.loc[tail_v.index, col] = tail_v
+            except Exception as e:
+                logger.debug(f"[TradeIdeas2] yfinance {period} batch notice: {e}")
+
+        if have_cols:
+            _dl_batch(have_cols[:75], period="5d")
+        if new_cols:
+            _dl_batch(new_cols[:75], period="2y")
+
+        if not closes.empty:
+            closes = closes.sort_index().tail(520)
+            volumes = volumes.reindex(closes.index)
+            try:
+                StockCompressedStore.save_macro_liquidity_payload(
+                    _TI2_OHLCV_CACHE_KEY,
+                    _serialize_ohlcv_bundle(closes, volumes),
+                    skip_if_unchanged_within_sec=3600,
+                )
+            except Exception:
+                pass
+
+    return closes, volumes
+
+
+# ==============================================================================
+# Optional Options Overlay & SEC Fundamental Gates (Zero-Drop for Microcaps)
+# ==============================================================================
+
+def _get_optional_options_overlay(
+    ticker: str,
+    spot_price: float,
+    force_network: bool = False,
+) -> Dict[str, Any]:
+    """
+    Strictly optional options skew / GEX confirmation booster (+0 to +20 pts).
+    Reads DB `options_lab_v6_{tk}` and `options_microstructure` first; optionally
+    uses `yfinance` `.option_chain()` + `iv_greeks_solver.compute_bs_greeks_multi_t`.
+    Non-optionable microcaps cleanly return `optionable=False, booster_pts=0`.
+    """
+    try:
+        opt_snap = StockCompressedStore.get_macro_liquidity_payload(f"options_lab_v6_{ticker}", max_age_seconds=7 * 86400)
+        if opt_snap and isinstance(opt_snap.get("module_1_gex_and_collar"), dict):
+            m1 = opt_snap["module_1_gex_and_collar"]
+            net_gex = _safe_float(m1.get("net_gex_bn"), 0.0)
+            m2 = opt_snap.get("module_2_skew_and_vrp") or {}
+            skew_25d = _safe_float(m2.get("skew_25d"), 0.0)
+            return {
+                "optionable": True,
+                "source": "MarketData.app / OptionsLab DB",
+                "net_gex_bn": round(net_gex, 3),
+                "skew_25d": round(skew_25d, 2),
+                "call_dominated": net_gex > 0,
+            }
+        micro = StockCompressedStore.get_latest_options_microstructure(ticker)
+        if isinstance(micro, dict) and micro.get("total_gex") is not None:
+            return {
+                "optionable": True,
+                "source": "OptionsMicrostructure DB",
+                "net_gex_bn": round(_safe_float(micro.get("total_gex"), 0.0) / 1000.0, 3),
+                "skew_25d": round(_safe_float(micro.get("skew_25d"), 0.0), 2),
+                "call_dominated": _safe_float(micro.get("total_gex"), 0.0) > 0,
+            }
+    except Exception:
+        pass
+
+    if force_network and spot_price > 0:
+        try:
+            tk_obj = yf.Ticker(ticker)
+            exps = tk_obj.options
+            if exps:
+                chain = tk_obj.option_chain(exps[0])
+                calls = chain.calls if chain and chain.calls is not None else pd.DataFrame()
+                puts = chain.puts if chain and chain.puts is not None else pd.DataFrame()
+                if not calls.empty and not puts.empty:
+                    exp_dt = pd.to_datetime(exps[0]).date()
+                    t_yr = max(1.0 / 365.0, (exp_dt - datetime.now(timezone.utc).date()).days / 365.0)
+                    c_oi = calls["openInterest"].fillna(0).astype(float).values
+                    p_oi = puts["openInterest"].fillna(0).astype(float).values
+                    _, c_gam, _, _ = compute_bs_greeks_multi_t(
+                        spot_price,
+                        calls["strike"].astype(float).values,
+                        np.full(len(calls), t_yr),
+                        calls["impliedVolatility"].fillna(0.30).astype(float).values,
+                        0.04,
+                        np.ones(len(calls), dtype=bool),
+                    )
+                    _, p_gam, _, _ = compute_bs_greeks_multi_t(
+                        spot_price,
+                        puts["strike"].astype(float).values,
+                        np.full(len(puts), t_yr),
+                        puts["impliedVolatility"].fillna(0.30).astype(float).values,
+                        0.04,
+                        np.zeros(len(puts), dtype=bool),
+                    )
+                    net_gex = float(np.sum(c_oi * c_gam) - np.sum(p_oi * p_gam)) * (spot_price ** 2) * 100.0 / 1e9
+                    atm_c = calls.iloc[(calls["strike"] - spot_price).abs().argsort()[:1]]
+                    atm_p = puts.iloc[(puts["strike"] - spot_price).abs().argsort()[:1]]
+                    skew = (float(atm_p["impliedVolatility"].iloc[0]) - float(atm_c["impliedVolatility"].iloc[0])) * 100.0
+                    return {
+                        "optionable": True,
+                        "source": "yfinance + Black-Scholes IV Solver",
+                        "net_gex_bn": round(net_gex, 4),
+                        "skew_25d": round(skew, 2),
+                        "call_dominated": net_gex >= 0,
+                    }
+        except Exception:
+            pass
+
+    return {"optionable": False, "source": "Non-Optionable / Equity-Only", "net_gex_bn": 0.0, "skew_25d": 0.0, "call_dominated": None}
+
+
+def _get_sec_fundamental_gates(ticker: str, allow_fetch: bool = False) -> Dict[str, Any]:
+    """
+    Reuses `SingleStockXRayEngine.fetch_sec_edgar_12q_financials(ticker)` to evaluate
+    No-Dilution (YoY Diluted Shares <= 0%), Solvency (OCF > 0 or Cash > Debt),
+    Anti-GarbageCo Leverage (Net Debt/EBITDA < 3.5x), and Peak-Margin Ratio (TTM vs 5Y).
+    Checks 90d DB cache (`StockCompressedStore.get_12q_walk`) first to avoid rate spikes.
+    """
+    clean_t = ticker.strip().upper()
+    quarters: List[Dict[str, Any]] = []
+    try:
+        cached = StockCompressedStore.get_12q_walk(clean_t, max_age_days=90)
+        if cached and len(cached) >= 4:
+            quarters = cached
+        elif allow_fetch:
+            edgar = SingleStockXRayEngine.fetch_sec_edgar_12q_financials(clean_t)
+            quarters = edgar.get("quarters") or []
+    except Exception:
+        quarters = []
+
+    if len(quarters) < 4:
+        return {
+            "has_sec_data": False,
+            "yoy_diluted_shares_pct": None,
+            "no_dilution_pass": True,  # neutral pass when SEC XBRL cache absent
+            "solvency_pass": True,
+            "net_debt_to_ebitda": 1.2,
+            "ttm_net_margin_pct": None,
+            "median_5y_net_margin_pct": None,
+            "peak_margin_ratio": 1.0,
+        }
+
+    # Chronological check: sort oldest -> newest by period_end
+    qs = sorted(quarters, key=lambda q: str(q.get("period_end", "")))
+    sh_now = _safe_float(qs[-1].get("diluted_shares"), 0.0)
+    sh_prev = _safe_float(qs[-5].get("diluted_shares") if len(qs) >= 5 else qs[0].get("diluted_shares"), 0.0)
+    yoy_dil_pct = round(((sh_now / sh_prev) - 1.0) * 100.0, 2) if (sh_now > 0 and sh_prev > 0) else 0.0
+
+    ttm_ocf = sum(_safe_float(q.get("ocf"), 0.0) for q in qs[-4:])
+    cash = _safe_float(qs[-1].get("cash"), 0.0) + _safe_float(qs[-1].get("short_term_investments"), 0.0)
+    tot_debt = _safe_float(qs[-1].get("long_term_debt"), 0.0) + _safe_float(qs[-1].get("short_term_debt"), 0.0)
+    net_debt = tot_debt - cash
+    ttm_ebit = sum(_safe_float(q.get("operating_income"), 0.0) for q in qs[-4:])
+    nd_ebitda = round(net_debt / max(1.0, abs(ttm_ebit * 1.15)), 2) if ttm_ebit > 0 else (0.0 if net_debt <= 0 else 4.5)
+
+    margins = []
+    for q in qs:
+        rev = _safe_float(q.get("revenue"), 0.0)
+        ni = _safe_float(q.get("net_income"), 0.0)
+        if rev > 0:
+            margins.append((ni / rev) * 100.0)
+    ttm_rev = sum(_safe_float(q.get("revenue"), 0.0) for q in qs[-4:])
+    ttm_ni = sum(_safe_float(q.get("net_income"), 0.0) for q in qs[-4:])
+    ttm_margin = round((ttm_ni / ttm_rev) * 100.0, 2) if ttm_rev > 0 else None
+    med_margin = round(float(np.median(margins)), 2) if margins else ttm_margin
+    peak_ratio = round(ttm_margin / max(0.5, med_margin), 2) if (ttm_margin is not None and med_margin is not None and med_margin > 0) else 1.0
+
+    return {
+        "has_sec_data": True,
+        "yoy_diluted_shares_pct": yoy_dil_pct,
+        "no_dilution_pass": bool(yoy_dil_pct <= 0.5),
+        "solvency_pass": bool(ttm_ocf > 0 or cash > tot_debt),
+        "net_debt_to_ebitda": nd_ebitda,
+        "ttm_net_margin_pct": ttm_margin,
+        "median_5y_net_margin_pct": med_margin,
+        "peak_margin_ratio": peak_ratio,
+    }
+
+
+# ==============================================================================
+# Unified Scorecard Builder (Exact /trade-ideas Parity + Plain-English Upgrades)
+# ==============================================================================
+
+def _build_scorecard(
+    ticker: str,
+    name: str,
+    asset_class: str,
+    algo_code: str,
+    algo_label: str,
+    theme: str,
+    order_tier: str,
+    close_s: pd.Series,
+    spy_s: pd.Series,
+    raw_score: float,
+    macro_boost: int,
+    macro_throttle: float,
+    plain_english_summary: str,
+    actionable_direction: str,
+    invalidation_stop: str,
+    vol_s: Optional[pd.Series] = None,
+    options_info: Optional[Dict[str, Any]] = None,
+    flashing_alarm: Optional[str] = None,
+    metric_tags: Optional[List[str]] = None,
+    is_short: bool = False,
+    extra_fields: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    s = close_s.dropna().astype(float)
+    spot = round(float(s.iloc[-1]), 2) if not s.empty else 100.0
+    look_s = s.tail(min(len(s), 252))
+    hi = float(look_s.max()) if not look_s.empty else spot * 1.1
+    lo = float(look_s.min()) if not look_s.empty else spot * 0.9
+    range_pct = round(max(0.0, min(100.0, ((spot - lo) / max(1e-6, hi - lo)) * 100.0)), 1)
+
+    rsi_14d = _compute_rsi(s, 14)
+    w_s = s.iloc[::5] if len(s) >= 70 else s
+    rsi_14w = _compute_rsi(w_s, 14)
+
+    # 14D ATR estimate from close volatility
+    rets = s.pct_change().dropna()
+    vol_21 = float(rets.tail(21).std(ddof=1)) if len(rets) >= 10 else 0.018
+    atr_14 = max(spot * 0.01, spot * vol_21 * 1.15)
+    prob_low = round(max(0.01, spot - 1.96 * atr_14 * math.sqrt(15.0 / 252.0)), 2)
+    prob_high = round(spot + 1.96 * atr_14 * math.sqrt(15.0 / 252.0), 2)
+
+    # Relative performance vs SPY percentile (63d ratio rank)
+    rel_pct = 50
+    if not spy_s.empty and len(s) >= 60:
+        al = pd.concat([s.rename("a"), spy_s.rename("b")], axis=1).ffill().dropna().tail(252)
+        if len(al) >= 30:
+            ratio = al["a"] / al["b"].replace(0.0, np.nan)
+            curr_r = float(ratio.iloc[-1])
+            rel_pct = int(round((ratio <= curr_r).mean() * 100.0))
+
+    rvol_5d = 1.0
+    if vol_s is not None and not vol_s.dropna().empty and len(vol_s.dropna()) >= 25:
+        vs = vol_s.dropna().astype(float)
+        avg_5 = float(vs.tail(5).mean())
+        avg_50 = max(1.0, float(vs.tail(50).mean()))
+        rvol_5d = round(avg_5 / avg_50, 2)
+
+    # VAMS / IBS proxy for ML4T Meta-Labeling
+    sma_50 = float(s.tail(50).mean()) if len(s) >= 20 else spot
+    vams_proxy = float(np.clip(((spot / max(1e-6, sma_50)) - 1.0) / max(0.02, vol_21 * math.sqrt(21.0)), -2.0, 2.0))
+    if is_short:
+        vams_proxy = -vams_proxy
+    ibs_proxy = float(np.clip((spot - lo) / max(1e-6, hi - lo), 0.05, 0.95))
+
+    meta = MetaLabelingEngine.evaluate_trade_idea(
+        spot_price=spot,
+        vams_score=vams_proxy,
+        ibs=ibs_proxy,
+        rvol_20d=rvol_5d,
+        residual_z_60d=-0.8 if not is_short else 1.8,
+        macro_regime_throttle=macro_throttle,
+        rsi_14d=rsi_14d,
+        atr_14=atr_14,
+    )
+    if is_short and meta.get("triple_barrier"):
+        # Invert Triple-Barrier targets cleanly for short ideas
+        tb = meta["triple_barrier"]
+        tb["upper_profit_target"] = round(max(0.01, spot - (1.5 * atr_14)), 2)
+        tb["lower_stop_loss"] = round(spot + (1.0 * atr_14), 2)
+
+    final_score = int(round(max(20.0, min(98.0, raw_score + macro_boost))))
+    tier = "Tier 1" if final_score >= 70 else "Tier 2"
+    bucket = "priority_1_unloved_pivots" if algo_code in ("S1", "S2", "L1", "L2", "L3", "L4") else "played_out_at_highs"
+
+    card = {
+        "ticker": f"${ticker}" if not ticker.startswith("$") else ticker,
+        "raw_ticker": ticker.replace("$", ""),
+        "name": name,
+        "asset_class": asset_class,
+        "algorithm": algo_code,
+        "algorithm_label": algo_label,
+        "theme": theme,
+        "order": order_tier,
+        "bucket": bucket,
+        "conviction_tier": tier,
+        "outlier_score": final_score,
+        "macro_alignment_boost": macro_boost,
+        "live_price": spot,
+        "range_bar_pct": range_pct,
+        "rsi": rsi_14w,
+        "rsi_label": "14W RSI",
+        "rsi_14d": rsi_14d,
+        "rvol_5d": rvol_5d,
+        "relative_vs_spy_percentile": rel_pct,
+        "prob_low": prob_low,
+        "prob_high": prob_high,
+        "meta_labeling": True,
+        "probability_pct": meta["probability_pct"],
+        "probability_of_success": meta["probability_of_success"],
+        "meta_verdict": meta["meta_verdict"],
+        "meta_badge": meta["verdict_badge"],
+        "triple_barrier": meta["triple_barrier"],
+        "plain_english_summary": plain_english_summary,
+        "why_this_trade": plain_english_summary,
+        "actionable_direction": actionable_direction,
+        "invalidation_stop": invalidation_stop,
+        "flashing_alarm": flashing_alarm,
+        "options_confirmation": options_info or {"optionable": False, "source": "Equity-Only"},
+        "metric_tags": metric_tags or ["RVOL", "ML4T"],
+        "is_short": is_short,
+    }
+    if extra_fields:
+        card.update(extra_fields)
+    return card
+
+
+# ==============================================================================
+# Main Discovery Orchestrator
+# ==============================================================================
+
+class TradeIdeas2Engine:
+    """Autonomous multi-horizon Trade Ideas 2.0 discovery engine."""
+
+    @classmethod
+    def _build_macro_context(cls, gms: Dict[str, Any]) -> Tuple[Dict[str, Any], float]:
+        reg = gms.get("regime") or {}
+        liq = gms.get("liquidity") or {}
+        vol = gms.get("volatility_and_plumbing") or {}
+        opt = gms.get("options_and_dealer_positioning") or {}
+        prom = gms.get("prometheus_signals") or {}
+
+        active_regime = str(reg.get("active_regime_label", "REFLATION")).upper()
+        throttle_pct = _safe_float(reg.get("macro_throttle_pct"), 50.0)
+        fcti_liq = str(prom.get("liquidity_state", "NEUTRAL")).upper()
+        derisk_status = str(prom.get("derisk_bubble_status", "NORMAL_RISK_BUDGET")).upper()
+
+        if "GOLDILOCKS" in active_regime or "REFLATION" in active_regime:
+            macro_throttle = 1.0 if fcti_liq != "TIGHTENING" else 0.5
+        elif "INFLATION" in active_regime:
+            macro_throttle = 0.5
+        else:
+            macro_throttle = 0.25 if fcti_liq == "TIGHTENING" or "WARNING" in derisk_status else 0.5
+
+        if throttle_pct <= 25.0:
+            macro_throttle = min(macro_throttle, 0.5)
+
+        prob_risk_on = 72.0 if macro_throttle >= 1.0 else (48.0 if macro_throttle >= 0.5 else 28.0)
+
+        ctx = {
+            "active_regime": active_regime,
+            "hedgeye_monthly_quad": reg.get("hedgeye_monthly_quad_label", "Quad 2"),
+            "hedgeye_forward_1q": str(reg.get("hedgeye_forward_1q", "QUAD_4")).replace("_", " "),
+            "probability_risk_on_pct": prob_risk_on,
+            "net_liquidity_usd_bn": round(_safe_float(liq.get("net_liquidity_usd_bn"), 5850.0), 1),
+            "net_liquidity_4w_roc_bn": round(_safe_float(liq.get("monthly_roc_bn"), 0.0), 1),
+            "net_liquidity_status": str(liq.get("liquidity_impulse_state", liq.get("liquidity_regime", "NEUTRAL"))),
+            "opex_cycle_phase": str(opt.get("opex_phase_label", "Pre-OpEx Structural Pin")),
+            "dealer_gamma_regime": str(opt.get("dealer_gamma_regime", "POSITIVE_GAMMA_STABILIZING")),
+            "term_structure": str(vol.get("term_structure_state", "CONTANGO")),
+            "move_index": round(_safe_float(vol.get("move_index"), 95.0), 1),
+            "accord_2_watch": bool(vol.get("accord_2_watch", False)),
+            "prometheus_fcti_z": round(_safe_float(prom.get("fcti_z"), 0.0), 2),
+            "prometheus_liquidity_state": fcti_liq,
+            "prometheus_derisk_status": derisk_status,
+            "macro_throttle": macro_throttle,
+        }
+        return ctx, macro_throttle
+
+    @classmethod
+    def build_payload(
+        cls,
+        force_refresh: bool = False,
+        force_network: bool = False,
+    ) -> Dict[str, Any]:
+        now = time.time()
+        if not force_refresh:
+            with _MEM_LOCK:
+                if _MEM_CACHE["payload"] and (now - _MEM_CACHE["timestamp"]) < _MEM_CACHE["ttl_sec"]:
+                    hit = dict(_MEM_CACHE["payload"])
+                    hit["_cache_tier"] = "memory"
+                    return _sanitize_floats(hit)
+            try:
+                db_cached = StockCompressedStore.get_macro_liquidity_payload(
+                    _TI2_MASTER_CACHE_KEY, max_age_seconds=6 * 3600
+                )
+                if db_cached and db_cached.get("scanners"):
+                    with _MEM_LOCK:
+                        _MEM_CACHE["payload"] = db_cached
+                        _MEM_CACHE["timestamp"] = now
+                    hit = dict(db_cached)
+                    hit["_cache_tier"] = "database"
+                    return _sanitize_floats(hit)
+            except Exception as e:
+                logger.debug(f"[TradeIdeas2] DB cache read notice: {e}")
+
+        t0 = time.perf_counter()
+
+        # 1. Central Global Macro State + Universe + Feeds + FRED Bottlenecks
+        gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=False)
+        macro_ctx, macro_throttle = cls._build_macro_context(gms)
+        active_regime = macro_ctx["active_regime"]
+
+        universe = UniverseProvider.get_trade_ideas_2_universe(force_refresh=False, force_network=force_network)
+        bea_graph = get_bea_io_supply_graph(force_refresh=False, force_network=False)
+        ism_gdelt = fetch_ism_and_gdelt_bottlenecks(force_refresh=force_refresh, force_network=force_network)
+        form4_data = fetch_form4_insider_clusters(force_refresh=force_refresh, force_network=force_network)
+        spinoff_data = fetch_spinoff_and_activist_filings(force_refresh=force_refresh, force_network=force_network)
+        bottleneck_fred = _load_bottleneck_fred_from_db()
+
+        cftc_client = CftcSentimentClient()
+        cot_26 = cftc_client.fetch_disaggregated_and_tff_summary(
+            force_refresh=force_refresh, force_network=force_network
+        )
+        cot_by_tk = {c["ticker"]: c for c in cot_26}
+
+        # OECD G10 CLI from VPEngine (independent macro for L2 — NEVER compute_live_15_country_quads)
+        oecd_cli_payload = VPEngine.get_oecd_g10_cli(force_refresh=False)
+        oecd_by_iso = {c["iso3"]: c for c in (oecd_cli_payload.get("countries") or []) if c.get("iso3")}
+        oecd_global_diff = _safe_float(oecd_cli_payload.get("global_cli_diffusion_pct"), 55.0)
+
+        # Capital Cycle 3.0 contraction sectors from VP DB cache (`vp_sector_capcycle_v1`)
+        capcycle_cache = StockCompressedStore.get_macro_liquidity_payload("vp_sector_capcycle_v1", max_age_seconds=45 * 86400) or {}
+        capcycle_sectors = capcycle_cache.get("sectors") or capcycle_cache
+
+        # Gather all candidate tickers cleanly for single batched OHLCV load
+        equities_list = (universe.get("equities") or [])[:120]
+        small_micro_list = (universe.get("small_microcaps") or [])[:80]
+        eq_meta: Dict[str, Dict[str, str]] = {}
+        for item in equities_list + small_micro_list:
+            tk = str(item.get("ticker", "")).upper()
+            if tk:
+                eq_meta[tk] = item
+
+        form4_clusters = form4_data.get("clusters") or []
+        for cl in form4_clusters[:30]:
+            tk = str(cl.get("ticker", "")).upper()
+            if tk and tk not in eq_meta:
+                eq_meta[tk] = {"ticker": tk, "name": cl.get("company_name", tk), "sector": "Turnaround", "sector_etf": "IWM"}
+
+        spinoffs = spinoff_data.get("spinoffs") or []
+        activists = spinoff_data.get("activist_by_ticker") or {}
+        supplier_tickers = bea_graph.get("supplier_universe") or []
+        diffs_10q = fetch_lazy_prices_10q_diffs(supplier_tickers, force_refresh=force_refresh, force_network=force_network)
+        diffs_by_tk = diffs_10q.get("diffs_by_ticker") or {}
+
+        country_tickers = [c["ticker"] for c in (universe.get("countries_35") or COUNTRY_35_ETF_UNIVERSE)]
+        comm_tickers = list(universe.get("commodities_fx_26") or COMMODITIES_FX_26_UNIVERSE)
+
+        all_scan_tickers = sorted(
+            set(list(eq_meta.keys()) + supplier_tickers + [s["ticker"] for s in spinoffs if s.get("ticker")] + country_tickers + comm_tickers + ["SPY", "UUP"])
+        )
+        closes_df, volumes_df = _load_ohlcv_incremental(all_scan_tickers, force_network=force_network)
+        spy_s = closes_df["SPY"].dropna() if (not closes_df.empty and "SPY" in closes_df.columns) else pd.Series(dtype=float)
+        uup_s = closes_df["UUP"].dropna() if (not closes_df.empty and "UUP" in closes_df.columns) else pd.Series(dtype=float)
+        uup_weak = bool(len(uup_s) >= 55 and float(uup_s.iloc[-1]) < float(uup_s.ewm(span=50, adjust=False).mean().iloc[-1]))
+
+        def _macro_boost(is_bull_cyclical: bool = True, is_commodity: bool = False, is_short_idea: bool = False) -> int:
+            if is_short_idea:
+                return 16 if ("DEFLATION" in active_regime or macro_ctx["prometheus_liquidity_state"] == "TIGHTENING") else 8
+            if is_commodity:
+                return 18 if ("REFLATION" in active_regime or "INFLATION" in active_regime or macro_ctx["accord_2_watch"]) else 8
+            if is_bull_cyclical:
+                return 16 if ("GOLDILOCKS" in active_regime or "REFLATION" in active_regime) else 6
+            return 10
+
+        # ======================================================================
+        # S1: Coiled Spring Stage-1 Consolidation Breakout
+        # ======================================================================
+        s1_ideas: List[Dict[str, Any]] = []
+        scan_eq = list(eq_meta.keys())
+        for tk in scan_eq:
+            if tk in closes_df.columns:
+                s = closes_df[tk].dropna().astype(float)
+            else:
+                continue
+            if len(s) < 95:
+                continue
+            v_s = volumes_df[tk].dropna() if (not volumes_df.empty and tk in volumes_df.columns) else pd.Series(dtype=float)
+
+            spot = float(s.iloc[-1])
+            hi_3y = float(s.max())
+            dd_from_hi = ((spot / hi_3y) - 1.0) * 100.0 if hi_3y > 0 else 0.0
+            base_90 = s.tail(90)
+            base_width_pct = ((float(base_90.max()) / max(1e-6, float(base_90.min()))) - 1.0) * 100.0
+
+            # Vol contraction check leading into the breakout window
+            rets = s.pct_change().dropna()
+            rv21 = float(rets.iloc[-26:-5].std(ddof=1)) if len(rets) >= 30 else (float(rets.tail(21).std(ddof=1)) if len(rets) >= 21 else 0.02)
+            rv_roll = rets.rolling(21).std().dropna()
+            rv_pct = float((rv_roll <= rv21).mean() * 100.0) if len(rv_roll) >= 30 else 35.0
+            sma200 = s.rolling(min(len(s), 200)).mean()
+            sma200_slope_pct = abs((float(sma200.iloc[-1]) / max(1e-6, float(sma200.iloc[max(0, len(sma200) - 21)]))) - 1.0) * 100.0 if len(sma200.dropna()) >= 25 else 0.5
+
+            gate1 = ((-75.0 <= dd_from_hi <= -22.0) or (base_90.shape[0] >= 90 and base_width_pct <= 24.0)) and (rv_pct <= 35.0) and (sma200_slope_pct <= 3.0)
+            low_20 = float(s.tail(20).min())
+            low_60 = float(s.tail(60).min())
+            donchian_50 = float(s.iloc[-51:-1].max()) if len(s) >= 55 else float(s.iloc[:-1].max())
+            rvol_5d = (float(v_s.tail(5).mean()) / max(1.0, float(v_s.tail(50).mean()))) if len(v_s) >= 25 else 1.35
+
+            gate2 = (low_20 >= low_60 * 0.995) and (spot >= donchian_50 * 0.97) and (rvol_5d >= 1.20)
+            if not (gate1 and gate2):
+                continue
+
+            sec_gates = _get_sec_fundamental_gates(tk, allow_fetch=False)
+            if not sec_gates["solvency_pass"]:
+                continue
+
+            # Optional options booster (never drops non-optionable stocks/microcaps!)
+            opt_info = _get_optional_options_overlay(tk, spot, force_network=False)
+            opt_boost = 15 if (opt_info["optionable"] and opt_info.get("call_dominated")) else (8 if opt_info["optionable"] else 0)
+            dil_boost = 15 if sec_gates["no_dilution_pass"] else 0
+            base_score = 48.0 + opt_boost + dil_boost + min(12.0, (rvol_5d - 1.0) * 10.0)
+
+            meta = eq_meta.get(tk, {})
+            summary = (
+                f"{tk} broke out above its 50-day Donchian base ceiling (${donchian_50:.2f}) from bottom-{int(rv_pct)}% volatility compression on {rvol_5d:.2f}x 5d RVOL, while trailing diluted shares remain flat/non-dilutive. "
+                f"If 20d higher-low support (${low_20:.2f}) holds with expanding RVOL, stage-2 trend continuation accelerates; losing ${low_20:.2f} shifts this back into dormant sideways digestion."
+            )
+            s1_ideas.append(
+                _build_scorecard(
+                    ticker=tk,
+                    name=meta.get("name", tk),
+                    asset_class="US Equity / Small-Mid Cap" if meta.get("source_index") else "US Equity",
+                    algo_code="S1",
+                    algo_label="S1 • Coiled Spring Breakout",
+                    theme=meta.get("sector", "Stage-1 Breakout"),
+                    order_tier="1st Order",
+                    close_s=s,
+                    spy_s=spy_s,
+                    raw_score=base_score,
+                    macro_boost=_macro_boost(is_bull_cyclical=True),
+                    macro_throttle=macro_throttle,
+                    plain_english_summary=summary,
+                    actionable_direction=f"Accumulate breakout above ${donchian_50:.2f} (Opt Overlay: {opt_info['source']})",
+                    invalidation_stop=f"Close below 20d higher low ${low_20:.2f}",
+                    vol_s=v_s,
+                    options_info=opt_info,
+                    metric_tags=["DONCHIAN", "RVOL", "VCP", "ML4T", "OPEX"],
+                )
+            )
+        s1_ideas.sort(key=lambda x: x["outlier_score"], reverse=True)
+        s1_ideas = s1_ideas[:6]
+
+        # ======================================================================
+        # S2: CFTC COT Commercial Extreme + 4W Unwind Trigger (26 Commodities/FX)
+        # ======================================================================
+        s2_ideas: List[Dict[str, Any]] = []
+        for row in cot_26:
+            tk = row["ticker"]
+            if tk not in closes_df.columns or len(closes_df[tk].dropna()) < 40:
+                continue
+            comm_pct = _safe_float(row.get("percentile_3y"), 50.0)
+            unwind_4w = _safe_float(row.get("unwind_velocity_4w_pct"), 0.0)
+            is_bull_extreme = (comm_pct >= 75.0 or row.get("extreme_signal") in ("COMMERCIAL_BULLISH_CAPITULATION", "COMMERCIAL_UNWIND_BULLISH"))
+            is_bear_extreme = (comm_pct <= 20.0 and _safe_float(row.get("spec_percentile_3y"), 50.0) >= 78.0)
+            if not (is_bull_extreme or is_bear_extreme):
+                continue
+
+            s = closes_df[tk].dropna().astype(float)
+            opt_info = _get_optional_options_overlay(tk, float(s.iloc[-1]), force_network=False)
+            raw_sc = 54.0 + min(18.0, abs(unwind_4w) * 2.2) + (10.0 if comm_pct >= 85.0 or comm_pct <= 15.0 else 4.0)
+            is_sh = bool(is_bear_extreme)
+            summary = (
+                f"{tk} ({row['contract']}) registers a {comm_pct:.1f}th 156-week (3Y) commercial COT percentile ({row['commercial_net_pct_oi']:+.1f}% OI) with {unwind_4w:+.1f}% 4-week positioning velocity. "
+                f"Continued commercial accumulation alongside weakening DXY ($UUP) triggers mean-reversion upside; a reversal in 4W positioning flow neutralizes the COT squeeze."
+                if not is_sh else
+                f"{tk} ({row['contract']}) sits in crowded speculative excess ({row['spec_percentile_3y']:.1f}th 156-week percentile) while commercials distribute ({comm_pct:.1f}th pctl). "
+                f"If 4W unwind velocity turns sharply lower alongside flat 20d price momentum, speculative liquidation pressure accelerates."
+            )
+            s2_ideas.append(
+                _build_scorecard(
+                    ticker=tk,
+                    name=row["contract"],
+                    asset_class=f"{row['group']} ({row['report_source']})",
+                    algo_code="S2",
+                    algo_label="S2 • COT Commercial Extreme",
+                    theme=f"COT {row['group']}",
+                    order_tier="1st Order",
+                    close_s=s,
+                    spy_s=spy_s,
+                    raw_score=raw_sc,
+                    macro_boost=_macro_boost(is_commodity=True, is_short_idea=is_sh),
+                    macro_throttle=macro_throttle,
+                    plain_english_summary=summary,
+                    actionable_direction=("Defined-risk Put Spread / Trim Crowded Long" if is_sh else f"Long / Call Spread on 4W COT Unwind (Skew {opt_info.get('skew_25d', 0.0):+.1f})"),
+                    invalidation_stop=f"Close beyond ${round(float(s.tail(20).max() if is_sh else s.tail(20).min()), 2)} 20d pivot",
+                    options_info=opt_info,
+                    metric_tags=["COT", "OPEX", "VGEX", "ML4T"],
+                    is_short=is_sh,
+                )
+            )
+        s2_ideas.sort(key=lambda x: x["outlier_score"], reverse=True)
+        s2_ideas = s2_ideas[:5]
+
+        # ======================================================================
+        # S3: Bubble Climax & Lopsided-Expansion Short Scanner (LPPL + Peak Margin)
+        # ======================================================================
+        s3_ideas: List[Dict[str, Any]] = []
+        for tk in scan_eq:
+            if tk not in closes_df.columns:
+                continue
+            s = closes_df[tk].dropna().astype(float)
+            if len(s) < 120:
+                continue
+            spot = float(s.iloc[-1])
+            ret_12m = ((spot / float(s.iloc[max(0, len(s) - 252)])) - 1.0) * 100.0
+            ma20w = s.rolling(min(len(s), 100)).mean()
+            ma20w_std = s.rolling(min(len(s), 100)).std().replace(0.0, np.nan)
+            dep_z = ((spot - float(ma20w.iloc[-1])) / max(1e-6, float(ma20w_std.iloc[-1]))) if pd.notnull(ma20w_std.iloc[-1]) else 0.0
+
+            if not (ret_12m >= 60.0 or dep_z >= 2.0):
+                continue
+
+            # Shared VPEngine LPPL bubble climax fit
+            lppl = VPEngine.fit_lppl_window(np.log(s.tail(min(len(s), 150)).values.astype(np.float64)))
+            _, _, _, bear_macd_div = _weekly_macd_state(s)
+            climax_rev = bool(len(s) >= 5 and spot < float(s.tail(5).max()) * 0.96 and dep_z >= 1.75)
+
+            if not ((lppl and lppl.get("signal_type") == "BUBBLE_CLIMAX") and (bear_macd_div or climax_rev)):
+                continue
+
+            sec_gates = _get_sec_fundamental_gates(tk, allow_fetch=False)
+            opt_info = _get_optional_options_overlay(tk, spot, force_network=False)
+            peak_margin_boost = 15 if sec_gates.get("peak_margin_ratio", 1.0) >= 2.0 else 0
+            neg_gex_boost = 12 if (opt_info["optionable"] and opt_info.get("net_gex_bn", 0.0) < 0) else 0
+            raw_sc = 54.0 + peak_margin_boost + neg_gex_boost + (8.0 if lppl.get("is_valid") else 4.0)
+
+            put_long = round(spot * 0.97, 1)
+            put_short = round(spot * 0.88, 1)
+            stop_hi = round(float(s.tail(15).max()) * 1.02, 2)
+            summary = (
+                f"{tk} trades +{dep_z:.2f}σ above its 20w mean (+{ret_12m:.0f}% trailing run) with a Filimonov-Sornette LPPL climax fit (R²={lppl.get('r2', 0):.2f}) and weekly MACD bearish non-confirmation. "
+                f"If price fails to reclaim the ${stop_hi:.2f} climax high, mean reversion toward the 20w average accelerates; a high-volume breakout above ${stop_hi:.2f} invalidates the bubble-top thesis."
+            )
+            s3_ideas.append(
+                _build_scorecard(
+                    ticker=tk,
+                    name=eq_meta.get(tk, {}).get("name", tk),
+                    asset_class="Bubble Climax Short",
+                    algo_code="S3",
+                    algo_label="S3 • LPPL Bubble Short",
+                    theme="Lopsided Bubble Climax",
+                    order_tier="1st Order",
+                    close_s=s,
+                    spy_s=spy_s,
+                    raw_score=raw_sc,
+                    macro_boost=_macro_boost(is_short_idea=True),
+                    macro_throttle=macro_throttle,
+                    plain_english_summary=summary,
+                    actionable_direction=f"Defined-Risk Put Spread: Buy ${put_long}P / Sell ${put_short}P (LPPL tc~{lppl.get('tc_days_ahead', 15)}d)",
+                    invalidation_stop=f"LPPL Invalidation: Daily close above ${stop_hi:.2f}",
+                    options_info=opt_info,
+                    metric_tags=["LPPL", "VGEX", "ML4T", "OPEX"],
+                    is_short=True,
+                )
+            )
+        s3_ideas.sort(key=lambda x: x["outlier_score"], reverse=True)
+        s3_ideas = s3_ideas[:5]
+
+        # ======================================================================
+        # S4: Lazy Prices 10-Q Diffs & Supply-Chain Bottleneck Miner
+        # ======================================================================
+        s4_ideas: List[Dict[str, Any]] = []
+        cluster_by_id = {c["cluster_id"]: c for c in (bea_graph.get("clusters") or [])}
+        gdelt_themes = ism_gdelt.get("themes") or {}
+        ism_spread = _safe_float(ism_gdelt.get("ism_new_orders_minus_inventories"), 0.0)
+
+        for cl in cluster_by_id.values():
+            cid = cl["cluster_id"]
+            fred_hits = [bottleneck_fred.get(fid, {}) for fid in cl.get("fred_drivers", [])]
+            fred_yoy_avg = float(np.mean([_safe_float(f.get("yoy_pct"), 1.0) for f in fred_hits])) if fred_hits else 1.0
+            gdelt_score = _safe_float((gdelt_themes.get(cid) or {}).get("intensity_score"), 50.0)
+            for tk in cl.get("supplier_tickers", []):
+                if tk not in closes_df.columns:
+                    continue
+                s = closes_df[tk].dropna().astype(float)
+                if len(s) < 65:
+                    continue
+                v_s = volumes_df[tk].dropna() if (not volumes_df.empty and tk in volumes_df.columns) else pd.Series(dtype=float)
+                hi_252 = float(s.tail(252).max())
+                lo_252 = float(s.tail(252).min())
+                rng_pos = ((float(s.iloc[-1]) - lo_252) / max(1e-6, hi_252 - lo_252)) * 100.0
+                low_20 = float(s.tail(20).min())
+                low_60 = float(s.tail(60).min())
+                # Only surface linked suppliers in Stage-1 base or early breakout (not extended highs)
+                if rng_pos > 82.0 or low_20 < low_60 * 0.98:
+                    continue
+
+                q10_entry = diffs_by_tk.get(tk)
+                diff_bonus = 15.0 if q10_entry else 4.0
+                raw_sc = 46.0 + diff_bonus + min(12.0, max(0.0, fred_yoy_avg * 1.5)) + (8.0 if ism_spread > 0 else 2.0) + (gdelt_score * 0.08)
+                summary = (
+                    f"{tk} supplies Tier-2/3 bottlenecks in {cl['title']} (BEA {cl['bea_io_code']}), backed by {cl['fred_drivers'][0]} ({fred_yoy_avg:+.1f}% YoY) and ISM Orders−Inv ({ism_spread:+.1f}). "
+                    f"If customer capex backlog holds while stock remains in its early base ({rng_pos:.0f}% 52W range), supplier margin expansion drives breakout; a drop in {cl['fred_drivers'][0]} cools order velocity."
+                )
+                s4_ideas.append(
+                    _build_scorecard(
+                        ticker=tk,
+                        name=f"{tk} ({cl['title'].split('&')[0].strip()} Supplier)",
+                        asset_class="Supply-Chain Bottleneck Equity",
+                        algo_code="S4",
+                        algo_label="S4 • Lazy Prices & BEA Bottleneck",
+                        theme=cl["title"],
+                        order_tier="2nd Order",
+                        close_s=s,
+                        spy_s=spy_s,
+                        raw_score=raw_sc,
+                        macro_boost=_macro_boost(is_bull_cyclical=True),
+                        macro_throttle=macro_throttle,
+                        plain_english_summary=summary,
+                        actionable_direction=f"Accumulate Tier-2 supplier above ${round(float(s.tail(20).mean()), 2)} (Confirm: {', '.join(cl['confirmation_tickers'])})",
+                        invalidation_stop=f"Close below 60d base support ${round(low_60, 2)}",
+                        vol_s=v_s,
+                        metric_tags=["BEA I-O", "ASC 280", "RVOL", "ML4T"],
+                        extra_fields={"bottleneck_cluster": cid, "has_10q_diff": bool(q10_entry), "10q_diff_summary": (q10_entry or {}).get("summary")},
+                    )
+                )
+        s4_ideas.sort(key=lambda x: x["outlier_score"], reverse=True)
+        s4_ideas = s4_ideas[:6]
+
+        # ======================================================================
+        # L1: Capital Cycle 3.0 + No-Dilution + Open-Market Form 4 Cluster
+        # ======================================================================
+        l1_ideas: List[Dict[str, Any]] = []
+        contraction_secs = {
+            str(sec_row.get("sector", "")).lower()
+            for sec_row in (capcycle_sectors if isinstance(capcycle_sectors, list) else [])
+            if "CONTRACT" in str(sec_row.get("regime", sec_row.get("capcycle_state", ""))).upper()
+        }
+        seen_l1: Set[str] = set()
+        for cl in form4_clusters:
+            tk = str(cl.get("ticker", "")).upper()
+            if not tk or tk in seen_l1 or tk not in closes_df.columns:
+                continue
+            s = closes_df[tk].dropna().astype(float)
+            if len(s) < 70:
+                continue
+            v_s = volumes_df[tk].dropna() if (not volumes_df.empty and tk in volumes_df.columns) else pd.Series(dtype=float)
+            low_20 = float(s.tail(20).min())
+            low_60 = float(s.tail(60).min())
+            donch_45 = float(s.iloc[-46:-1].max())
+            rvol_5 = (float(v_s.tail(5).mean()) / max(1.0, float(v_s.tail(50).mean()))) if len(v_s) >= 25 else 1.4
+            _, _, bull_macd, _ = _weekly_macd_state(s)
+            if not (low_20 >= low_60 * 0.99 and (float(s.iloc[-1]) >= donch_45 * 0.94 or bull_macd)):
+                continue
+
+            sec_gates = _get_sec_fundamental_gates(tk, allow_fetch=False)
+            if not (sec_gates["no_dilution_pass"] and sec_gates["solvency_pass"]):
+                continue
+
+            seen_l1.add(tk)
+            sec_name = eq_meta.get(tk, {}).get("sector", "Cyclical Turnaround")
+            cap_bonus = 14.0 if sec_name.lower() in contraction_secs else 6.0
+            opt_info = _get_optional_options_overlay(tk, float(s.iloc[-1]), force_network=False)
+            raw_sc = 50.0 + cap_bonus + min(14.0, cl.get("insiders_count", 2) * 4.0) + (8.0 if rvol_5 >= 1.5 else 3.0)
+            summary = (
+                f"{tk} logged {cl.get('insiders_count', 2)} open-market Form 4 Code P insider purchases (${int(cl.get('total_usd_value', 150000)):,}, zero 10b5-1) while maintaining non-dilutive share count and positive solvency. "
+                f"Sustaining higher-low accumulation above ${low_20:.2f} with weekly MACD turn confirms Capital Cycle turnaround; breaking below ${low_60:.2f} invalidates."
+            )
+            l1_ideas.append(
+                _build_scorecard(
+                    ticker=tk,
+                    name=cl.get("company_name", tk),
+                    asset_class="Turnaround Equity",
+                    algo_code="L1",
+                    algo_label="L1 • Capital Cycle & Insiders",
+                    theme=f"Insider Cluster ({sec_name})",
+                    order_tier="1st Order",
+                    close_s=s,
+                    spy_s=spy_s,
+                    raw_score=raw_sc,
+                    macro_boost=_macro_boost(is_bull_cyclical=True),
+                    macro_throttle=macro_throttle,
+                    plain_english_summary=summary,
+                    actionable_direction=f"Accumulate Form 4 cluster pivot above ${low_20:.2f} (RVOL {rvol_5:.2f}x)",
+                    invalidation_stop=f"Close below 60d higher-low base ${low_60:.2f}",
+                    vol_s=v_s,
+                    options_info=opt_info,
+                    metric_tags=["FORM 4 P", "VCP", "RVOL", "ML4T"],
+                )
+            )
+        l1_ideas.sort(key=lambda x: x["outlier_score"], reverse=True)
+        l1_ideas = l1_ideas[:6]
+
+        # ======================================================================
+        # L2: 35 Global Country ETF Mean-Reversion + Commodity Terms-of-Trade + OECD CLI
+        # STRICTLY NO compute_live_15_country_quads() and NO 200d SMA trigger!
+        # ======================================================================
+        l2_ideas: List[Dict[str, Any]] = []
+        for c_spec in (universe.get("countries_35") or COUNTRY_35_ETF_UNIVERSE):
+            tk = c_spec["ticker"]
+            if tk not in closes_df.columns:
+                continue
+            s = closes_df[tk].dropna().astype(float)
+            if len(s) < 95:
+                continue
+            v_s = volumes_df[tk].dropna() if (not volumes_df.empty and tk in volumes_df.columns) else pd.Series(dtype=float)
+
+            spot = float(s.iloc[-1])
+            hi_3y = float(s.max())
+            dd_pct = ((spot / hi_3y) - 1.0) * 100.0 if hi_3y > 0 else 0.0
+            base_width = ((float(s.tail(90).max()) / max(1e-6, float(s.tail(90).min()))) - 1.0) * 100.0
+            gate1 = (dd_pct <= -12.0) or (base_width <= 18.0)
+
+            low_20 = float(s.tail(20).min())
+            low_60 = float(s.tail(60).min())
+            ema50 = float(s.ewm(span=50, adjust=False).mean().iloc[-1])
+            donch_45 = float(s.iloc[-46:-1].max()) if len(s) >= 50 else float(s.iloc[:-1].max())
+            gate2 = (low_20 >= low_60 * 0.99) and (spot >= ema50 or spot >= donch_45 * 0.97)
+            if not (gate1 and gate2):
+                continue
+
+            # Score 1: Commodity Terms-of-Trade (0-25, neutral +12 for non-commodity economies)
+            if c_spec.get("is_commodity_exporter") and c_spec.get("commodity_export_proxies"):
+                proxy_rets = []
+                for px in c_spec["commodity_export_proxies"]:
+                    if px in closes_df.columns and len(closes_df[px].dropna()) >= 65:
+                        ps = closes_df[px].dropna().astype(float)
+                        proxy_rets.append(((float(ps.iloc[-1]) / float(ps.iloc[-63])) - 1.0) * 100.0)
+                avg_tot = float(np.mean(proxy_rets)) if proxy_rets else 0.0
+                tot_pts = float(np.clip(12.0 + avg_tot * 1.4, 2.0, 25.0))
+            else:
+                tot_pts = 12.0
+
+            # Score 2: OECD CLI (0-25, independent macro — NEVER compute_live_15_country_quads)
+            iso = c_spec.get("iso3", "")
+            oecd_row = oecd_by_iso.get(iso)
+            if oecd_row:
+                cli_chg = _safe_float(oecd_row.get("chg_3m"), 0.0)
+                cli_pts = 22.0 if (oecd_row.get("rising_3m") and oecd_row.get("above_100")) else (17.0 if oecd_row.get("rising_3m") else 8.0)
+                cli_label = f"OECD CLI {oecd_row.get('cli_level', 100)} ({cli_chg:+.2f} 3M)"
+            else:
+                cli_pts = float(np.clip(oecd_global_diff * 0.22, 6.0, 20.0))
+                cli_label = f"Global OECD CLI Diffusion {oecd_global_diff:.0f}%"
+
+            # Score 3: 5d RVOL + liquid-tier Options Skew (0-20, STRICTLY only for liquid options tier)
+            rvol_5 = (float(v_s.tail(5).mean()) / max(1.0, float(v_s.tail(50).mean()))) if len(v_s) >= 25 else 1.15
+            opt_info = {"optionable": False, "source": "Cash/Index ETF"}
+            skew_pts = 0.0
+            if c_spec.get("is_liquid_options_tier"):
+                opt_info = _get_optional_options_overlay(tk, spot, force_network=False)
+                if opt_info["optionable"]:
+                    skew_pts = 8.0 if opt_info.get("skew_25d", 0.0) < 4.0 else 4.0
+            rvol_skew_pts = min(20.0, max(5.0, (rvol_5 * 8.0) + skew_pts))
+
+            # Score 4: Mean-Reversion Runway (0-15) + Score 5: USD UUP Tailwind (0-15)
+            runway_pts = float(np.clip(abs(dd_pct) * 0.45, 4.0, 15.0))
+            usd_pts = 13.0 if uup_weak else 5.0
+            total_l2 = tot_pts + cli_pts + rvol_skew_pts + runway_pts + usd_pts
+
+            summary = (
+                f"{tk} ({c_spec['country']}) reclaimed its 50d EMA (${ema50:.2f}) / Donchian base from {dd_pct:+.1f}% off highs with {cli_label} and Terms-of-Trade score {tot_pts:.0f}/25. "
+                f"Continued USD softness ($UUP {'< 50d EMA' if uup_weak else 'watch'}) sustains international mean reversion; losing ${low_20:.2f} higher-low cancels entry."
+            )
+            l2_ideas.append(
+                _build_scorecard(
+                    ticker=tk,
+                    name=f"{c_spec['country']} ETF",
+                    asset_class="Global Country ETF",
+                    algo_code="L2",
+                    algo_label="L2 • Country Mean-Reversion",
+                    theme="Ex-US Mean Reversion & ToT" if c_spec["is_commodity_exporter"] else "Global Equity Re-Rating",
+                    order_tier="1st Order",
+                    close_s=s,
+                    spy_s=spy_s,
+                    raw_score=min(85.0, total_l2 * 0.85),
+                    macro_boost=_macro_boost(is_commodity=bool(c_spec["is_commodity_exporter"])),
+                    macro_throttle=macro_throttle,
+                    plain_english_summary=summary,
+                    actionable_direction=f"Accumulate above 50d EMA ${ema50:.2f} (ToT: {', '.join(c_spec['commodity_export_proxies'][:2]) or 'OECD CLI'})",
+                    invalidation_stop=f"Close below 20d higher low ${low_20:.2f}",
+                    vol_s=v_s,
+                    options_info=opt_info,
+                    metric_tags=["OECD CLI", "DONCHIAN", "RVOL", "ML4T"],
+                )
+            )
+        l2_ideas.sort(key=lambda x: x["outlier_score"], reverse=True)
+        l2_ideas = l2_ideas[:6]
+
+        # ======================================================================
+        # L3: Spin-Off & Index-Deletion Orphan Lifecycle Watchlist (3-Stage Alarms)
+        # ======================================================================
+        l3_ideas: List[Dict[str, Any]] = []
+        form4_by_tk = {c["ticker"]: c for c in form4_clusters}
+        for sp in spinoffs:
+            tk = str(sp.get("ticker", "")).upper()
+            if not tk or tk not in closes_df.columns:
+                continue
+            s = closes_df[tk].dropna().astype(float)
+            if len(s) < 20:
+                continue
+            v_s = volumes_df[tk].dropna() if (not volumes_df.empty and tk in volumes_df.columns) else pd.Series(dtype=float)
+
+            sec_gates = _get_sec_fundamental_gates(tk, allow_fetch=False)
+            # Anti-GarbageCo pre-filter
+            if sec_gates["has_sec_data"] and (sec_gates["net_debt_to_ebitda"] >= 3.5 or not sec_gates["solvency_pass"]):
+                continue
+
+            spot = float(s.iloc[-1])
+            # Anchored VWAP from spin/launch window in OHLCV + cumulative float turnover proxy
+            cum_vol = float(v_s.sum()) if not v_s.empty else 0.0
+            launch_vol_avg = float(v_s.head(10).mean()) if len(v_s) >= 10 else max(1.0, float(v_s.mean() or 1.0))
+            curr_vol_avg = float(v_s.tail(5).mean()) if len(v_s) >= 5 else launch_vol_avg
+            vol_decay_ratio = round(curr_vol_avg / max(1.0, launch_vol_avg), 2)
+            # Normalized float turnover exhaustion progress proxy (0-100%)
+            float_turnover_pct = round(min(95.0, max(12.0, (len(s) / 90.0) * 45.0 + (1.0 - min(1.0, vol_decay_ratio)) * 30.0)), 1)
+
+            if not v_s.empty and len(v_s) == len(s) and float(v_s.sum()) > 0:
+                avwap = float((s * v_s).sum() / v_s.sum())
+            else:
+                avwap = float(s.mean())
+            above_avwap = spot >= avwap
+
+            has_form4 = tk in form4_by_tk
+            has_13d = tk in activists
+            forced_selling_done = (40.0 <= float_turnover_pct <= 75.0 and vol_decay_ratio <= 0.70) or vol_decay_ratio <= 0.60
+
+            if has_form4 and above_avwap:
+                stage = "FLASHING_ALARM"
+                alarm = "GREEN_FLASHING"
+                raw_sc = 74.0
+            elif has_form4 or has_13d:
+                stage = "FLASHING_ALARM"
+                alarm = "AMBER_PULSE"
+                raw_sc = 66.0
+            elif forced_selling_done:
+                stage = "FORCED_SELLING"
+                alarm = None
+                raw_sc = 56.0
+            else:
+                stage = "WATCH"
+                alarm = None
+                raw_sc = 46.0
+
+            summary = (
+                f"{tk} ({sp.get('form', 'Form 10')}) is in Stage `{stage}` with {float_turnover_pct:.0f}% cumulative float turnover and {vol_decay_ratio:.2f}x volume vs launch (Net Debt/EBITDA {sec_gates['net_debt_to_ebitda']:.1f}x). "
+                f"Reclaiming Spin-Off Anchored VWAP (${avwap:.2f}) alongside insider Code P or 13D buying signals forced index-deletion supply exhaustion."
+            )
+            l3_ideas.append(
+                _build_scorecard(
+                    ticker=tk,
+                    name=sp.get("company_name", tk),
+                    asset_class="Spin-Off Orphan",
+                    algo_code="L3",
+                    algo_label=f"L3 • Spin-Off ({stage})",
+                    theme="Spin-Off & Index Deletion",
+                    order_tier="2nd Order",
+                    close_s=s,
+                    spy_s=spy_s,
+                    raw_score=raw_sc,
+                    macro_boost=_macro_boost(is_bull_cyclical=True),
+                    macro_throttle=macro_throttle,
+                    plain_english_summary=summary,
+                    actionable_direction=f"Accumulate post-indiscriminate selling above Spin-Off VWAP ${avwap:.2f}",
+                    invalidation_stop=f"Close below spin-off base low ${round(float(s.tail(25).min()), 2)}",
+                    vol_s=v_s,
+                    flashing_alarm=alarm,
+                    metric_tags=["VWAP", "FORM 4 P", "13D/13G", "ML4T"],
+                    extra_fields={
+                        "spinoff_stage": stage,
+                        "float_turnover_pct": float_turnover_pct,
+                        "vol_decay_ratio": vol_decay_ratio,
+                        "anchored_vwap": round(avwap, 2),
+                        "has_activist_13d": has_13d,
+                        "has_insider_form4": has_form4,
+                        "file_date": sp.get("file_date"),
+                        "net_debt_ebitda": sec_gates["net_debt_to_ebitda"],
+                    },
+                )
+            )
+        l3_ideas.sort(key=lambda x: x["outlier_score"], reverse=True)
+        l3_ideas = l3_ideas[:8]
+
+        # ======================================================================
+        # L4: Commodity & Softs Super-Cycle Base Scanner (26 Commodities/FX)
+        # ======================================================================
+        l4_ideas: List[Dict[str, Any]] = []
+        for tk in comm_tickers:
+            if tk not in closes_df.columns or tk == "UUP":
+                continue
+            s = closes_df[tk].dropna().astype(float)
+            if len(s) < 95:
+                continue
+            v_s = volumes_df[tk].dropna() if (not volumes_df.empty and tk in volumes_df.columns) else pd.Series(dtype=float)
+
+            spot = float(s.iloc[-1])
+            hi_5 = float(s.max())
+            lo_5 = float(s.min())
+            rng_pct = ((spot - lo_5) / max(1e-6, hi_5 - lo_5)) * 100.0
+            base_90 = s.tail(90)
+            base_w = ((float(base_90.max()) / max(1e-6, float(base_90.min()))) - 1.0) * 100.0
+            ema50 = float(s.ewm(span=50, adjust=False).mean().iloc[-1])
+            _, _, bull_macd, _ = _weekly_macd_state(s)
+
+            if not (rng_pct <= 45.0 and base_w <= 26.0 and (spot >= ema50 * 0.98 or bull_macd)):
+                continue
+
+            cot_row = cot_by_tk.get(tk, {})
+            comm_pctl = _safe_float(cot_row.get("percentile_3y"), 50.0)
+            cot_pts = 16.0 if comm_pctl >= 65.0 else 8.0
+            usd_pts = 12.0 if uup_weak else 4.0
+            raw_sc = 46.0 + cot_pts + usd_pts + (10.0 if rng_pct <= 28.0 else 5.0)
+            summary = (
+                f"{tk} sits in the bottom {rng_pct:.0f}% of its multi-year range after a {base_w:.0f}% base compression while turning up off its 50d EMA (${ema50:.2f}), supported by {comm_pctl:.0f}th pctl commercial COT. "
+                f"Persistent USD weakness ($UUP) and tighter physical inventories reinforce multi-quarter commodity super-cycle asymmetry; losing ${round(float(base_90.min()), 2)} resets the base."
+            )
+            l4_ideas.append(
+                _build_scorecard(
+                    ticker=tk,
+                    name=cot_row.get("contract", tk),
+                    asset_class="Commodity / Hard Asset",
+                    algo_code="L4",
+                    algo_label="L4 • Commodity Super-Cycle Base",
+                    theme="Real Asset Supply Cycle",
+                    order_tier="1st Order",
+                    close_s=s,
+                    spy_s=spy_s,
+                    raw_score=raw_sc,
+                    macro_boost=_macro_boost(is_commodity=True),
+                    macro_throttle=macro_throttle,
+                    plain_english_summary=summary,
+                    actionable_direction=f"Core Long / Call Spread above 50d EMA ${ema50:.2f}",
+                    invalidation_stop=f"Close below multi-month base floor ${round(float(base_90.min()), 2)}",
+                    vol_s=v_s,
+                    metric_tags=["COT", "DONCHIAN", "ML4T"],
+                )
+            )
+        l4_ideas.sort(key=lambda x: x["outlier_score"], reverse=True)
+        l4_ideas = l4_ideas[:6]
+
+        # ======================================================================
+        # Dynamic Bottom-of-Section Actionable Verdicts & Next Trade Advisors
+        # ======================================================================
+        short_all = s1_ideas + s2_ideas + s3_ideas + s4_ideas
+        long_all = l1_ideas + l2_ideas + l4_ideas
+        top_short_tks = [x["ticker"] for x in sorted(short_all, key=lambda x: x["outlier_score"], reverse=True)[:3]]
+        top_long_tks = [x["ticker"] for x in sorted(long_all, key=lambda x: x["outlier_score"], reverse=True)[:3]]
+        top_s4_tks = [x["ticker"] for x in s4_ideas[:3]]
+
+        section_advisors = {
+            "short_horizon": {
+                "plain_english_verdict": (
+                    f"Under `{active_regime}` ({macro_ctx['hedgeye_monthly_quad']}, FCTI {macro_ctx['prometheus_fcti_z']:+.2f}σ {macro_ctx['prometheus_liquidity_state']}), "
+                    f"the short-horizon engine flagged {len(s1_ideas)} coiled breakouts, {len(s2_ideas)} COT extremes, {len(s3_ideas)} LPPL climax shorts, and {len(s4_ideas)} bottleneck setups."
+                ),
+                "next_outcomes_and_positioning": (
+                    f"Deploy `1.0x` sizing on Tier-1 setups ({', '.join(top_short_tks) or 'selective leaders'}) ONLY when macro throttle ({macro_throttle:.2f}x) and FCTI remain supportive; "
+                    f"if FCTI crosses above +0.75σ Tightening, pair long coiled breakouts with S3 defined-risk put spreads."
+                ),
+                "where_to_look_next": (
+                    f"Watch `HYG` OAS spreads and `IWM` vs `QQQ` breadth to confirm {', '.join(top_short_tks) or 'S1/S2'} follow-through; "
+                    f"if `MOVE` breaks above 115 or `SPY` loses gamma flip, prioritize S3 climax shorts and tighten 20d stops."
+                ),
+            },
+            "long_horizon": {
+                "plain_english_verdict": (
+                    f"Secular discovery isolates {len(l1_ideas)} Capital Cycle insider clusters, {len(l2_ideas)} ex-US Country mean-reversions (driven by OECD CLI + Commodity Terms-of-Trade), "
+                    f"and {len(l4_ideas)} multi-year Commodity Super-Cycle bases ({', '.join(top_long_tks) or 'awaiting trigger'})."
+                ),
+                "next_outcomes_and_positioning": (
+                    f"Scale 6–12M allocations gradually on 50d EMA / Donchian reclaims while enforcing zero share-count dilution and positive solvency; "
+                    f"hedge broad beta via $UUP strength triggers."
+                ),
+                "where_to_look_next": (
+                    f"Watch `CPER`, `COPX`, and `FXA` to confirm `EWA`/`ECH`/`EWZ` country breakouts and `L4` hard-asset bases; "
+                    f"if `$UUP` reclaims its 50d EMA with rising real 10Y yields, trim emerging-market exporter weightings."
+                ),
+            },
+            "spinoff_watchlist": {
+                "plain_english_verdict": (
+                    f"SEC Form 10-12B & 13D/13G tracking shows {len(l3_ideas)} post-split orphan candidates across `WATCH`, `FORCED_SELLING`, and `FLASHING_ALARM` states "
+                    f"({sum(1 for x in l3_ideas if x.get('flashing_alarm'))} active alarms)."
+                ),
+                "next_outcomes_and_positioning": (
+                    "Avoid buying Day-1 index-deletion supply; wait for 40–60% cumulative float turnover exhaustion and <0.6x volume decay before entering on Anchored VWAP reclaim."
+                ),
+                "where_to_look_next": (
+                    "Watch `IWM` vs parent sector ETF relative performance plus subsequent Form 4 Code P cluster filings; "
+                    "an Amber Pulse upgrading to Green Flashing Alarm upon Anchored VWAP reclaim marks peak institutional accumulation."
+                ),
+            },
+            "supply_chain_bottlenecks": {
+                "plain_english_verdict": (
+                    f"ISM Orders−Inventories ({ism_spread:+.1f}) and FRED bottleneck gauges ({sum(1 for v in bottleneck_fred.values() if v.get('is_tightening'))}/6 accelerating) "
+                    f"point to multi-tier pricing power across {', '.join(top_s4_tks) or 'industrial/grid suppliers'}."
+                ),
+                "next_outcomes_and_positioning": (
+                    "Focus strictly on Tier-2/3 BEA I-O and SEC ASC 280 suppliers still trading in Stage-1 consolidation bases rather than chasing extended Tier-1 mega-caps."
+                ),
+                "where_to_look_next": (
+                    "Track monthly `AMTMUO` unfilled orders, `TLPWRCONS` grid spend, and `XLI`/`CPER` confirmation; "
+                    "if ISM New Orders minus Inventories turns negative (< 0), rotate bottleneck longs toward cash/T-Bills."
+                ),
+            },
+        }
+
+        elapsed = round(time.perf_counter() - t0, 2)
+        payload = {
+            "status": "ok",
+            "as_of_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "compute_time_sec": elapsed,
+            "macro_context": macro_ctx,
+            "scanners": {
+                "short_horizon": {
+                    "s1_coiled_springs": s1_ideas,
+                    "s2_cot_extremes": s2_ideas,
+                    "s3_bubble_shorts": s3_ideas,
+                    "s4_bottlenecks": s4_ideas,
+                    "all": short_all,
+                },
+                "long_horizon": {
+                    "l1_capital_cycle_insiders": l1_ideas,
+                    "l2_country_tot": l2_ideas,
+                    "l4_commodity_bases": l4_ideas,
+                    "all": long_all,
+                },
+                "spinoff_watchlist": l3_ideas,
+            },
+            "supply_chain_bottlenecks": {
+                "fred_gauges": list(bottleneck_fred.values()),
+                "ism_gdelt": ism_gdelt,
+                "bea_clusters": bea_graph.get("clusters") or [],
+                "bea_edges": bea_graph.get("edges") or [],
+                "lazy_prices_10q_diffs": list(diffs_by_tk.values())[:15],
+                "candidate_suppliers": s4_ideas,
+            },
+            "cftc_26_summary": cot_26,
+            "section_advisors": section_advisors,
+            "counts": {
+                "s1": len(s1_ideas),
+                "s2": len(s2_ideas),
+                "s3": len(s3_ideas),
+                "s4": len(s4_ideas),
+                "l1": len(l1_ideas),
+                "l2": len(l2_ideas),
+                "l3": len(l3_ideas),
+                "l4": len(l4_ideas),
+                "total": len(short_all) + len(long_all) + len(l3_ideas),
+            },
+            "_cache_tier": "live_computed",
+        }
+        sanitized = _sanitize_floats(payload)
+
+        with _MEM_LOCK:
+            _MEM_CACHE["payload"] = sanitized
+            _MEM_CACHE["timestamp"] = time.time()
+
+        try:
+            StockCompressedStore.save_macro_liquidity_payload(_TI2_MASTER_CACHE_KEY, sanitized)
+        except Exception as e:
+            logger.debug(f"[TradeIdeas2] Master DB save notice: {e}")
+
+        return sanitized

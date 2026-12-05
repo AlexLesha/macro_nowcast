@@ -24,6 +24,7 @@ export const MAIN_NAV_ITEMS: NavItem[] = [
   { label: "Framework Synthesis", href: "/synthesis" },
   { label: "Liquidity & Allocation", href: "/liquidity-allocation" },
   { label: "Trade Ideas", href: "/trade-ideas" },
+  { label: "Trade Ideas 2", href: "/trade-ideas-2" },
   { label: "Stock Analysis", href: "/stock-analysis" },
   { label: "Policy Scenarios", href: "/scenarios" },
   { label: "42 Macro Deep-Dive", href: "/42-macro" },

@@ -54,6 +54,7 @@ VP_AND_MACRO_EXTRA_FRED_SERIES: List[str] = [
     "DCOILWTICO", "RRPONTSYD", "T10Y2Y", "DGS3MO", "DFF", "FEDFUNDS",
     "ECBDFR", "ECBASSETSW", "JPNASSETS", "DEXUSEU", "DEXJPUS", "DTWEXBGS",
     "NCBEILQ027S", "CE16OV", "CIVPART", "CP", "Y001RC1Q027SBEA",
+    "AMTMUO", "PPICRM", "PPIITM", "TLMFGCONS", "TLPWRCONS",
 ]
 
 
@@ -272,25 +273,41 @@ class EconomyHistoricalResyncOrchestrator:
             from backend.app.quant_engine.scenarios_engine import ScenariosEngine
             from backend.app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
 
+        cftc_client = CftcSentimentClient()
         cftc_items = LiquidityAllocationService.get_cftc_cached(force_refresh=True)
         cftc_written = 0
         if cftc_items:
             with SessionLocal() as db:
-                cftc_written = CftcSentimentClient().ingest_cftc_sentiment(
+                cftc_written = cftc_client.ingest_cftc_sentiment(
                     db,
                     benchmarks=cftc_items,
                     full_historical_resync=True,
                 )
+        try:
+            cftc_client.fetch_disaggregated_and_tff_summary(force_refresh=True, force_network=True)
+        except Exception as cftc_ext_err:
+            logger.debug(f"[EconomyResync] CFTC Disagg/TFF sync notice: {cftc_ext_err}")
 
         clear_fred_series_cache()
         liq_suite = LiquidityEngine.build_complete_liquidity_payload(force_refresh=True)
         prom_payload = PrometheusSystematicEngine.build_full_payload(force_refresh=True, force_network=False)
         gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=True, liq_suite=liq_suite)
         ScenariosEngine.build_scenarios_payload(force=True)
+        ti2_total = 0
+        try:
+            try:
+                from app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
+            except ImportError:
+                from backend.app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
+            ti2_res = TradeIdeas2Engine.build_payload(force_refresh=True, force_network=False)
+            ti2_total = ((ti2_res or {}).get("counts") or {}).get("total", 0)
+        except Exception as ti2_err:
+            logger.debug(f"[EconomyResync] TradeIdeas2 hydrate notice: {ti2_err}")
         return {
             "cftc_contracts_written": cftc_written,
             "net_liquidity_usd_bn": ((gms or {}).get("liquidity") or {}).get("net_liquidity_usd_bn"),
             "prometheus_regime": ((prom_payload or {}).get("prometheus_signals") or {}).get("dominant_8_regime"),
+            "trade_ideas_2_count": ti2_total,
         }
 
     async def _step_commodities_slow_cache(self) -> Dict[str, Any]:

@@ -337,6 +337,19 @@ def get_trade_ideas(force: bool = False):
     return TradeIdeasEngine.build_trade_ideas_payload(force_refresh=force)
 
 
+@app.get("/api/v1/trade-ideas-2")
+@app.get("/api/trade-ideas-2")
+async def get_trade_ideas_2(force: bool = False):
+    """Trade Ideas 2.0 Autonomous Multi-Horizon Discovery Engine (off-loop via asyncio.to_thread)."""
+    import asyncio
+    try:
+        from app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
+    except ImportError:
+        from backend.app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
+
+    return await asyncio.to_thread(TradeIdeas2Engine.build_payload, force, force)
+
+
 @app.get("/api/v1/trade-ideas/stat-arb")
 @app.get("/api/trade-ideas/stat-arb")
 def get_statistical_arbitrage_ideas(force: bool = False, limit: int = 25):

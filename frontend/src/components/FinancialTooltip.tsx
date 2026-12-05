@@ -499,6 +499,50 @@ export const FinancialTooltip: React.FC<FinancialTooltipProps> = ({
 };
 
 export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: string }> = {
+  VCP: {
+    formula: "Volatility Contraction Pattern (Tightening Range + Contracting Volume)",
+    explanation: "Minervini-style stage-1 base contraction where successive price pullbacks narrow inside a flat range before breaking out on surging volume.",
+  },
+  COT: {
+    formula: "CFTC Commitment of Traders (Disaggregated Commercials & TFF Managed Money, 156W %ile)",
+    explanation: "Weekly regulatory positioning report contrasting commercial producer hedgers (smart money) against leveraged/managed speculative funds over a 3-year window.",
+  },
+  "ASC 280": {
+    formula: "US GAAP Segment & Major Customer Concentration (>10% Revenue Disclosure)",
+    explanation: "SEC 10-K/10-Q disclosure requiring suppliers to report major end-customers accounting for >10% of revenue, mapping hidden downstream supply chains.",
+  },
+  "BEA I-O": {
+    formula: "Bureau of Economic Analysis Input-Output Total Requirements Matrix",
+    explanation: "Official national accounts matrix tracing direct & indirect Tier-2/3/4 supplier demand induced by $1 of final end-market demand.",
+  },
+  OPEX: {
+    formula: "Monthly / Quarterly Equity Options Expiration Cycle",
+    explanation: "Pre-OpEx structural pin dampens swings as dealer Vanna/Charm flows dominate; Post-OpEx opens a 'Window of Weakness' where macro liquidity drives direction.",
+  },
+  ML4T: {
+    formula: "Lopez de Prado Triple-Barrier Meta-Labeling Probability of Profit (PoP)",
+    explanation: "Calibrated gradient-boosted classifier estimating probability of hitting the +1.5x ATR profit barrier before the -1.0x ATR stop or T+10 time barrier.",
+  },
+  VWAP: {
+    formula: "Spin-Off Anchored Volume-Weighted Average Price = ∑(Price × Vol) / ∑Vol",
+    explanation: "Cumulative institutional cost basis anchored to the spin-off distribution window. Reclaiming Anchored VWAP confirms forced index-deletion supply is absorbed.",
+  },
+  "FORM 4 P": {
+    formula: "SEC Form 4 Open-Market Purchase Code 'P' (> $100K, Excl. 10b5-1)",
+    explanation: "Voluntary open-market insider cash purchases by executives/directors using personal capital, filtering out scheduled 10b5-1 sales or option exercises.",
+  },
+  "13D/13G": {
+    formula: "SEC Schedule 13D / 13G >5% Beneficial Ownership Filing",
+    explanation: "Mandatory SEC disclosure when an activist or institutional investor accumulates more than 5% of a public company's outstanding equity.",
+  },
+  FCTI: {
+    formula: "Prometheus Daily Financial Conditions Trend Index (252d Rolling Z-Score)",
+    explanation: "Equal-vol composite of SOFR-IORB funding, IG/HY OAS spreads, VIX, MOVE, and yield curve slope. Positive = Tightening; Negative = Easing.",
+  },
+  DONCHIAN: {
+    formula: "N-Day Highest High Breakout Channel (40–60d)",
+    explanation: "Fast trend breakout trigger measuring when price closes at or near a 40–60 day high from a higher-low consolidation without waiting for slow 200d SMAs.",
+  },
   "EV / EBITDA": {
     formula: "(Market Cap + Total Debt - Cash) / EBITDA",
     explanation: "Enterprise Multiple: measures the total cost of acquiring a business relative to the cash operating profit it generates, removing debt and tax differences.",
