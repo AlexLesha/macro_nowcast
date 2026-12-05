@@ -356,9 +356,6 @@ class GlobalMacroStateManager:
                 "_cache_tier": "default_fallback",
                 "_cache_age_sec": 0.0,
             }
-        finally:
-            if db:
-                db.close()
 
     @classmethod
     def set_atomic_state(cls, payload: Dict[str, Any]) -> None:
