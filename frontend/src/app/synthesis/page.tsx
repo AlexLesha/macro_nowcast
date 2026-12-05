@@ -365,6 +365,34 @@ export default function FrameworkSynthesisPage() {
                     </div>
                   )}
 
+                  {/* Live Prometheus Systematic Telemetry Pill Strip */}
+                  {fw.id === "am" && data?.prometheus_signals && (
+                    <div className="p-2 rounded bg-amber-950/20 border border-amber-800/50 space-y-1 text-[11px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-amber-400 font-bold uppercase">Live FCTI &amp; Risk Budget</span>
+                        <span
+                          className={`font-bold ${
+                            data.prometheus_signals.liquidity_state === "TIGHTENING"
+                              ? "text-rose-400"
+                              : data.prometheus_signals.liquidity_state === "EASING"
+                                ? "text-emerald-400"
+                                : "text-cyan-300"
+                          }`}
+                        >
+                          {Number(data.prometheus_signals.fcti_z ?? 0) >= 0 ? "+" : ""}
+                          {Number(data.prometheus_signals.fcti_z ?? 0).toFixed(2)}σ ({data.prometheus_signals.liquidity_state})
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>Net β: <strong>{Number(data.prometheus_signals.net_equity_beta ?? 0).toFixed(2)}</strong></span>
+                        <span>SHY Buffer: <strong>{Number(data.prometheus_signals.cash_buffer_pct ?? 0).toFixed(1)}%</strong></span>
+                        <span className={data.prometheus_signals.derisk_triggered ? "text-rose-400 font-bold" : "text-emerald-400 font-semibold"}>
+                          {data.prometheus_signals.derisk_triggered ? "DE-RISK ACTIVE" : "NORMAL"}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Bullish & Bearish Ticker Clusters */}
                   <div className="p-2 rounded bg-slate-900/40 border border-slate-800/40 space-y-1 text-xs">
                     <div className="flex items-center gap-1">

@@ -293,6 +293,7 @@ class GlobalMacroStateManager:
                 "variant_perception": _vp_summary_safe(),
                 "labor_and_pmi": _labor_pmi_summary_safe(),
                 "cross_asset_alpha": _cross_asset_alpha_summary_safe(),
+                "prometheus_signals": _prometheus_signals_summary_safe(),
                 "_cache_tier": "live_computed",
                 "_cache_age_sec": 0.0,
             }
@@ -351,6 +352,7 @@ class GlobalMacroStateManager:
                     "is_window_of_weakness": False,
                     "is_structural_pin": True,
                 },
+                "prometheus_signals": _prometheus_signals_summary_safe(),
                 "_cache_tier": "default_fallback",
                 "_cache_age_sec": 0.0,
             }
@@ -403,5 +405,17 @@ def _cross_asset_alpha_summary_safe() -> Dict[str, Any]:
         except ImportError:
             from backend.app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
         return CrossAssetAlphaEngine.get_summary_for_global_state()
+    except Exception:
+        return {}
+
+
+def _prometheus_signals_summary_safe() -> Dict[str, Any]:
+    """Reads latest persisted Prometheus Systematic Engine signals from RAM/DB (<5ms, zero network calls)."""
+    try:
+        try:
+            from app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+        except ImportError:
+            from backend.app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+        return PrometheusSystematicEngine.get_summary_for_global_state()
     except Exception:
         return {}

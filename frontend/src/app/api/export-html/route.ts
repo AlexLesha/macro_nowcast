@@ -416,7 +416,7 @@ function generateStandaloneHtml(liveData: any) {
           </thead>
           <tbody>
             <tr>
-              <td><strong>Aravind Menon</strong><br><span style="font-size:0.75rem; color:var(--text-dark);">Prometheus Research</span></td>
+              <td><strong>Aahan Menon</strong><br><span style="font-size:0.75rem; color:var(--text-dark);">Prometheus Research</span></td>
               <td>US economic growth accelerating into H2 2026; real rates remaining higher for longer; cyclicals outperforming duration.</td>
               <td><span class="badge badge-emerald">HIGH (88%)</span></td>
               <td>+25 bps Growth Nowcast Revision</td>

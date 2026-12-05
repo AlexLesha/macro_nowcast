@@ -480,6 +480,46 @@ export default function UnifiedNowcastDashboard() {
           </div>
         )}
 
+        {/* PROMETHEUS DAILY FCTI & SYSTEMATIC SIGNALS STRIP */}
+        {execData?.prometheus_signals && (() => {
+          const ps = execData.prometheus_signals;
+          const liqState = String(ps.liquidity_state || "NEUTRAL").toUpperCase();
+          const fctiZ = Number(ps.fcti_z ?? 0);
+          return (
+            <div className="relative z-10 mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-2 text-slate-300">
+                <span className="flex items-center gap-1.5 text-amber-400 font-bold">
+                  <Activity className="h-3.5 w-3.5" />
+                  PROMETHEUS DAILY FCTI:
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded border font-bold ${
+                    liqState === "TIGHTENING"
+                      ? "bg-rose-950/70 border-rose-700 text-rose-300"
+                      : liqState === "EASING"
+                        ? "bg-emerald-950/70 border-emerald-700 text-emerald-300"
+                        : "bg-slate-900 border-slate-700 text-cyan-300"
+                  }`}
+                >
+                  {fctiZ >= 0 ? "+" : ""}{fctiZ.toFixed(2)}σ &bull; {liqState}
+                </span>
+                <span className="text-slate-400">
+                  8-Regime: <strong className="text-slate-200">{ps.compressed_5_regime || ps.dominant_8_regime}</strong>
+                </span>
+                {ps.derisk_triggered && (
+                  <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-700 text-rose-300 font-bold">
+                    SYSTEMATIC DE-RISK WARNING (Net β {Number(ps.net_equity_beta ?? 0).toFixed(2)})
+                  </span>
+                )}
+              </div>
+              <Link href="/liquidity-allocation" className="text-amber-300 hover:text-amber-200 font-semibold flex items-center gap-1">
+                <span>Systematic Portfolio</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          );
+        })()}
+
         {/* VP MACRO RISK CROSS-CHECK PILL STRIP */}
         {vpRadar?.macro_risk && (
           <div className="relative z-10 mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">

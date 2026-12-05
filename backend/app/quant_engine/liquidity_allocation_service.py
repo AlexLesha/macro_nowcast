@@ -429,10 +429,12 @@ class LiquidityAllocationService:
         precomputed_opt: Optional[Dict[str, Any]] = None,
         precomputed_cftc: Optional[List[Dict[str, Any]]] = None,
         precomputed_scenarios: Optional[Dict[str, Any]] = None,
+        precomputed_prometheus: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Builds (or serves cached) complete `/liquidity-allocation` payload combining:
-        GlobalMacroStateManager + LiquidityEngine + MacroPlumbing + PortfolioOptimizer + 42Macro + CFTC + Scenarios.
+        GlobalMacroStateManager + LiquidityEngine + MacroPlumbing + PortfolioOptimizer +
+        PrometheusSystematicEngine + 42Macro + CFTC + Scenarios.
         """
         now = time.time()
         all_precomputed = all(x is not None for x in (precomputed_liq, precomputed_ftm, precomputed_gms, precomputed_plumbing, precomputed_opt))
@@ -444,7 +446,7 @@ class LiquidityAllocationService:
                     return _sanitize_floats(cached_m)
             try:
                 db_cached = StockCompressedStore.get_macro_liquidity_payload(_ALLOC_CACHE_KEY, max_age_seconds=900)
-                if db_cached and (db_cached.get("portfolio_optimizer") or {}).get("assets"):
+                if db_cached and (db_cached.get("portfolio_optimizer") or {}).get("assets") and db_cached.get("prometheus_systematic"):
                     with _MEM_LOCK:
                         _MEM_CACHE["payload"] = db_cached
                         _MEM_CACHE["timestamp"] = now
@@ -500,7 +502,18 @@ class LiquidityAllocationService:
                 logger.warning(f"[LiquidityAllocationService] Portfolio optimizer notice: {e}")
                 return {}
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        def _run_prometheus():
+            try:
+                try:
+                    from app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+                except ImportError:
+                    from backend.app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+                return PrometheusSystematicEngine.build_full_payload(force_refresh=force_refresh, force_network=False)
+            except Exception as e:
+                logger.warning(f"[LiquidityAllocationService] Prometheus engine notice: {e}")
+                return {}
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
             plumb_fut = (
                 None
                 if precomputed_plumbing is not None
@@ -512,9 +525,11 @@ class LiquidityAllocationService:
                 )
             )
             opt_fut = None if precomputed_opt is not None else pool.submit(_run_optimizer)
+            prom_fut = None if precomputed_prometheus is not None else pool.submit(_run_prometheus)
 
             plumbing_state = precomputed_plumbing if precomputed_plumbing is not None else plumb_fut.result()
             portfolio_optimizer = precomputed_opt if precomputed_opt is not None else opt_fut.result()
+            prometheus_systematic = precomputed_prometheus if precomputed_prometheus is not None else prom_fut.result()
 
         # Ensure LiquidityEngineCard receives complete synchronized plumbing + alias keys
         liq_enriched = dict(liq)
@@ -581,6 +596,7 @@ class LiquidityAllocationService:
             "global_macro_state": gms,
             "macro_plumbing_state": plumbing_state,
             "portfolio_optimizer": portfolio_optimizer,
+            "prometheus_systematic": prometheus_systematic,
             "cftc_positioning": cftc_summary,
             "kiss_portfolio": kiss_portfolio,
             "liquidity": liq_enriched,

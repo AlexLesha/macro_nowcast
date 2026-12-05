@@ -743,6 +743,14 @@ def _compute_live_executive_summary_sync(force: bool = False):
         pass
 
     refresh_state = get_latest_refresh_payload()
+    try:
+        try:
+            from app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+        except ImportError:
+            from backend.app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+        prom_signals = PrometheusSystematicEngine.get_summary_for_global_state()
+    except Exception:
+        prom_signals = {}
     active_quad_label = str(us_row.get("active_quad", "Q3")).replace("Quad ", "Q").replace("QUAD_", "Q")
     res = {
         "status": "ok",
@@ -763,6 +771,7 @@ def _compute_live_executive_summary_sync(force: bool = False):
             "vix_1y_pct": m3["vix_1y_pct"],
             "cosigner_state": m3["cosigner_state"],
         },
+        "prometheus_signals": prom_signals,
         "card_a_kiss_portfolio": ftm["kiss_and_drmo"]["kiss_portfolio"],
         "card_b_3fourteen_raa": {
             "equities_pct": eq_raa,
@@ -854,6 +863,7 @@ def _compute_live_framework_synthesis_sync(force: bool = False):
         "authors": authors,
         "frameworks": authors,
         "contradictions": synth.get("contradictions", []),
+        "prometheus_signals": gms.get("prometheus_signals") or synth.get("prometheus_signals") or {},
         "live_stream_label": synth.get("live_stream_label", f"US {current_quad} • 42M {grid_label}"),
         "what_changed_summary_markdown": (
             f"• Live Regime Convergence: US Macro Quad is {current_quad} (Forward: {fwd_quad}) while 42 Macro GRID signals {grid_label} ({risk_off_pct}% Risk-Off CACRI).\n"

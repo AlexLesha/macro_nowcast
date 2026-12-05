@@ -60,7 +60,8 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
   const sim = data.similarity_1965;
 
   const housingAlert = growth?.housing_recession_alert;
-  const profitImpulse = growth?.kalecki_levy_profit_impulse;
+  const profitImpulse = growth?.kalecki_profit_impulse || growth?.kalecki_levy_profit_impulse;
+  const outputLaborDiv = growth?.output_labor_divergence;
   const forwardLaborLead = growth?.forward_pmi_labor_lead;
   const forwardPricesLead = inflation?.forward_prices_paid_lead;
   const promDecomp = inflation?.prometheus_decomposition;
@@ -124,23 +125,74 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
             ))}
           </div>
 
-          {/* Kalecki-Levy & Housing Recession Alert */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+          {/* Kalecki-Levy, Output vs Labor Divergence & Housing Recession Alert */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
             {/* Kalecki-Levy */}
-            <div className="bg-[#0a101c] p-2.5 rounded border border-slate-800 text-sm font-mono">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-slate-400 font-semibold">KALECKI-LEVY IMPULSE</span>
+            <div
+              className={`p-2.5 rounded border text-sm font-mono ${
+                profitImpulse?.profit_to_labor_loop_risk
+                  ? "bg-rose-950/30 border-rose-800"
+                  : "bg-[#0a101c] border-slate-800"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <span className="text-xs text-slate-400 font-semibold">KALECKI PROFIT IMPULSE</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded text-xs font-bold ${
-                    profitImpulse.state === "EXPANSIONARY"
+                  className={`px-1.5 py-0.2 rounded text-[11px] font-bold ${
+                    profitImpulse?.state === "EXPANDING" || profitImpulse?.state === "EXPANSIONARY"
                       ? "text-emerald-400 bg-emerald-950"
-                      : "text-amber-400 bg-amber-950"
+                      : profitImpulse?.state === "CONTRACTING" || profitImpulse?.state === "CONTRACTIONARY"
+                        ? "text-rose-400 bg-rose-950"
+                        : "text-amber-400 bg-amber-950"
                   }`}
                 >
-                  {profitImpulse.state}
+                  {profitImpulse?.state || "NEUTRAL"}
                 </span>
               </div>
-              <p className="text-xs text-slate-400">{profitImpulse.description}</p>
+              <p className="text-[11px] text-slate-400 leading-snug">{profitImpulse?.description}</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[10px] text-slate-400">
+                <span>Score: <strong className="text-slate-200">{Number(profitImpulse?.impulse_score ?? 0) >= 0 ? "+" : ""}{profitImpulse?.impulse_score ?? 0}</strong></span>
+                {profitImpulse?.ip_investment_yoy !== undefined && (
+                  <span>IP Capex: <strong className="text-cyan-300">{profitImpulse.ip_investment_yoy > 0 ? "+" : ""}{profitImpulse.ip_investment_yoy}%</strong></span>
+                )}
+                {profitImpulse?.corporate_profits_cp_yoy !== undefined && (
+                  <span>CP: <strong className="text-slate-200">{profitImpulse.corporate_profits_cp_yoy > 0 ? "+" : ""}{profitImpulse.corporate_profits_cp_yoy}%</strong></span>
+                )}
+              </div>
+              {profitImpulse?.profit_to_labor_loop_risk && (
+                <div className="mt-1 text-[10px] font-bold text-rose-400">
+                  PROFIT_TO_LABOR_LOOP_RISK
+                </div>
+              )}
+            </div>
+
+            {/* Output vs Household Labor Divergence */}
+            <div
+              className={`p-2.5 rounded border text-sm font-mono ${
+                outputLaborDiv?.diverging
+                  ? "bg-amber-950/30 border-amber-700 text-amber-200"
+                  : "bg-[#0a101c] border-slate-800 text-slate-300"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <span className="text-xs text-slate-400 font-semibold">OUTPUT VS. LABOR</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[11px] font-bold ${
+                    outputLaborDiv?.diverging
+                      ? "text-amber-300 bg-amber-950"
+                      : "text-emerald-400 bg-emerald-950"
+                  }`}
+                >
+                  {outputLaborDiv?.diverging ? "DIVERGING" : "ALIGNED"}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 leading-snug">
+                {outputLaborDiv?.description || "Output growth and CE16OV household employment aligned."}
+              </p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[10px] text-slate-400">
+                <span>CE16OV 6M: <strong className={Number(outputLaborDiv?.ce16ov_6m_ann_pct ?? 1) <= 0.25 ? "text-amber-300" : "text-emerald-300"}>{outputLaborDiv?.ce16ov_6m_ann_pct ?? 1.0}%</strong></span>
+                <span>CIVPART: <strong className="text-slate-200">{outputLaborDiv?.civpart_level ?? 62.6}%</strong></span>
+              </div>
             </div>
 
             {/* Housing Alert */}
@@ -151,16 +203,16 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
                   : "bg-[#0a101c] border-slate-800 text-slate-300"
               }`}
             >
-              <div className="flex items-center justify-between mb-1">
-                <span className="font-semibold flex items-center gap-1">
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <span className="text-xs font-semibold flex items-center gap-1">
                   {housingAlert.is_active ? <AlertTriangle className="h-3 w-3 text-rose-400" /> : null}
-                  HOUSING RECESSION ALERT
+                  HOUSING RECESSION
                 </span>
-                <span className="text-xs font-bold">
-                  {housingAlert.drawdown_pct}% PEAK DD
+                <span className="text-[11px] font-bold">
+                  {housingAlert.drawdown_pct}% DD
                 </span>
               </div>
-              <p className="text-xs text-slate-400">{housingAlert.status}</p>
+              <p className="text-[11px] text-slate-400 leading-snug">{housingAlert.status}</p>
             </div>
           </div>
 

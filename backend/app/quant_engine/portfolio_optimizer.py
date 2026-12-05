@@ -444,6 +444,16 @@ class PortfolioOptimizerEngine:
                 "live_kiss_pct": live_kiss_mapped.get(tk, 0.0),
             })
 
+        prom_summary: Dict[str, Any] = {}
+        try:
+            try:
+                from app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+            except ImportError:
+                from backend.app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+            prom_summary = PrometheusSystematicEngine.get_summary_for_global_state()
+        except Exception:
+            prom_summary = {}
+
         payload = {
             "title": "Institutional Multi-Asset Portfolio Optimization (Riskfolio-Lib HRP & CVaR)",
             "as_of_utc": now_iso,
@@ -464,6 +474,7 @@ class PortfolioOptimizerEngine:
             "live_kiss_weights": live_kiss_mapped,
             "portfolio_metrics": portfolio_metrics,
             "assets": assets_table,
+            "prometheus_systematic_summary": prom_summary,
             "methodology_notes": [
                 "Hierarchical Risk Parity (HRP) clusters assets into a correlation dendrogram via single linkage and allocates weights inverse to cluster variance.",
                 "Regime conditioning selects between Bounded Max Sharpe (Goldilocks/Reflation + Liquidity Expansion), 95% Min-CVaR Tail Shield (Deflation/Inflation/Contraction), and balanced HRP.",

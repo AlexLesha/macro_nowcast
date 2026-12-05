@@ -67,6 +67,8 @@ def get_health(db: Session = Depends(get_db)):
 # ----------------------------------------------------
 # Global Macro State Endpoint (Single Source of Truth)
 # ----------------------------------------------------
+@api_router.get("/v1/global-macro-state")
+@api_router.get("/global-macro-state")
 @api_router.get("/v1/macro/global-state")
 @api_router.get("/macro/global-state")
 def get_global_macro_state_endpoint(force: bool = False):
@@ -1330,10 +1332,21 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
     tga_val = float(gms.get("liquidity", {}).get("tga_balance_bn", 780.0))
     debt_liq = float(gms.get("liquidity", {}).get("debt_to_liquidity_pct", 114.0))
     glob_liq_tn = float(gms.get("liquidity", {}).get("global_liquidity_usd_tn", 106.4))
-    rate_10y = float(gms.get("volatility_plumbing", {}).get("nominal_10y", 4.30))
-    real_10y = float(gms.get("volatility_plumbing", {}).get("real_rate_10y", 1.88))
-    move_val = float(gms.get("volatility_plumbing", {}).get("move_index", 96.0))
-    vix_val = float(gms.get("volatility_plumbing", {}).get("vix", 14.8))
+    vol_plumb = gms.get("volatility_and_plumbing") or gms.get("volatility_plumbing") or {}
+    rate_10y = float(vol_plumb.get("nominal_10y_yield_pct", vol_plumb.get("nominal_10y", 4.30)))
+    real_10y = float(vol_plumb.get("real_10y_yield_pct", vol_plumb.get("real_rate_10y", 1.88)))
+    move_val = float(vol_plumb.get("move_index", 96.0))
+    vix_val = float(vol_plumb.get("vix", 14.8))
+    prom_sig = gms.get("prometheus_signals") or {}
+    if not prom_sig:
+        try:
+            try:
+                from app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+            except ImportError:
+                from backend.app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+            prom_sig = PrometheusSystematicEngine.get_summary_for_global_state()
+        except Exception:
+            prom_sig = {}
 
     # 2. 42 Macro Live Grid & Matrix
     try:
@@ -1369,9 +1382,11 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
     breakeven_10y = bond_stress.get("yield_decomposition", {}).get("breakeven_10y_inflation_pct", 2.35)
     core_pce_yoy = inflation.get("core_pce_nowcast_yoy", 2.85)
     demand_split = inflation.get("demand_vs_supply_split", {}).get("demand_pct", 72)
-    housing_dd = growth.get("housing_recession_alert_3fourteen", {}).get("drawdown_pct", -0.8)
-    housing_curr = growth.get("housing_recession_alert_3fourteen", {}).get("current_level", 920.0)
-    kl_imp = growth.get("kalecki_levy_household_profit_impulse", {})
+    housing_alert = growth.get("housing_recession_alert") or growth.get("housing_recession_alert_3fourteen") or {}
+    housing_dd = housing_alert.get("drawdown_pct", -0.8)
+    housing_curr = housing_alert.get("current_level", 920.0)
+    kl_imp = growth.get("kalecki_levy_profit_impulse") or growth.get("kalecki_levy_household_profit_impulse") or {}
+    out_lab_div = growth.get("output_labor_divergence") or {}
 
     # 4. 3Fourteen FCTE Core Holdings
     top_fcte_tickers = ["NVDA", "TPL", "CBOE", "LMT", "ANET", "CEG"]
@@ -1472,18 +1487,18 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
             "firm": "Prometheus Macro",
             "badgeColor": "border-amber-500/50 text-amber-400 bg-amber-950/40",
             "avatarGradient": "from-amber-600 to-orange-700",
-            "defaultStatedRegime": f"Regime Analog (Nowcast: {real_gdp_yoy:.1f}% GDP | {headline_cpi_yoy:.2f}% CPI)",
-            "defaultGrowthCall": f"Kalecki-Levy Household Impulse: {kl_imp.get('state', 'EXPANSIONARY')}",
-            "defaultGrowthDetail": f"Household dissaving buffers private consumption (Impulse score: {kl_imp.get('impulse_score', 0.42):+.2f}).",
-            "defaultInflationCall": f"Demand-Driven PCE: {demand_split}%",
-            "defaultInflationDetail": "Core Sticky Services remain sticky above 3.2% while supply shocks are secondary.",
-            "defaultLiquidityView": f"Global Central Bank M2 (${glob_liq_tn:.1f}T)",
-            "defaultLiquidityDetail": "Global central bank balance sheets stabilizing; monetary pressure gauge neutral.",
-            "bondStance": "Neutral / Selective TIPS ($TIP)",
-            "bondDetail": f"Mahalanobis distance scoring indicates positive real yield spread ({real_10y:.2f}%) favors TIPS over nominal duration.",
-            "defaultBullish": ["$SPY", "$PDBC", "$TIP", "$GLD"],
-            "defaultBearish": ["$IEF", "$TLT"],
-            "defaultQuote": "Narrative follows data: Household wealth effect is generating profit flows that offset higher policy rates.",
+            "defaultStatedRegime": f"{prom_sig.get('compressed_5_regime', 'REFLATION').replace('_', ' ')} (FCTI {prom_sig.get('fcti_z', 0.0):+.2f}σ • {prom_sig.get('liquidity_state', 'NEUTRAL')})",
+            "defaultGrowthCall": f"Kalecki Impulse: {prom_sig.get('kalecki_profit_impulse', kl_imp.get('state', 'NEUTRAL'))} | Labor: {prom_sig.get('output_labor_divergence', out_lab_div.get('status', 'ALIGNED'))}",
+            "defaultGrowthDetail": f"Real GDP {real_gdp_yoy:.1f}% YoY vs CE16OV {out_lab_div.get('ce16ov_6m_ann_pct', 1.0):+.2f}% ann (Kalecki {kl_imp.get('impulse_score', 0.0):+.2f}; De-risk: {prom_sig.get('derisk_bubble_status', 'NORMAL_RISK_BUDGET')}).",
+            "defaultInflationCall": f"Demand-Driven PCE: {demand_split}% | CPI {headline_cpi_yoy:.2f}%",
+            "defaultInflationDetail": f"Sticky services pressure vs supply vectors; Core PCE tracking {core_pce_yoy:.2f}%.",
+            "defaultLiquidityView": f"Daily FCTI {prom_sig.get('fcti_z', 0.0):+.2f}σ ({prom_sig.get('liquidity_state', 'NEUTRAL')})",
+            "defaultLiquidityDetail": f"Global CB M2 ${glob_liq_tn:.1f}T • 8-Regime: {prom_sig.get('dominant_8_regime', 'G+ I+ L_EASE')} • Net β {prom_sig.get('net_equity_beta', 0.45):+.2f}.",
+            "bondStance": prom_sig.get("treasury_overlay_label", "Neutral / Selective TIPS ($TIP)"),
+            "bondDetail": f"Real 10Y {real_10y:.2f}% • SHY Cash Buffer {prom_sig.get('cash_buffer_pct', 40.0):.1f}% • Crisis Sleeve {prom_sig.get('crisis_sleeve_weight_pct', 6.0):.1f}% ($GLD+$TIP+$VIXY).",
+            "defaultBullish": ["$SHY", "$GLD", "$TIP"] if prom_sig.get("tightening_override_active") or prom_sig.get("derisk_triggered") else ["$SPY", "$PDBC", "$TIP", "$GLD"],
+            "defaultBearish": ["$SPY_HEDGE", "$TLT"] if prom_sig.get("derisk_triggered") else (["$TLT", "$IEF"] if prom_sig.get("treasury_overlay_signal") == "HOLD_TBILLS_CUTS_PRICED" else ["$VIXY"]),
+            "defaultQuote": "Narrative follows data: measure financial conditions daily via FCTI and scale risk strictly to the 15% max-drawdown budget.",
             "defaultUrl": "https://www.prometheus-macro.com"
         },
         {
@@ -1624,7 +1639,8 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
         "live_stream_label": f"US {current_quad} • 42M {regime_42}",
         "frameworks": frameworks,
         "authors": frameworks,
-        "contradictions": contradictions
+        "contradictions": contradictions,
+        "prometheus_signals": prom_sig,
     })
 
 

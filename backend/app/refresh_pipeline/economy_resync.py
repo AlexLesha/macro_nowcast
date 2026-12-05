@@ -53,7 +53,7 @@ VP_AND_MACRO_EXTRA_FRED_SERIES: List[str] = [
     "TOTLL", "WALCL", "WTREGEN", "NFCI", "BAMLH0A0HYM2", "T5YIFR",
     "DCOILWTICO", "RRPONTSYD", "T10Y2Y", "DGS3MO", "DFF", "FEDFUNDS",
     "ECBDFR", "ECBASSETSW", "JPNASSETS", "DEXUSEU", "DEXJPUS", "DTWEXBGS",
-    "NCBEILQ027S",
+    "NCBEILQ027S", "CE16OV", "CIVPART", "CP", "Y001RC1Q027SBEA",
 ]
 
 
@@ -264,11 +264,13 @@ class EconomyHistoricalResyncOrchestrator:
             from app.quant_engine.liquidity_engine import LiquidityEngine
             from app.quant_engine.global_macro_state import GlobalMacroStateManager
             from app.quant_engine.scenarios_engine import ScenariosEngine
+            from app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
         except ImportError:
             from backend.app.quant_engine.liquidity_allocation_service import LiquidityAllocationService
             from backend.app.quant_engine.liquidity_engine import LiquidityEngine
             from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
             from backend.app.quant_engine.scenarios_engine import ScenariosEngine
+            from backend.app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
 
         cftc_items = LiquidityAllocationService.get_cftc_cached(force_refresh=True)
         cftc_written = 0
@@ -282,11 +284,13 @@ class EconomyHistoricalResyncOrchestrator:
 
         clear_fred_series_cache()
         liq_suite = LiquidityEngine.build_complete_liquidity_payload(force_refresh=True)
+        prom_payload = PrometheusSystematicEngine.build_full_payload(force_refresh=True, force_network=False)
         gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=True, liq_suite=liq_suite)
         ScenariosEngine.build_scenarios_payload(force=True)
         return {
             "cftc_contracts_written": cftc_written,
             "net_liquidity_usd_bn": ((gms or {}).get("liquidity") or {}).get("net_liquidity_usd_bn"),
+            "prometheus_regime": ((prom_payload or {}).get("prometheus_signals") or {}).get("dominant_8_regime"),
         }
 
     async def _step_commodities_slow_cache(self) -> Dict[str, Any]:

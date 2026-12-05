@@ -389,7 +389,19 @@ class RefreshPipelineOrchestrator:
             snapshot.debt_to_liquidity_pct = float(glob_liq.get("us_debt_to_liquidity_pct", 140.0))
             db.commit()
 
-            # Group 3: Atomically refresh Central Global Macro State, Portfolio Optimizer & Unified Allocation Payload
+            # Group 3: Atomically refresh Prometheus Systematic Engine, Global Macro State, Portfolio Optimizer & Unified Allocation Payload
+            prom_res = None
+            try:
+                from app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+                prom_res = PrometheusSystematicEngine.build_full_payload(
+                    force_refresh=True,
+                    force_network=False,
+                    growth_nowcast=growth,
+                    inflation_nowcast=inflation,
+                )
+            except Exception as prom_err:
+                logger.warning(f"[Pipeline] PrometheusSystematicEngine sync notice: {prom_err}")
+
             gms = None
             try:
                 from app.quant_engine.global_macro_state import GlobalMacroStateManager
@@ -434,6 +446,7 @@ class RefreshPipelineOrchestrator:
                     precomputed_opt=opt_res,
                     precomputed_cftc=cftc_summary,
                     precomputed_scenarios=scenarios_data,
+                    precomputed_prometheus=prom_res,
                 )
             except Exception as alloc_err:
                 logger.warning(f"[Pipeline] LiquidityAllocationService sync notice: {alloc_err}")

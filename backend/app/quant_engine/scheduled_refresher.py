@@ -71,6 +71,14 @@ class AdaptiveDataRefresher:
         etf_success = await BenchmarkETFCacheManager.warm_cache()
         try:
             try:
+                from app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+            except ImportError:
+                from backend.app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
+            await asyncio.to_thread(PrometheusSystematicEngine.build_full_payload, True, False)
+        except Exception as prom_err:
+            logger.warning(f"[Refresher] Prometheus Systematic daily sync notice: {prom_err}")
+        try:
+            try:
                 from app.quant_engine.options_dual_clock import refresh_options_vol_history_async
             except ImportError:
                 from backend.app.quant_engine.options_dual_clock import refresh_options_vol_history_async

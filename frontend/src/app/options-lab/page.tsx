@@ -508,10 +508,10 @@ export default function OptionsLabPage() {
                     </div>
                     <div
                       className={`font-bold whitespace-normal break-words ${glTap.two_year_vs_fed_funds?.tone === "rose"
-                          ? "text-rose-400"
-                          : glTap.two_year_vs_fed_funds?.tone === "amber"
-                            ? "text-amber-300"
-                            : "text-slate-200"
+                        ? "text-rose-400"
+                        : glTap.two_year_vs_fed_funds?.tone === "amber"
+                          ? "text-amber-300"
+                          : "text-slate-200"
                         }`}
                     >
                       {glTap.two_year_vs_fed_funds?.label || "—"}
@@ -523,10 +523,10 @@ export default function OptionsLabPage() {
                     </div>
                     <div
                       className={`font-bold whitespace-normal break-words ${glTap.yen_carry_tap?.tone === "rose"
-                          ? "text-rose-400"
-                          : glTap.yen_carry_tap?.tone === "amber"
-                            ? "text-amber-300"
-                            : "text-emerald-400"
+                        ? "text-rose-400"
+                        : glTap.yen_carry_tap?.tone === "amber"
+                          ? "text-amber-300"
+                          : "text-emerald-400"
                         }`}
                     >
                       USD/JPY {Number(glTap.yen_carry_tap?.chg_20d_pct ?? 0) >= 0 ? "+" : ""}{glTap.yen_carry_tap?.chg_20d_pct ?? 0}% &bull; {glTap.yen_carry_tap?.label || "Carry Open"}
@@ -538,10 +538,10 @@ export default function OptionsLabPage() {
                     </div>
                     <div
                       className={`font-bold whitespace-normal break-words ${glTap.hy_credit_stress?.tone === "rose"
-                          ? "text-rose-400"
-                          : glTap.hy_credit_stress?.tone === "amber"
-                            ? "text-amber-300"
-                            : "text-emerald-400"
+                        ? "text-rose-400"
+                        : glTap.hy_credit_stress?.tone === "amber"
+                          ? "text-amber-300"
+                          : "text-emerald-400"
                         }`}
                     >
                       OAS {glTap.hy_credit_stress?.hy_oas_pct ?? "—"}% ({Number(glTap.hy_credit_stress?.chg_20d_bps ?? 0) >= 0 ? "+" : ""}{glTap.hy_credit_stress?.chg_20d_bps ?? 0} bps) &bull; {glTap.hy_credit_stress?.label || "Calm"}
@@ -604,7 +604,7 @@ export default function OptionsLabPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-1 gap-1 text-s">
+              <div className="grid grid-cols-1 lg:grid-cols-1 gap-1 text-xs">
                 <div className="space-y-1">
                   <p className="text-slate-200 font-sans leading-relaxed">
                     <strong className="font-mono text-amber-300">Dominance Override:</strong>{" "}

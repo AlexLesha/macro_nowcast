@@ -46,14 +46,19 @@ BENCHMARK_ETF_REGISTRY: Dict[str, str] = {
     "SPLV": "Invesco S&P 500 Low Volatility ETF",
     "IWM": "iShares Russell 2000 ETF",
     "QQQ": "Invesco QQQ Trust (Mega-Cap Tech)",
-    # 7 Macro & Cross-Asset Benchmarks
+    # Macro, Treasury, Inflation, Commodities & Vol Benchmarks
     "SPY": "SPDR S&P 500 ETF Trust (Market Beta)",
     "TLT": "iShares 20+ Year Treasury Bond ETF",
     "IEF": "iShares 7-10 Year Treasury Bond ETF",
+    "SHY": "iShares 1-3 Year Treasury Bond ETF",
     "TIP": "iShares TIPS Bond ETF (Real Yields)",
     "UUP": "Invesco DB US Dollar Index Bullish Fund",
     "USO": "United States Oil Fund",
+    "PDBC": "Invesco Optimum Yield Diversified Commodity ETF",
     "GLD": "SPDR Gold Shares (Debasement Anchor)",
+    "SLV": "iShares Silver Trust",
+    "VIXY": "ProShares VIX Short-Term Futures ETF",
+    "VNQ": "Vanguard Real Estate ETF",
 }
 
 _BENCHMARK_DB_CACHE_KEY = "benchmark_etf_26_daily_v1"

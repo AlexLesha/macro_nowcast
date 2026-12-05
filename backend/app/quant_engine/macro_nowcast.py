@@ -86,8 +86,10 @@ def compute_growth_nowcast(
     # Inverted Initial Claims RoC: claims falling is positive growth momentum
     claims_raw_roc = _live_fred_yoy("ICSA", 52, -4.2)
     inv_claims_roc = round(-1.0 * claims_raw_roc, 2)
-    # Industrial Production + Equipment Capex
-    ip_roc = _live_fred_yoy("INDPRO", 12, 1.45)
+    # Industrial Production + IP Equipment Capex Counterweight (Y001RC1Q027SBEA)
+    indpro_yoy = _live_fred_yoy("INDPRO", 12, 1.45)
+    ip_inv_yoy = _live_fred_yoy("Y001RC1Q027SBEA", 4, 4.50) if ("Y001RC1Q027SBEA" in series_map or df_macro is None) else 4.50
+    ip_roc = round(0.60 * indpro_yoy + 0.40 * ip_inv_yoy, 2)
     # Housing Payrolls + Permits
     housing_payroll_roc = _live_fred_yoy("CES2023610001", 12, 1.80)
     permits_roc = _live_fred_yoy("UNDCONTSA", 12, 0.95)
@@ -184,6 +186,55 @@ def compute_growth_nowcast(
             "unrate_pct": lp.get("unrate_pct"),
         }
 
+    # Enriched Kalecki-Levy Profit Impulse & Output-vs-Household-Labor Divergence (DB-only <5ms)
+    kalecki_full: Dict[str, Any] = {}
+    output_labor_div: Dict[str, Any] = {}
+    try:
+        try:
+            from app.quant_engine.prometheus_systematic_engine import (
+                _load_macro_series_map,
+                compute_kalecki_profit_impulse,
+                compute_output_labor_divergence,
+            )
+        except ImportError:
+            from backend.app.quant_engine.prometheus_systematic_engine import (
+                _load_macro_series_map,
+                compute_kalecki_profit_impulse,
+                compute_output_labor_divergence,
+            )
+        prom_map = _load_macro_series_map(
+            ["PCEC96", "W875RX1", "PSAVERT", "GDPC1", "CE16OV", "CIVPART", "CP", "Y001RC1Q027SBEA", "MTS_NET_OUTLAYS"],
+            limit_per_series=60,
+            force_network=False,
+        )
+        kalecki_full = compute_kalecki_profit_impulse(prom_map)
+        output_labor_div = compute_output_labor_divergence(prom_map, real_gdp_yoy=round(real_gdp_nowcast * 0.92, 2))
+    except Exception:
+        kalecki_full = {}
+        output_labor_div = {
+            "status": "ALIGNED",
+            "diverging": False,
+            "output_yoy_pct": round(real_gdp_nowcast * 0.92, 2),
+            "ce16ov_6m_ann_pct": 1.0,
+            "civpart_level": 62.6,
+            "civpart_6m_delta": 0.0,
+            "description": "Output and household employment broadly aligned.",
+        }
+
+    kalecki_enriched = {
+        "impulse_score": kalecki_full.get("impulse_score", impulse_score),
+        "state": kalecki_full.get("state", impulse_state),
+        "description": kalecki_full.get("description", impulse_desc),
+        "savings_rate_level": kalecki_full.get("savings_rate_level", savings_rate),
+        "savings_rate_delta": savings_rate_delta,
+        "income_outlay_spread": round(income_outlay_spread, 2),
+        "consumer_dissaving_impulse": kalecki_full.get("consumer_dissaving_impulse", round(-savings_rate_delta, 2)),
+        "ip_investment_yoy": kalecki_full.get("ip_investment_yoy", ip_inv_yoy),
+        "corporate_profits_cp_yoy": kalecki_full.get("corporate_profits_cp_yoy", 3.2),
+        "fiscal_deficit_impulse_yoy": kalecki_full.get("fiscal_deficit_impulse_yoy", 0.0),
+        "profit_to_labor_loop_risk": kalecki_full.get("profit_to_labor_loop_risk", False),
+    }
+
     return {
         "real_gdp_nowcast_annualized": real_gdp_nowcast,
         "gdp_nowcast_qoq_saar": real_gdp_nowcast,
@@ -209,6 +260,8 @@ def compute_growth_nowcast(
             "industrial_production_capex": {
                 "weight": w_capex,
                 "roc": round(ip_roc, 2),
+                "indpro_yoy": round(indpro_yoy, 2),
+                "ip_investment_yoy": round(ip_inv_yoy, 2),
                 "contribution": round(contrib_capex, 2),
             },
             "housing_payroll_permits": {
@@ -217,14 +270,9 @@ def compute_growth_nowcast(
                 "contribution": round(contrib_housing, 2),
             },
         },
-        "kalecki_levy_profit_impulse": {
-            "impulse_score": impulse_score,
-            "state": impulse_state,
-            "description": impulse_desc,
-            "savings_rate_level": savings_rate,
-            "savings_rate_delta": savings_rate_delta,
-            "income_outlay_spread": round(income_outlay_spread, 2),
-        },
+        "kalecki_levy_profit_impulse": kalecki_enriched,
+        "kalecki_profit_impulse": kalecki_enriched,
+        "output_labor_divergence": output_labor_div,
         "housing_recession_alert": {
             "is_active": housing_alert_active,
             "drawdown_pct": drawdown_pct,
