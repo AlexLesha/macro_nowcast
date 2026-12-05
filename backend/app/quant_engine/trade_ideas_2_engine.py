@@ -773,10 +773,6 @@ class TradeIdeas2Engine:
             return _sanitize_floats(out)
 
         fred_gauges: List[Dict[str, Any]] = []
-        try:
-            fred_gauges = list(_load_bottleneck_fred_from_db().values())
-        except Exception:
-            fred_gauges = []
 
         return _sanitize_floats({
             "status": "building",
