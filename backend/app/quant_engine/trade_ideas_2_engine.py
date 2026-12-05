@@ -124,10 +124,10 @@ def _sanitize_floats(obj: Any) -> Any:
         if math.isnan(f) or math.isinf(f):
             return 0.0
         return f
-    if isinstance(obj, (int, np.integer)):
-        return int(obj)
     if isinstance(obj, (bool, np.bool_)):
         return bool(obj)
+    if isinstance(obj, (int, np.integer)):
+        return int(obj)
     return obj
 
 
