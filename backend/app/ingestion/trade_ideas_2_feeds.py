@@ -346,14 +346,14 @@ def fetch_lazy_prices_10q_diffs(
             return existing_payload
         return {"as_of_utc": datetime.now(timezone.utc).isoformat(), "diffs_by_acc": diffs_by_acc, "diffs_by_ticker": diffs_by_ticker}
 
-    target_set: Set[str] = {t.strip().upper() for t in tickers if t}
+    ordered_targets: List[str] = list(dict.fromkeys(t.strip().upper() for t in tickers if t))
     today = datetime.now(timezone.utc).date()
     start_dt = (today - timedelta(days=180)).isoformat()
     new_processed = 0
 
     try:
         with httpx.Client(headers=SEC_EDGAR_HEADERS, timeout=10.0) as client:
-            for tk in sorted(target_set)[:18]:
+            for tk in ordered_targets[:24]:
                 r = client.get(
                     SEC_EFTS_URL,
                     params={
@@ -456,33 +456,36 @@ _CANONICAL_BEA_ASC280_CLUSTERS: List[Dict[str, Any]] = [
         "cluster_id": "POWER_GRID_ELECTRIFICATION",
         "title": "High-Voltage Grid, Transformers & Power Generation Bottleneck",
         "bea_io_code": "335311 (Power, Distribution & Specialty Transformers)",
-        "fred_drivers": ["TLPWRCONS", "NEWORDER"],
+        "fred_drivers": ["TLPWRCONS", "CAPUTLG335S", "NEWORDER"],
         "tier1_end_demand": "Hyperscale Data Centers & Utility Grid Modernization",
         "tier2_3_bottlenecks": ["Electrical Switchgear", "Grain-Oriented Electrical Steel", "Turbine Castings"],
         "asc280_customer_anchors": ["Utilities ($NEE, $DUK, $CEG)", "Hyperscalers ($MSFT, $AMZN)"],
         "supplier_tickers": ["POWL", "ETN", "VRT", "GEV", "EMR", "HUBB", "MYRG", "EME"],
+        "tier1_benchmark_etf": "XLU",
         "confirmation_tickers": ["XLI", "XLU", "CPER"],
     },
     {
         "cluster_id": "SEMICAP_LITHOGRAPHY_PACKAGING",
         "title": "Wafer Fab Equipment, Substrates & Advanced Packaging Bottleneck",
         "bea_io_code": "333242 (Semiconductor Machinery Manufacturing)",
-        "fred_drivers": ["AMTMUO", "NEWORDER"],
+        "fred_drivers": ["IPG3344S", "AMTMUO", "NEWORDER"],
         "tier1_end_demand": "AI Compute & Foundry Capacity Expansion",
         "tier2_3_bottlenecks": ["HBM Memory Testing", "Ultra-Pure Chemicals", "Thermal Metrology"],
         "asc280_customer_anchors": ["TSM / NVDA / AVGO (>10% ASC 280 concentration)"],
         "supplier_tickers": ["AMAT", "LRCX", "KLAC", "ENTG", "ONTO", "ACLS", "COHR", "MPWR"],
+        "tier1_benchmark_etf": "SMH",
         "confirmation_tickers": ["SMH", "XLK"],
     },
     {
         "cluster_id": "INDUSTRIAL_RESHORING_FAB",
         "title": "Non-Residential Manufacturing Construction & Heavy Capex",
         "bea_io_code": "233200 / 333120 (Industrial Structures & Heavy Machinery)",
-        "fred_drivers": ["TLMFGCONS", "AMTMUO"],
-        "tier1_end_demand": "US Domestic Mega-Projects & Defense Re-Armament",
-        "tier2_3_bottlenecks": ["Aggregates & Crane Rigging", "Precision Fasteners", "Industrial HVAC"],
-        "asc280_customer_anchors": ["DoD / Prime Contractors ($LMT, $RTX, $GD)"],
-        "supplier_tickers": ["URI", "MLM", "VMC", "MTZ", "PRIM", "STRL", "DY", "HWM"],
+        "fred_drivers": ["TLMFGCONS", "AMTMUO", "MNFCTRIRSA"],
+        "tier1_end_demand": "US Domestic Mega-Projects & Factory Buildouts",
+        "tier2_3_bottlenecks": ["Aggregates & Crane Rigging", "Specialty E&C", "Industrial HVAC"],
+        "asc280_customer_anchors": ["US Mega-Project Contractors & Tier-1 OEMs"],
+        "supplier_tickers": ["URI", "MLM", "VMC", "MTZ", "PRIM", "STRL", "DY", "FIX"],
+        "tier1_benchmark_etf": "XLI",
         "confirmation_tickers": ["XLI", "XME"],
     },
     {
@@ -494,7 +497,56 @@ _CANONICAL_BEA_ASC280_CLUSTERS: List[Dict[str, Any]] = [
         "tier2_3_bottlenecks": ["Smelting / Concentrates", "Heavy Oilfield Tubulars", "Mining Fleet"],
         "asc280_customer_anchors": ["Global Smelters & Downstream Petrochemicals"],
         "supplier_tickers": ["FCX", "SCCO", "TECK", "HAL", "SLB", "BKR", "CF", "NTR"],
+        "tier1_benchmark_etf": "XLE",
         "confirmation_tickers": ["COPX", "CPER", "OIH", "XLE"],
+    },
+    {
+        "cluster_id": "DEFENSE_AEROSPACE_PROPULSION",
+        "title": "Aerospace Castings, Propellants & Defense Backlog Bottleneck",
+        "bea_io_code": "336411 / 336412 (Aerospace & Defense Propulsion Systems)",
+        "fred_drivers": ["ADXDNO", "AMTMUO"],
+        "tier1_end_demand": "Global Defense Re-Armament & Commercial Jet Engine Overhauls",
+        "tier2_3_bottlenecks": ["Single-Crystal Superalloys", "Solid Rocket Motors", "Defense Electronics"],
+        "asc280_customer_anchors": ["DoD / Prime Contractors ($LMT, $RTX, $GD, $NOC)"],
+        "supplier_tickers": ["HWM", "TDG", "CW", "BWXT", "KTOS", "CRS", "HEI", "AVAV"],
+        "tier1_benchmark_etf": "XLI",
+        "confirmation_tickers": ["XLI", "ITA"],
+    },
+    {
+        "cluster_id": "MARITIME_FREIGHT_CHOKEPOINTS",
+        "title": "Ocean Tankers, Container Lines & Rail/TL Freight Chokepoints",
+        "bea_io_code": "483111 / 482111 (Deep Sea Freight & Rail/Truckload Corridors)",
+        "fred_drivers": ["PCU4831114831115", "PCU484121484121", "MNFCTRIRSA"],
+        "tier1_end_demand": "Rerouted Sea Lanes, Fleet Aging & Inventory Restocking",
+        "tier2_3_bottlenecks": ["VLCC/Product Ton-Miles", "Containership Charter Rates", "Intermodal Chassis"],
+        "asc280_customer_anchors": ["Global Commodity Traders & Retail Shippers"],
+        "supplier_tickers": ["STNG", "FRO", "SBLK", "ZIM", "MATX", "UNP", "JBHT", "ODFL"],
+        "tier1_benchmark_etf": "IYT",
+        "confirmation_tickers": ["IYT", "XLI"],
+    },
+    {
+        "cluster_id": "NUCLEAR_BASELOAD_THERMAL_COOLING",
+        "title": "Nuclear Baseload Fuel, Valves & Data Center Liquid Cooling",
+        "bea_io_code": "221113 / 333415 (Nuclear Fuel & Industrial Heat Exchange)",
+        "fred_drivers": ["TLPWRCONS", "CAPUTLG335S"],
+        "tier1_end_demand": "24/7 AI Baseload Power PPAs & High-Density Rack Thermal Management",
+        "tier2_3_bottlenecks": ["Enriched Uranium Supply", "CDU Liquid Cooling", "ASME Nuclear Valves"],
+        "asc280_customer_anchors": ["Nuclear Utilities ($CEG, $VST) & Colocation REITs ($EQIX, $DLR)"],
+        "supplier_tickers": ["CCJ", "UEC", "MOD", "NVT", "FLS", "ITT", "SPXC", "AAON"],
+        "tier1_benchmark_etf": "XLU",
+        "confirmation_tickers": ["URA", "XLU"],
+    },
+    {
+        "cluster_id": "OPTICAL_INTERCONNECT_EDGE_POWER",
+        "title": "High-Speed Optical Transceivers, Co-Packaged Glass & Edge Power",
+        "bea_io_code": "334417 / 335921 (Optical Connectors & Fiber Interconnect)",
+        "fred_drivers": ["IPG3344S", "NEWORDER"],
+        "tier1_end_demand": "1.6T AI Cluster Scale-Up & Fiber Backhaul Buildouts",
+        "tier2_3_bottlenecks": ["EML Laser Diodes", "800G/1.6T Optical Engines", "High-Density Power Modules"],
+        "asc280_customer_anchors": ["Cloud Switching OEMs ($ANET, $CSCO) & Hyperscalers"],
+        "supplier_tickers": ["LITE", "FN", "GLW", "APH", "TEL", "AAOI", "ALGM", "AEIS"],
+        "tier1_benchmark_etf": "XLK",
+        "confirmation_tickers": ["SMH", "XLK"],
     },
 ]
 
@@ -512,7 +564,7 @@ def get_bea_io_supply_graph(
     if not force_refresh:
         try:
             cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=365 * 86400)
-            if cached and cached.get("clusters"):
+            if cached and len(cached.get("clusters") or []) >= len(_CANONICAL_BEA_ASC280_CLUSTERS):
                 return cached
         except Exception:
             pass
@@ -568,10 +620,20 @@ def fetch_ism_and_gdelt_bottlenecks(
     with ISM Manufacturing New Orders minus Customer Inventories from LaborAndPMIEngine.
     """
     cache_key = "ti2_ism_gdelt_v1"
+    gdelt_queries = {
+        "POWER_GRID_ELECTRIFICATION": '("power transformer" OR "electrical grid") ("shortage" OR "backlog" OR "bottleneck")',
+        "SEMICAP_LITHOGRAPHY_PACKAGING": '("semiconductor equipment" OR "wafer" OR "HBM") ("shortage" OR "capacity constraint")',
+        "INDUSTRIAL_RESHORING_FAB": '("manufacturing construction" OR "industrial machinery") ("backlog" OR "order book")',
+        "CRITICAL_METALS_CRUDE_REFINING": '("copper supply" OR "refinery outage" OR "smelting") ("shortage" OR "deficit")',
+        "DEFENSE_AEROSPACE_PROPULSION": '("aerospace supply chain" OR "jet engine" OR "defense backlog") ("shortage" OR "delay")',
+        "MARITIME_FREIGHT_CHOKEPOINTS": '("container shipping" OR "freight rates" OR "red sea" OR "panama canal") ("disruption" OR "congestion")',
+        "NUCLEAR_BASELOAD_THERMAL_COOLING": '("data center cooling" OR "nuclear power" OR "uranium supply") ("shortage" OR "constraint")',
+        "OPTICAL_INTERCONNECT_EDGE_POWER": '("optical transceiver" OR "fiber optic" OR "data center interconnect") ("shortage" OR "demand")',
+    }
     if not force_refresh:
         try:
             cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=24 * 3600)
-            if cached and cached.get("themes") is not None:
+            if cached and len(cached.get("themes") or {}) >= len(gdelt_queries):
                 return cached
         except Exception:
             pass
@@ -595,12 +657,6 @@ def fetch_ism_and_gdelt_bottlenecks(
     except Exception:
         pass
 
-    gdelt_queries = {
-        "POWER_GRID_ELECTRIFICATION": '("power transformer" OR "electrical grid") ("shortage" OR "backlog" OR "bottleneck")',
-        "SEMICAP_LITHOGRAPHY_PACKAGING": '("semiconductor equipment" OR "wafer" OR "HBM") ("shortage" OR "capacity constraint")',
-        "INDUSTRIAL_RESHORING_FAB": '("manufacturing construction" OR "industrial machinery") ("backlog" OR "order book")',
-        "CRITICAL_METALS_CRUDE_REFINING": '("copper supply" OR "refinery outage" OR "shipping disruption") ("shortage" OR "deficit")',
-    }
     themes: Dict[str, Dict[str, Any]] = {}
 
     if force_network:

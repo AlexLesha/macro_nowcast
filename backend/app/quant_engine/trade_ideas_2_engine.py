@@ -94,13 +94,19 @@ _MEM_CACHE: Dict[str, Any] = {
     "ttl_sec": 900.0,
 }
 
-BOTTLENECK_FRED_META: List[Dict[str, str]] = [
-    {"series_id": "AMTMUO", "label": "Manufacturers' Unfilled Orders (Durable Backlog)", "cluster": "SEMICAP_LITHOGRAPHY_PACKAGING"},
-    {"series_id": "NEWORDER", "label": "Core Capex New Orders (Ex-Aircraft)", "cluster": "POWER_GRID_ELECTRIFICATION"},
-    {"series_id": "PPICRM", "label": "PPI Crude Materials for Further Processing", "cluster": "CRITICAL_METALS_CRUDE_REFINING"},
-    {"series_id": "PPIITM", "label": "PPI Intermediate Demand Processed Goods", "cluster": "CRITICAL_METALS_CRUDE_REFINING"},
-    {"series_id": "TLMFGCONS", "label": "Total Private Manufacturing Construction Spending", "cluster": "INDUSTRIAL_RESHORING_FAB"},
-    {"series_id": "TLPWRCONS", "label": "Total Power & Electric Grid Construction Spending", "cluster": "POWER_GRID_ELECTRIFICATION"},
+BOTTLENECK_FRED_META: List[Dict[str, Any]] = [
+    {"series_id": "AMTMUO", "label": "Manufacturers' Unfilled Orders (Durable Backlog)", "cluster": "SEMICAP_LITHOGRAPHY_PACKAGING", "unit": "$M", "invert_for_tightness": False},
+    {"series_id": "NEWORDER", "label": "Core Capex New Orders (Ex-Aircraft)", "cluster": "POWER_GRID_ELECTRIFICATION", "unit": "$M", "invert_for_tightness": False},
+    {"series_id": "PPICRM", "label": "PPI Crude Materials for Further Processing", "cluster": "CRITICAL_METALS_CRUDE_REFINING", "unit": "idx", "invert_for_tightness": False},
+    {"series_id": "PPIITM", "label": "PPI Intermediate Demand Processed Goods", "cluster": "CRITICAL_METALS_CRUDE_REFINING", "unit": "idx", "invert_for_tightness": False},
+    {"series_id": "TLMFGCONS", "label": "Total Private Manufacturing Construction Spending", "cluster": "INDUSTRIAL_RESHORING_FAB", "unit": "$M", "invert_for_tightness": False},
+    {"series_id": "TLPWRCONS", "label": "Total Power & Electric Grid Construction Spending", "cluster": "POWER_GRID_ELECTRIFICATION", "unit": "$M", "invert_for_tightness": False},
+    {"series_id": "CAPUTLG335S", "label": "Capacity Utilization: Electrical Equipment & Switchgear", "cluster": "NUCLEAR_BASELOAD_THERMAL_COOLING", "unit": "%", "invert_for_tightness": False},
+    {"series_id": "MNFCTRIRSA", "label": "Manufacturers' Inventories-to-Sales Ratio (Bullwhip)", "cluster": "INDUSTRIAL_RESHORING_FAB", "unit": "ratio", "invert_for_tightness": True},
+    {"series_id": "PCU4831114831115", "label": "PPI Deep Sea Container Freight Rates", "cluster": "MARITIME_FREIGHT_CHOKEPOINTS", "unit": "idx", "invert_for_tightness": False},
+    {"series_id": "PCU484121484121", "label": "PPI General Freight Long-Distance Truckload", "cluster": "MARITIME_FREIGHT_CHOKEPOINTS", "unit": "idx", "invert_for_tightness": False},
+    {"series_id": "ADXDNO", "label": "Defense Capital Goods New Orders", "cluster": "DEFENSE_AEROSPACE_PROPULSION", "unit": "$M", "invert_for_tightness": False},
+    {"series_id": "IPG3344S", "label": "Industrial Production: Semiconductors & Components", "cluster": "OPTICAL_INTERCONNECT_EDGE_POWER", "unit": "idx", "invert_for_tightness": False},
 ]
 
 
@@ -176,27 +182,60 @@ def _weekly_macd_state(close_s: pd.Series) -> Tuple[float, float, bool, bool]:
 # Incremental Append-Only OHLCV & DB Loaders (Historical Policy Compliant)
 # ==============================================================================
 
-def _load_bottleneck_fred_from_db(limit_per_series: int = 36) -> Dict[str, Dict[str, Any]]:
-    """Hydrates the 6 FRED bottleneck series directly from `macro_series` DB (zero network calls)."""
-    s_ids = [m["series_id"] for m in BOTTLENECK_FRED_META]
+def _load_bottleneck_fred_from_db(
+    limit_per_series: int = 36,
+    allow_hydrate_missing: bool = False,
+) -> Dict[str, Dict[str, Any]]:
+    """
+    Hydrates all 12 FRED physical/freight/capacity/bullwhip series from `macro_series` DB.
+    When `allow_hydrate_missing=True`, ONLY ingests series IDs missing from DB via FredClient
+    (obeying historical policy & never re-fetching existing series).
+    """
+    s_ids = [str(m["series_id"]) for m in BOTTLENECK_FRED_META]
     grouped: Dict[str, List[Tuple[Any, float]]] = {}
-    try:
-        with SessionLocal() as db:
-            rows = (
-                db.query(MacroSeries.series_id, MacroSeries.date, MacroSeries.value)
-                .filter(MacroSeries.series_id.in_(s_ids))
-                .order_by(MacroSeries.series_id.asc(), MacroSeries.date.asc())
-                .all()
-            )
-        for sid, dt, val in rows:
-            if val is not None and dt is not None:
-                grouped.setdefault(str(sid).upper(), []).append((dt, float(val)))
-    except Exception as e:
-        logger.debug(f"[TradeIdeas2] FRED bottleneck DB read notice: {e}")
+
+    def _query_db() -> Dict[str, List[Tuple[Any, float]]]:
+        res_map: Dict[str, List[Tuple[Any, float]]] = {}
+        try:
+            with SessionLocal() as db:
+                rows = (
+                    db.query(MacroSeries.series_id, MacroSeries.date, MacroSeries.value)
+                    .filter(MacroSeries.series_id.in_(s_ids))
+                    .order_by(MacroSeries.series_id.asc(), MacroSeries.date.asc())
+                    .all()
+                )
+            for sid, dt, val in rows:
+                if val is not None and dt is not None:
+                    res_map.setdefault(str(sid).upper(), []).append((dt, float(val)))
+        except Exception as e:
+            logger.debug(f"[TradeIdeas2] FRED bottleneck DB read notice: {e}")
+        return res_map
+
+    grouped = _query_db()
+    if allow_hydrate_missing:
+        missing_ids = [sid for sid in s_ids if not grouped.get(sid)]
+        if missing_ids:
+            try:
+                try:
+                    from app.ingestion.fred_client import FredClient
+                except ImportError:
+                    from backend.app.ingestion.fred_client import FredClient
+                fc = FredClient()
+                with SessionLocal() as db:
+                    for sid in missing_ids:
+                        try:
+                            fc.ingest_series(sid, db, limit_records=48, full_historical_resync=False)
+                        except Exception as ie:
+                            logger.debug(f"[TradeIdeas2] Missing FRED hydrate notice ({sid}): {ie}")
+                grouped = _query_db()
+            except Exception as e:
+                logger.debug(f"[TradeIdeas2] Missing FRED batch hydrate notice: {e}")
 
     out: Dict[str, Dict[str, Any]] = {}
     for meta in BOTTLENECK_FRED_META:
-        sid = meta["series_id"]
+        sid = str(meta["series_id"])
+        invert = bool(meta.get("invert_for_tightness", False))
+        unit = str(meta.get("unit", "idx"))
         pts = grouped.get(sid, [])[-limit_per_series:]
         yoy_pct = 0.0
         ann_3m_pct = 0.0
@@ -209,17 +248,30 @@ def _load_bottleneck_fred_from_db(limit_per_series: int = 36) -> Dict[str, Dict[
                 yoy_pct = round(((pts[-1][1] / pts[-13][1]) - 1.0) * 100.0, 2)
             if len(pts) >= 4 and pts[-4][1] > 0 and pts[-1][1] > 0:
                 ann_3m_pct = round((((pts[-1][1] / pts[-4][1]) ** 4.0) - 1.0) * 100.0, 2)
-        tightening = bool(yoy_pct >= 3.0 or ann_3m_pct >= 4.0)
+
+        if invert:
+            tightening = bool(yoy_pct <= -1.0 or ann_3m_pct <= -1.5)
+            signal = "BULLWHIP_TIGHTENING" if tightening else ("BALANCED" if yoy_pct <= 1.5 else "DESTOCKING_SLACK")
+        else:
+            cap_ceiling = bool(unit == "%" and latest_val >= 80.0)
+            tightening = bool(yoy_pct >= 3.0 or ann_3m_pct >= 4.0 or cap_ceiling)
+            if cap_ceiling and yoy_pct < 3.0:
+                signal = "CAPACITY_CEILING"
+            else:
+                signal = "BOTTLENECK_ACCELERATING" if tightening else ("STABLE" if yoy_pct >= 0 else "EASING")
+
         out[sid] = {
             "series_id": sid,
             "label": meta["label"],
             "cluster": meta["cluster"],
+            "unit": unit,
+            "invert_for_tightness": invert,
             "latest_date": latest_dt,
             "latest_value": latest_val,
             "yoy_pct": yoy_pct,
             "ann_3m_pct": ann_3m_pct,
             "is_tightening": tightening,
-            "signal": "BOTTLENECK_ACCELERATING" if tightening else ("STABLE" if yoy_pct >= 0 else "EASING"),
+            "signal": signal,
         }
     return out
 
@@ -267,8 +319,8 @@ def _load_ohlcv_incremental(
         if ct and len(ct) <= 6 and ct not in seen_p:
             seen_p.add(ct)
             ordered_targets.append(ct)
-    # Cap total universe OHLCV downloads to <= 220 prioritized symbols for fast Render builds
-    ordered_targets = ordered_targets[:220]
+    # Cap total universe OHLCV downloads to <= 280 prioritized symbols (covers 64 BEA suppliers + countries + commodities + equities)
+    ordered_targets = ordered_targets[:280]
 
     bm_closes = BenchmarkETFCacheManager.get_benchmark_closes()
     bm_closes = bm_closes.copy() if isinstance(bm_closes, pd.DataFrame) else pd.DataFrame()
@@ -989,6 +1041,13 @@ class TradeIdeas2Engine:
             feed_diag["bea_io"] = {"status": "error", "error": str(e)}
 
         net_ism = _need_net("ti2_ism_gdelt_v1", "themes")
+        if not net_ism and force_network is None:
+            try:
+                _ism_cached = StockCompressedStore.get_macro_liquidity_payload("ti2_ism_gdelt_v1", max_age_seconds=24 * 3600) or {}
+                if len(_ism_cached.get("themes") or {}) < max(1, len(bea_graph.get("clusters") or [])):
+                    net_ism = True
+            except Exception:
+                pass
         try:
             ism_gdelt = fetch_ism_and_gdelt_bottlenecks(force_refresh=(force_refresh or net_ism), force_network=net_ism)
             feed_diag["ism_gdelt"] = {"status": "ok", "hydrated_network": net_ism}
@@ -1021,7 +1080,7 @@ class TradeIdeas2Engine:
             feed_diag["spinoffs"] = {"status": "error", "error": str(e)}
 
         try:
-            bottleneck_fred = _load_bottleneck_fred_from_db()
+            bottleneck_fred = _load_bottleneck_fred_from_db(allow_hydrate_missing=(force_network is not False))
             feed_diag["fred_bottlenecks"] = {
                 "status": "ok",
                 "populated": sum(1 for v in bottleneck_fred.values() if v.get("latest_date")),
@@ -1082,10 +1141,17 @@ class TradeIdeas2Engine:
         spinoff_tickers = [str(s["ticker"]).upper() for s in spinoffs if s.get("ticker")]
         activists = spinoff_data.get("activist_by_ticker") or {}
         supplier_tickers = bea_graph.get("supplier_universe") or []
+        supplier_sample_10q: List[str] = []
+        for slot in range(3):
+            for cl in (bea_graph.get("clusters") or []):
+                tks = cl.get("supplier_tickers") or []
+                if slot < len(tks):
+                    supplier_sample_10q.append(str(tks[slot]).upper())
+        supplier_sample_10q = list(dict.fromkeys(supplier_sample_10q or supplier_tickers))
 
         net_10q = _need_net("ti2_10q_diffs_v1", "diffs_by_ticker", allow_recent_empty_sec=6 * 3600)
         try:
-            diffs_10q = fetch_lazy_prices_10q_diffs(supplier_tickers, force_refresh=(force_refresh or net_10q), force_network=net_10q)
+            diffs_10q = fetch_lazy_prices_10q_diffs(supplier_sample_10q, force_refresh=(force_refresh or net_10q), force_network=net_10q)
             diffs_by_tk = diffs_10q.get("diffs_by_ticker") or {}
             feed_diag["diffs_10q"] = {"status": "ok", "hydrated_network": net_10q, "count": len(diffs_by_tk)}
         except Exception as e:
@@ -1094,8 +1160,16 @@ class TradeIdeas2Engine:
 
         country_tickers = [c["ticker"] for c in (universe.get("countries_35") or COUNTRY_35_ETF_UNIVERSE)]
         comm_tickers = list(universe.get("commodities_fx_26") or COMMODITIES_FX_26_UNIVERSE)
+        cluster_etfs: List[str] = []
+        for cl in (bea_graph.get("clusters") or []):
+            t1_etf = str(cl.get("tier1_benchmark_etf") or "").upper()
+            if t1_etf:
+                cluster_etfs.append(t1_etf)
+            for ce in (cl.get("confirmation_tickers") or []):
+                if ce:
+                    cluster_etfs.append(str(ce).upper())
 
-        priority_tickers = ["SPY", "UUP"] + country_tickers + comm_tickers + supplier_tickers + form4_tickers + spinoff_tickers
+        priority_tickers = ["SPY", "UUP"] + cluster_etfs + country_tickers + comm_tickers + supplier_tickers + form4_tickers + spinoff_tickers
         all_scan_tickers = priority_tickers + list(eq_meta.keys())
 
         closes_df, volumes_df, ohlcv_diag = _load_ohlcv_incremental(
@@ -1331,48 +1405,210 @@ class TradeIdeas2Engine:
             out.sort(key=lambda x: x["outlier_score"], reverse=True)
             return out[:5]
 
-        # S4: Lazy Prices 10-Q Diffs & Supply-Chain Bottleneck Miner
+        # S4: Dynamic Multi-Framework Supply-Chain Bottleneck Miner + BEA I-O / ASC 280 Enricher
         cluster_by_id = {c["cluster_id"]: c for c in (bea_graph.get("clusters") or [])}
         gdelt_themes = ism_gdelt.get("themes") or {}
         ism_spread = _safe_float(ism_gdelt.get("ism_new_orders_minus_inventories"), 0.0)
 
+        enriched_clusters: List[Dict[str, Any]] = []
+        enriched_by_id: Dict[str, Dict[str, Any]] = {}
+        for cl in cluster_by_id.values():
+            cid = cl["cluster_id"]
+            fred_hits = [bottleneck_fred.get(fid, {}) for fid in cl.get("fred_drivers", [])]
+            fred_yoy_vals = [_safe_float(f.get("yoy_pct"), 0.0) for f in fred_hits]
+            fred_yoy_avg = round(float(np.mean(fred_yoy_vals)), 2) if fred_yoy_vals else 0.0
+            signed_eff = [
+                (-_safe_float(f.get("yoy_pct"), 0.0) if f.get("invert_for_tightness") else _safe_float(f.get("yoy_pct"), 0.0))
+                for f in fred_hits
+            ]
+            fred_tight_cnt = sum(1 for f in fred_hits if f.get("is_tightening"))
+            fred_score = min(35.0, max(5.0, (fred_tight_cnt * 11.0) + max(0.0, float(np.mean(signed_eff or [0.0])) * 1.4)))
+
+            t1_etf = str(cl.get("tier1_benchmark_etf") or "SPY").upper()
+            t1_ret_20d = 0.0
+            if t1_etf in closes_df.columns:
+                s_t1 = closes_df[t1_etf].dropna().astype(float)
+                if len(s_t1) >= 22 and float(s_t1.iloc[-21]) > 0:
+                    t1_ret_20d = round(((float(s_t1.iloc[-1]) / float(s_t1.iloc[-21])) - 1.0) * 100.0, 2)
+
+            supp_rets: List[float] = []
+            above_50_cnt = 0
+            supp_eval_cnt = 0
+            rng_vals: List[float] = []
+            q10_cnt = 0
+            for tk in cl.get("supplier_tickers", []):
+                if tk in diffs_by_tk:
+                    q10_cnt += 1
+                if tk not in closes_df.columns:
+                    continue
+                s_sup = closes_df[tk].dropna().astype(float)
+                if len(s_sup) < 30:
+                    continue
+                supp_eval_cnt += 1
+                spot_s = float(s_sup.iloc[-1])
+                if len(s_sup) >= 22 and float(s_sup.iloc[-21]) > 0:
+                    supp_rets.append(((spot_s / float(s_sup.iloc[-21])) - 1.0) * 100.0)
+                ema50_s = float(s_sup.ewm(span=min(50, len(s_sup)), adjust=False).mean().iloc[-1])
+                if spot_s >= ema50_s:
+                    above_50_cnt += 1
+                hi_s = float(s_sup.tail(252).max())
+                lo_s = float(s_sup.tail(252).min())
+                rng_vals.append(((spot_s - lo_s) / max(1e-6, hi_s - lo_s)) * 100.0)
+
+            sup_avg_ret = round(float(np.mean(supp_rets)), 2) if supp_rets else 0.0
+            margin_alpha = round(sup_avg_ret - t1_ret_20d, 2)
+            breadth_pct = round((above_50_cnt / max(1, supp_eval_cnt)) * 100.0, 1) if supp_eval_cnt else 0.0
+            avg_rng_pct = round(float(np.mean(rng_vals)), 1) if rng_vals else 50.0
+
+            gdelt_info = gdelt_themes.get(cid) or {}
+            gdelt_score = _safe_float(gdelt_info.get("intensity_score"), 50.0)
+            gdelt_headlines = list(gdelt_info.get("sample_headlines") or [])[:2]
+
+            price_breadth_score = min(30.0, max(0.0, 10.0 + margin_alpha * 1.1 + breadth_pct * 0.14))
+            q10_score = min(20.0, (q10_cnt * 7.0) + (5.0 if ism_spread > 0 else 1.5))
+            gdelt_pts = min(15.0, gdelt_score * 0.15)
+            pressure_score = round(min(100.0, max(10.0, fred_score + price_breadth_score + q10_score + gdelt_pts)), 1)
+
+            if pressure_score >= 66.0 and avg_rng_pct >= 72.0:
+                lifecycle_stage = "CROWDED_EXTENDED"
+            elif pressure_score >= 62.0:
+                lifecycle_stage = "ACUTE_SQUEEZE"
+            elif pressure_score >= 46.0 and margin_alpha >= -1.5:
+                lifecycle_stage = "EARLY_ROTATION"
+            else:
+                lifecycle_stage = "EASING_NORMALIZING"
+
+            enr_cl = dict(cl)
+            enr_cl.update({
+                "pressure_score": pressure_score,
+                "lifecycle_stage": lifecycle_stage,
+                "supplier_avg_ret_20d_pct": sup_avg_ret,
+                "tier1_benchmark_etf": t1_etf,
+                "tier1_ret_20d_pct": t1_ret_20d,
+                "margin_transfer_alpha_20d_pct": margin_alpha,
+                "breadth_above_50ema_pct": breadth_pct,
+                "avg_range_52w_pct": avg_rng_pct,
+                "q10_confirmed_count": q10_cnt,
+                "gdelt_intensity": int(round(gdelt_score)),
+                "gdelt_headlines": gdelt_headlines,
+                "fred_yoy_avg": fred_yoy_avg,
+            })
+            enriched_clusters.append(enr_cl)
+            enriched_by_id[cid] = enr_cl
+
+        enriched_clusters.sort(key=lambda x: x["pressure_score"], reverse=True)
+
+        top4_clusters = enriched_clusters[:4]
+        composite_pressure = round(float(np.mean([c["pressure_score"] for c in top4_clusters])), 1) if top4_clusters else 50.0
+        if composite_pressure >= 70.0:
+            bn_regime_label = "ACUTE_SCARCITY_SQUEEZE"
+        elif composite_pressure >= 56.0:
+            bn_regime_label = "ACTIVE_BOTTLENECKS"
+        elif composite_pressure >= 42.0:
+            bn_regime_label = "SELECTIVE_CHOKEPOINTS"
+        else:
+            bn_regime_label = "SUPPLY_NORMALIZING"
+
+        inv_sales_3m = _safe_float((bottleneck_fred.get("MNFCTRIRSA") or {}).get("ann_3m_pct"), 0.0)
+        ppicrm_yoy = _safe_float((bottleneck_fred.get("PPICRM") or {}).get("yoy_pct"), 0.0)
+        ppiitm_yoy = _safe_float((bottleneck_fred.get("PPIITM") or {}).get("yoy_pct"), 0.0)
+        ppi_spread = round(ppicrm_yoy - ppiitm_yoy, 2)
+        if ism_spread > 0 and inv_sales_3m <= 0:
+            bullwhip_quadrant = "RESTOCKING_SQUEEZE"
+        elif ism_spread > 0:
+            bullwhip_quadrant = "BACKLOG_EXPANSION"
+        elif ppi_spread > 2.0 or ppicrm_yoy >= 4.0:
+            bullwhip_quadrant = "COST_PASS_THROUGH"
+        else:
+            bullwhip_quadrant = "DESTOCKING_SLACK"
+
+        tightening_fred_cnt = sum(1 for v in bottleneck_fred.values() if v.get("is_tightening"))
+        total_fred_cnt = len(bottleneck_fred)
+        rec_trade_stance = (
+            "DEFENSIVE PAIR-TRADE: Long Pricing-Power Tier-2/3 Bottlenecks / Short Tier-1 Benchmark ETFs"
+            if macro_throttle <= 0.5
+            else "OUTRIGHT ACCUMULATION: Stage-1/2 Consolidation Breakouts in Highest-Pressure Clusters"
+        )
+        top_cluster_enr = enriched_clusters[0] if enriched_clusters else {}
+        bottleneck_regime = {
+            "composite_pressure_index": composite_pressure,
+            "regime_label": bn_regime_label,
+            "bullwhip_quadrant": bullwhip_quadrant,
+            "tightening_fred_count": tightening_fred_cnt,
+            "total_fred_count": total_fred_cnt,
+            "q10_confirmed_total": len(diffs_by_tk),
+            "ism_orders_minus_inv": ism_spread,
+            "inv_to_sales_3m_ann_pct": inv_sales_3m,
+            "ppi_spread_crude_vs_interm": ppi_spread,
+            "top_cluster_id": top_cluster_enr.get("cluster_id", ""),
+            "top_cluster_title": top_cluster_enr.get("title", ""),
+            "recommended_trade_stance": rec_trade_stance,
+        }
+
         def _scan_s4() -> List[Dict[str, Any]]:
-            out: List[Dict[str, Any]] = []
-            for cl in cluster_by_id.values():
-                cid = cl["cluster_id"]
-                fred_hits = [bottleneck_fred.get(fid, {}) for fid in cl.get("fred_drivers", [])]
-                fred_yoy_avg = float(np.mean([_safe_float(f.get("yoy_pct"), 1.0) for f in fred_hits])) if fred_hits else 1.0
-                gdelt_score = _safe_float((gdelt_themes.get(cid) or {}).get("intensity_score"), 50.0)
-                for tk in cl.get("supplier_tickers", []):
+            candidates_by_cluster: Dict[str, List[Dict[str, Any]]] = {}
+            for enr in enriched_clusters:
+                cid = enr["cluster_id"]
+                fred_yoy_avg = float(enr["fred_yoy_avg"])
+                gdelt_score = float(enr["gdelt_intensity"])
+                t1_etf = str(enr["tier1_benchmark_etf"])
+                t1_ret_20d = float(enr["tier1_ret_20d_pct"])
+                cluster_items: List[Dict[str, Any]] = []
+
+                for tk in enr.get("supplier_tickers", []):
                     if tk not in closes_df.columns:
                         continue
                     s = closes_df[tk].dropna().astype(float)
                     if len(s) < 65:
                         continue
                     v_s = volumes_df[tk].dropna() if (not volumes_df.empty and tk in volumes_df.columns) else pd.Series(dtype=float)
+                    spot = float(s.iloc[-1])
                     hi_252 = float(s.tail(252).max())
                     lo_252 = float(s.tail(252).min())
-                    rng_pos = ((float(s.iloc[-1]) - lo_252) / max(1e-6, hi_252 - lo_252)) * 100.0
+                    rng_pos = ((spot - lo_252) / max(1e-6, hi_252 - lo_252)) * 100.0
                     low_20 = float(s.tail(20).min())
                     low_60 = float(s.tail(60).min())
-                    if rng_pos > 88.0 or low_20 < low_60 * 0.96:
+                    if rng_pos > 90.0 or low_20 < low_60 * 0.94:
                         continue
 
+                    sup_ret_20d = round(((spot / float(s.iloc[-21])) - 1.0) * 100.0, 2) if len(s) >= 22 and float(s.iloc[-21]) > 0 else 0.0
+                    alpha_vs_t1 = round(sup_ret_20d - t1_ret_20d, 2)
+                    base_60 = s.tail(60)
+                    base_comp_60d = round(((float(base_60.max()) / max(1e-6, float(base_60.min()))) - 1.0) * 100.0, 1)
+                    donch_50_hi = float(s.iloc[-51:-1].max()) if len(s) >= 55 else float(s.iloc[:-1].max())
+
                     q10_entry = diffs_by_tk.get(tk)
-                    diff_bonus = 15.0 if q10_entry else 4.0
-                    raw_sc = 46.0 + diff_bonus + min(12.0, max(0.0, fred_yoy_avg * 1.5)) + (8.0 if ism_spread > 0 else 2.0) + (gdelt_score * 0.08)
-                    summary = (
-                        f"{tk} supplies Tier-2/3 bottlenecks in {cl['title']} (BEA {cl['bea_io_code']}), backed by {cl['fred_drivers'][0]} ({fred_yoy_avg:+.1f}% YoY) and ISM Orders−Inv ({ism_spread:+.1f}). "
-                        f"If customer capex backlog holds while stock remains in its early base ({rng_pos:.0f}% 52W range), supplier margin expansion drives breakout; a drop in {cl['fred_drivers'][0]} cools order velocity."
+                    if q10_entry and alpha_vs_t1 > 0:
+                        pricing_tag = "PRICING_POWER_LEADER"
+                    elif alpha_vs_t1 < 0 and rng_pos <= 72.0 and enr["pressure_score"] >= 52.0:
+                        pricing_tag = "LAGGING_CATCHUP"
+                    elif spot >= donch_50_hi * 0.97:
+                        pricing_tag = "BACKLOG_BREAKOUT"
+                    else:
+                        pricing_tag = "WATCHLIST_BASE"
+
+                    diff_bonus = 14.0 if q10_entry else 4.0
+                    alpha_bonus = min(8.0, max(0.0, alpha_vs_t1 * 0.6))
+                    press_bonus = min(10.0, enr["pressure_score"] * 0.12)
+                    raw_sc = 42.0 + diff_bonus + alpha_bonus + press_bonus + min(10.0, max(0.0, fred_yoy_avg * 1.1)) + (6.0 if ism_spread > 0 else 1.5) + (gdelt_score * 0.06)
+
+                    actionable_dir = (
+                        f"Pair Hedge: Long {tk} above ${round(float(s.tail(20).mean()), 2)} / Short {t1_etf} ({alpha_vs_t1:+.1f}% 20D Alpha)"
+                        if macro_throttle <= 0.5
+                        else f"Accumulate Tier-2 supplier above ${round(float(s.tail(20).mean()), 2)} (Confirm: {', '.join(enr['confirmation_tickers'])})"
                     )
-                    out.append(
+                    summary = (
+                        f"{tk} ({pricing_tag.replace('_', ' ').title()}) supplies Tier-2/3 bottlenecks in {enr['title']} (BEA {enr['bea_io_code']}, Cluster Pressure {enr['pressure_score']:.0f}/100). "
+                        f"Posting {alpha_vs_t1:+.1f}% 20D Margin-Transfer Alpha vs Tier-1 benchmark ${t1_etf} in a {base_comp_60d:.0f}% 60D range ({rng_pos:.0f}% 52W) with {enr['fred_drivers'][0]} ({fred_yoy_avg:+.1f}% YoY)."
+                    )
+                    cluster_items.append(
                         _build_scorecard(
                             ticker=tk,
-                            name=f"{tk} ({cl['title'].split('&')[0].strip()} Supplier)",
+                            name=f"{tk} ({enr['title'].split('&')[0].strip()} Supplier)",
                             asset_class="Supply-Chain Bottleneck Equity",
                             algo_code="S4",
                             algo_label="S4 • Lazy Prices & BEA Bottleneck",
-                            theme=cl["title"],
+                            theme=enr["title"],
                             order_tier="2nd Order",
                             close_s=s,
                             spy_s=spy_s,
@@ -1380,20 +1616,43 @@ class TradeIdeas2Engine:
                             macro_boost=_macro_boost(is_bull_cyclical=True),
                             macro_throttle=macro_throttle,
                             plain_english_summary=summary,
-                            actionable_direction=f"Accumulate Tier-2 supplier above ${round(float(s.tail(20).mean()), 2)} (Confirm: {', '.join(cl['confirmation_tickers'])})",
+                            actionable_direction=actionable_dir,
                             invalidation_stop=f"Close below 60d base support ${round(low_60, 2)}",
                             vol_s=v_s,
-                            metric_tags=["BEA I-O", "ASC 280", "RVOL", "ML4T"],
-                            extra_fields={"bottleneck_cluster": cid, "has_10q_diff": bool(q10_entry), "10q_diff_summary": (q10_entry or {}).get("summary")},
+                            metric_tags=["BEA I-O", "ASC 280", "MARGIN TRANSFER", "ML4T"],
+                            extra_fields={
+                                "bottleneck_cluster": cid,
+                                "cluster_title": enr["title"],
+                                "cluster_pressure_score": enr["pressure_score"],
+                                "cluster_stage": enr["lifecycle_stage"],
+                                "tier1_benchmark_etf": t1_etf,
+                                "margin_transfer_alpha_20d_pct": alpha_vs_t1,
+                                "base_compression_60d_pct": base_comp_60d,
+                                "pricing_power_tag": pricing_tag,
+                                "has_10q_diff": bool(q10_entry),
+                                "10q_diff_summary": (q10_entry or {}).get("summary"),
+                                "10q_file_date": (q10_entry or {}).get("file_date"),
+                                "10q_matched_terms": (q10_entry or {}).get("matched_terms") or [],
+                            },
                         )
                     )
-            out.sort(key=lambda x: x["outlier_score"], reverse=True)
-            return out[:6]
+                cluster_items.sort(key=lambda x: x["outlier_score"], reverse=True)
+                candidates_by_cluster[cid] = cluster_items[:3]
+
+            diverse_out: List[Dict[str, Any]] = []
+            for slot in range(3):
+                for enr in enriched_clusters:
+                    c_list = candidates_by_cluster.get(enr["cluster_id"]) or []
+                    if slot < len(c_list):
+                        diverse_out.append(c_list[slot])
+            diverse_out.sort(key=lambda x: x["outlier_score"], reverse=True)
+            return diverse_out[:18]
 
         s1_ideas = _isolate_scanner("S1", _scan_s1)
         s2_ideas = _isolate_scanner("S2", _scan_s2)
         s3_ideas = _isolate_scanner("S3", _scan_s3)
-        s4_ideas = _isolate_scanner("S4", _scan_s4)
+        s4_candidates = _isolate_scanner("S4", _scan_s4)
+        s4_ideas = s4_candidates[:8]
 
         # L1: Capital Cycle 3.0 + No-Dilution + Open-Market Form 4 Cluster
         contraction_secs = {
@@ -1747,7 +2006,7 @@ class TradeIdeas2Engine:
         long_all = l1_ideas + l2_ideas + l4_ideas
         top_short_tks = [x["ticker"] for x in sorted(short_all, key=lambda x: x["outlier_score"], reverse=True)[:3]]
         top_long_tks = [x["ticker"] for x in sorted(long_all, key=lambda x: x["outlier_score"], reverse=True)[:3]]
-        top_s4_tks = [x["ticker"] for x in s4_ideas[:3]]
+        top_s4_tks = [x["ticker"] for x in s4_candidates[:4]]
 
         section_advisors = {
             "short_horizon": {
@@ -1793,15 +2052,15 @@ class TradeIdeas2Engine:
             },
             "supply_chain_bottlenecks": {
                 "plain_english_verdict": (
-                    f"ISM Orders−Inventories ({ism_spread:+.1f}) and FRED bottleneck gauges ({sum(1 for v in bottleneck_fred.values() if v.get('is_tightening'))}/6 accelerating) "
-                    f"point to multi-tier pricing power across {', '.join(top_s4_tks) or 'industrial/grid suppliers'}."
+                    f"Composite Supply-Chain Pressure stands at {composite_pressure:.1f}/100 ({bn_regime_label}, Bullwhip: {bullwhip_quadrant}) with {tightening_fred_cnt}/{total_fred_cnt} FRED gauges tightening and ISM Orders−Inv at {ism_spread:+.1f}. "
+                    f"Top active bottleneck is `{top_cluster_enr.get('title', 'Power & Grid')}` ({top_cluster_enr.get('pressure_score', 0):.0f}/100, {', '.join(top_s4_tks) or 'Tier-2 leaders'})."
                 ),
                 "next_outcomes_and_positioning": (
-                    "Focus strictly on Tier-2/3 BEA I-O and SEC ASC 280 suppliers still trading in Stage-1 consolidation bases rather than chasing extended Tier-1 mega-caps."
+                    f"{rec_trade_stance}. Prioritize SEC 10-Q Pricing-Power Leaders and lagging catch-up suppliers in compressed 60d bases before crowded Tier-1 mega-caps."
                 ),
                 "where_to_look_next": (
-                    "Track monthly `AMTMUO` unfilled orders, `TLPWRCONS` grid spend, and `XLI`/`CPER` confirmation; "
-                    "if ISM New Orders minus Inventories turns negative (< 0), rotate bottleneck longs toward cash/T-Bills."
+                    f"Track `{top_cluster_enr.get('tier1_benchmark_etf', 'XLI')}` Margin-Transfer Alpha, `MNFCTRIRSA` Inventory-to-Sales velocity ({inv_sales_3m:+.1f}% 3M ann), `CAPUTLG335S` electrical capacity, and ocean freight (`PCU4831114831115`); "
+                    f"if ISM Orders−Inv falls below 0 while Inventory-to-Sales rises, rotate out of cyclical bottlenecks."
                 ),
             },
         }
@@ -1831,12 +2090,13 @@ class TradeIdeas2Engine:
                 "spinoff_watchlist": l3_ideas,
             },
             "supply_chain_bottlenecks": {
+                "bottleneck_regime": bottleneck_regime,
                 "fred_gauges": list(bottleneck_fred.values()),
                 "ism_gdelt": ism_gdelt,
-                "bea_clusters": bea_graph.get("clusters") or [],
+                "bea_clusters": enriched_clusters,
                 "bea_edges": bea_graph.get("edges") or [],
-                "lazy_prices_10q_diffs": list(diffs_by_tk.values())[:15],
-                "candidate_suppliers": s4_ideas,
+                "lazy_prices_10q_diffs": list(diffs_by_tk.values())[:24],
+                "candidate_suppliers": s4_candidates,
             },
             "cftc_26_summary": cot_26,
             "section_advisors": section_advisors,

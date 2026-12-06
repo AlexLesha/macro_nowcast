@@ -515,6 +515,22 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "Bureau of Economic Analysis Input-Output Total Requirements Matrix",
     explanation: "Official national accounts matrix tracing direct & indirect Tier-2/3/4 supplier demand induced by $1 of final end-market demand.",
   },
+  BULLWHIP: {
+    formula: "ISM (New Orders − Customer Inventories) & MNFCTRIRSA 3M Velocity",
+    explanation: "Measures downstream inventory depletion vs incoming order pressure. Falling Inventories-to-Sales alongside rising orders forces restocking squeezes across Tier-2/3 suppliers.",
+  },
+  "MARGIN TRANSFER": {
+    formula: "Margin-Transfer Alpha = Supplier Basket 20D Return − Tier-1 Customer ETF 20D Return",
+    explanation: "Detects when scarcity transfers gross-margin pricing power upstream from mega-cap customers (XLU, SMH, XLI, IYT) into specialized bottleneck suppliers.",
+  },
+  "CAPACITY UTIL": {
+    formula: "Federal Reserve Sector Capacity Utilization % (e.g., CAPUTLG335S)",
+    explanation: "Tracks physical plant utilization against engineering capacity. Readings above 80% signal tight equipment lead times and pricing power.",
+  },
+  "LAZY PRICES": {
+    formula: "SEC EDGAR 10-Q Textual Delta Mining (Cohen, Malloy & Nguyen Framework)",
+    explanation: "Identifies meaningful shifts in quarterly 10-Q risk/MD&A wording around order backlog, lead times, capacity constraints, and pricing power before Wall Street consensus revises estimates.",
+  },
   OPEX: {
     formula: "Monthly / Quarterly Equity Options Expiration Cycle",
     explanation: "Pre-OpEx structural pin dampens swings as dealer Vanna/Charm flows dominate; Post-OpEx opens a 'Window of Weakness' where macro liquidity drives direction.",

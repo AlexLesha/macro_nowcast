@@ -40,6 +40,17 @@ function extractFirstTicker(displayTicker: string): string {
   return first || "SPY";
 }
 
+function buildFinvizUrl(tickers: string[]): string {
+  const clean = Array.from(
+    new Set(
+      (tickers || [])
+        .map((t) => String(t || "").replace(/^\$+/, "").trim().toUpperCase())
+        .filter((t) => Boolean(t))
+    )
+  );
+  return `https://finviz.com/stock?t=${clean.join(",")}`;
+}
+
 function TradeIdeas2Content() {
   const searchParams = useSearchParams();
   const [activeTab, setActiveTab] = useState<SectionTab>("short_horizon");
@@ -49,6 +60,8 @@ function TradeIdeas2Content() {
   const [tierFilter, setTierFilter] = useState<string>("ALL");
   const [assetFilter, setAssetFilter] = useState<string>("ALL");
   const [algoFilter, setAlgoFilter] = useState<string>("ALL");
+  const [clusterFilter, setClusterFilter] = useState<string>("ALL");
+  const [playFilter, setPlayFilter] = useState<string>("ALL");
 
   useEffect(() => {
     const t = searchParams.get("tab") as SectionTab | null;
@@ -175,9 +188,15 @@ function TradeIdeas2Content() {
         return false;
       if (assetFilter !== "ALL" && idea.asset_class !== assetFilter) return false;
       if (algoFilter !== "ALL" && idea.algorithm !== algoFilter) return false;
+      if (activeTab === "supply_chain_bottlenecks") {
+        if (clusterFilter !== "ALL" && idea.bottleneck_cluster !== clusterFilter) return false;
+        if (playFilter === "Q10_CONFIRMED" && !idea.has_10q_diff) return false;
+        if (playFilter !== "ALL" && playFilter !== "Q10_CONFIRMED" && idea.pricing_power_tag !== playFilter)
+          return false;
+      }
       return true;
     });
-  }, [activeRawList, tierFilter, assetFilter, algoFilter]);
+  }, [activeRawList, activeTab, tierFilter, assetFilter, algoFilter, clusterFilter, playFilter]);
 
   const renderAlarmBadge = (alarm?: string | null) => {
     if (!alarm) return null;
@@ -316,23 +335,59 @@ function TradeIdeas2Content() {
             </div>
           )}
 
-          {/* Portal MetricTip Tags Row */}
-          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-            {tags.map((tag) => (
-              <span key={tag} className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-cyan-300">
-                <MetricTip term={tag.toUpperCase()}>{tag}</MetricTip>
-              </span>
-            ))}
-            {idea.options_confirmation?.optionable ? (
-              <span className="px-1.5 py-0.5 rounded bg-indigo-950/60 border border-indigo-800/60 text-indigo-300">
-                Opt: {idea.options_confirmation.source}
-              </span>
-            ) : (
-              <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-400">
-                Equity-Only (No Opt Req)
-              </span>
+            {/* Portal MetricTip Tags Row */}
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+              {tags.map((tag) => (
+                <span key={tag} className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-cyan-300">
+                  <MetricTip term={tag.toUpperCase()}>{tag}</MetricTip>
+                </span>
+              ))}
+              {idea.options_confirmation?.optionable ? (
+                <span className="px-1.5 py-0.5 rounded bg-indigo-950/60 border border-indigo-800/60 text-indigo-300">
+                  Opt: {idea.options_confirmation.source}
+                </span>
+              ) : (
+                <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-400">
+                  Equity-Only (No Opt Req)
+                </span>
+              )}
+            </div>
+
+            {/* Supply-Chain Bottleneck Enriched Pricing & 10-Q Row */}
+            {(idea.pricing_power_tag || idea.margin_transfer_alpha_20d_pct !== undefined || idea.has_10q_diff) && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono pt-0.5">
+                {idea.pricing_power_tag && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded border font-semibold ${
+                      idea.pricing_power_tag === "PRICING_POWER_LEADER"
+                        ? "bg-emerald-950/70 border-emerald-700/70 text-emerald-300"
+                        : idea.pricing_power_tag === "LAGGING_CATCHUP"
+                          ? "bg-amber-950/70 border-amber-700/70 text-amber-300"
+                          : "bg-indigo-950/70 border-indigo-700/70 text-indigo-300"
+                    }`}
+                  >
+                    {String(idea.pricing_power_tag).replace(/_/g, " ")}
+                  </span>
+                )}
+                {idea.margin_transfer_alpha_20d_pct !== undefined && idea.tier1_benchmark_etf && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded border ${
+                      Number(idea.margin_transfer_alpha_20d_pct) >= 0
+                        ? "bg-emerald-950/40 border-emerald-800/60 text-emerald-300"
+                        : "bg-rose-950/40 border-rose-800/60 text-rose-300"
+                    }`}
+                  >
+                    vs {idea.tier1_benchmark_etf}: {Number(idea.margin_transfer_alpha_20d_pct) >= 0 ? "+" : ""}
+                    {idea.margin_transfer_alpha_20d_pct}%
+                  </span>
+                )}
+                {idea.has_10q_diff && (
+                  <span className="px-1.5 py-0.5 rounded bg-cyan-950/70 border border-cyan-700/60 text-cyan-300">
+                    SEC 10-Q {idea["10q_file_date"] ? `(${idea["10q_file_date"]})` : "Confirmed"}
+                  </span>
+                )}
+              </div>
             )}
-          </div>
 
           {/* Short Plain-English Summary */}
           <p className="text-xs text-slate-300 leading-relaxed font-sans">
@@ -432,6 +487,8 @@ function TradeIdeas2Content() {
                     setActiveTab(tKey);
                     setAlgoFilter("ALL");
                     setAssetFilter("ALL");
+                    setClusterFilter("ALL");
+                    setPlayFilter("ALL");
                   }}
                   className={`px-3 py-2 rounded-lg border font-semibold transition flex items-center gap-1.5 ${activeTab === tKey
                     ? tKey === "spinoff_watchlist"
@@ -623,6 +680,35 @@ function TradeIdeas2Content() {
                 <option key={a} value={a}>{a}</option>
               ))}
             </select>
+
+            {activeTab === "supply_chain_bottlenecks" && (
+              <>
+                <select
+                  value={clusterFilter}
+                  onChange={(e) => setClusterFilter(e.target.value)}
+                  className="bg-slate-900 border border-indigo-700/70 text-xs font-mono text-indigo-200 rounded px-2.5 py-1.5"
+                >
+                  <option value="ALL">All 8 Bottleneck Clusters</option>
+                  {(data?.supply_chain_bottlenecks?.bea_clusters || []).map((cl: any) => (
+                    <option key={cl.cluster_id} value={cl.cluster_id}>
+                      {cl.title?.split(",")[0]} ({cl.pressure_score ?? "--"}/100)
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={playFilter}
+                  onChange={(e) => setPlayFilter(e.target.value)}
+                  className="bg-slate-900 border border-emerald-700/70 text-xs font-mono text-emerald-200 rounded px-2.5 py-1.5"
+                >
+                  <option value="ALL">All Bottleneck Plays</option>
+                  <option value="PRICING_POWER_LEADER">Pricing Power Leaders</option>
+                  <option value="LAGGING_CATCHUP">Lagging Catch-Up Plays</option>
+                  <option value="BACKLOG_BREAKOUT">Backlog Breakouts</option>
+                  <option value="Q10_CONFIRMED">SEC 10-Q Confirmed Only</option>
+                </select>
+              </>
+            )}
           </div>
           <div className="text-xs font-mono text-slate-400">
             Showing <strong className="text-cyan-300">{filteredList.length}</strong> setups in {TAB_LABELS[activeTab]}
@@ -695,64 +781,312 @@ function TradeIdeas2Content() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
               <div>
                 <span className="text-xs font-mono uppercase px-2.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 font-bold">
-                  S4 &bull; FRED Physical Bottlenecks + ISM + GDELT + BEA I-O / ASC 280
+                  S4 &bull; 12 FRED Physical/Freight Gauges + Bullwhip + GDELT + 8 BEA I-O / ASC 280 Clusters
                 </span>
                 <h2 className="text-base font-bold text-white mt-1.5">
-                  Multi-Tier Supply-Chain Bottleneck Gauges &amp; Customer-Supplier Propagation
+                  Multi-Tier Supply-Chain Bottleneck Framework &amp; Margin-Transfer Alpha
                 </h2>
               </div>
-              <div className="flex items-center gap-2 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
                 <span className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-cyan-300">
-                  ISM Orders&minus;Inv: <strong>{data.supply_chain_bottlenecks.ism_gdelt?.ism_new_orders_minus_inventories ?? 0}</strong>
+                  <MetricTip term="BULLWHIP">ISM Orders&minus;Inv</MetricTip>:{" "}
+                  <strong>{data.supply_chain_bottlenecks.ism_gdelt?.ism_new_orders_minus_inventories ?? 0}</strong>
                 </span>
+                {data.supply_chain_bottlenecks.bottleneck_regime && (
+                  <span className="px-2.5 py-1 rounded bg-indigo-950/70 border border-indigo-700/60 text-indigo-200">
+                    Pressure:{" "}
+                    <strong>{data.supply_chain_bottlenecks.bottleneck_regime.composite_pressure_index}/100</strong>
+                  </span>
+                )}
               </div>
             </div>
 
-            {/* 6 FRED Bottleneck Gauges */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 font-mono text-xs">
-              {(data.supply_chain_bottlenecks.fred_gauges || []).map((fg: any) => (
-                <div key={fg.series_id} className="p-3 rounded-lg bg-slate-950/75 border border-slate-800 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-cyan-300">{fg.series_id}</span>
-                    <span
-                      className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${fg.is_tightening ? "bg-amber-950 text-amber-300 border border-amber-700" : "bg-slate-800 text-slate-300"
-                        }`}
-                    >
-                      {fg.signal}
-                    </span>
+            {/* Dynamic Supply-Chain Regime & Bullwhip Command Strip */}
+            {data.supply_chain_bottlenecks.bottleneck_regime && (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 font-mono text-xs">
+                  <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1">
+                    <div className="text-[10px] uppercase text-slate-400">Composite Pressure</div>
+                    <div className="text-sm font-bold text-indigo-300">
+                      {data.supply_chain_bottlenecks.bottleneck_regime.composite_pressure_index} / 100
+                    </div>
+                    <div className="text-[10px] text-amber-300 truncate">
+                      {String(data.supply_chain_bottlenecks.bottleneck_regime.regime_label || "").replace(/_/g, " ")}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-300 truncate">{fg.label}</div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
-                    <span>YoY: <strong className="text-white">{fg.yoy_pct >= 0 ? "+" : ""}{fg.yoy_pct}%</strong></span>
-                    <span>3M Ann: <strong className="text-emerald-300">{fg.ann_3m_pct >= 0 ? "+" : ""}{fg.ann_3m_pct}%</strong></span>
+                  <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1">
+                    <div className="text-[10px] uppercase text-slate-400">
+                      <MetricTip term="BULLWHIP">Bullwhip Quadrant</MetricTip>
+                    </div>
+                    <div className="text-xs font-bold text-cyan-300 truncate">
+                      {String(data.supply_chain_bottlenecks.bottleneck_regime.bullwhip_quadrant || "").replace(/_/g, " ")}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Inv/Sales 3M: {data.supply_chain_bottlenecks.bottleneck_regime.inv_to_sales_3m_ann_pct ?? 0}%
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1">
+                    <div className="text-[10px] uppercase text-slate-400">
+                      <MetricTip term="CAPACITY UTIL">Tightening Gauges</MetricTip>
+                    </div>
+                    <div className="text-sm font-bold text-emerald-300">
+                      {data.supply_chain_bottlenecks.bottleneck_regime.tightening_fred_count} /{" "}
+                      {data.supply_chain_bottlenecks.bottleneck_regime.total_fred_count}
+                    </div>
+                    <div className="text-[10px] text-slate-400">FRED Scarcity Impulse</div>
+                  </div>
+                  <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1">
+                    <div className="text-[10px] uppercase text-slate-400">
+                      <MetricTip term="LAZY PRICES">SEC 10-Q Signals</MetricTip>
+                    </div>
+                    <div className="text-sm font-bold text-amber-300">
+                      {data.supply_chain_bottlenecks.bottleneck_regime.q10_confirmed_total ?? 0} Filings
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      PPI Spread: {data.supply_chain_bottlenecks.bottleneck_regime.ppi_spread_crude_vs_interm ?? 0}%
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1 col-span-2 md:col-span-1">
+                    <div className="text-[10px] uppercase text-slate-400">Hottest Bottleneck</div>
+                    <div className="text-xs font-bold text-white truncate">
+                      {data.supply_chain_bottlenecks.bottleneck_regime.top_cluster_title || "Monitoring"}
+                    </div>
+                    <div className="text-[10px] text-indigo-300">Auto-Ranked Live</div>
                   </div>
                 </div>
-              ))}
+                {data.supply_chain_bottlenecks.bottleneck_regime.recommended_trade_stance && (
+                  <div className="px-3.5 py-2 rounded-lg bg-indigo-950/40 border border-indigo-700/50 text-xs font-mono text-indigo-200 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      <strong className="text-cyan-300 uppercase">Regime Trade Stance:</strong>{" "}
+                      {data.supply_chain_bottlenecks.bottleneck_regime.recommended_trade_stance}
+                    </span>
+                    {clusterFilter !== "ALL" && (
+                      <button
+                        onClick={() => setClusterFilter("ALL")}
+                        className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] text-amber-300 hover:border-amber-400"
+                      >
+                        Clear Cluster Filter ({clusterFilter.split("_")[0]})
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 12 FRED Physical Bottleneck, Capacity & Freight Gauges */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono text-xs">
+              {(data.supply_chain_bottlenecks.fred_gauges || []).map((fg: any) => {
+                const valDisplay =
+                  fg.unit === "%"
+                    ? `${fg.latest_value}%`
+                    : fg.unit === "ratio"
+                      ? `${fg.latest_value}x`
+                      : fg.unit === "$M" && Number(fg.latest_value) >= 1000
+                        ? `$${(Number(fg.latest_value) / 1000).toFixed(1)}B`
+                        : String(fg.latest_value ?? "--");
+                return (
+                  <div key={fg.series_id} className="p-3 rounded-lg bg-slate-950/75 border border-slate-800 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-bold text-cyan-300 truncate">{fg.series_id}</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded text-[10px] font-bold shrink-0 ${
+                          fg.is_tightening
+                            ? "bg-amber-950 text-amber-300 border border-amber-700"
+                            : "bg-slate-800 text-slate-300"
+                        }`}
+                      >
+                        {fg.signal}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-300 truncate" title={fg.label}>
+                      {fg.label}
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
+                      <span>
+                        Val: <strong className="text-slate-100">{valDisplay}</strong>
+                      </span>
+                      <span>
+                        YoY: <strong className="text-white">{fg.yoy_pct >= 0 ? "+" : ""}{fg.yoy_pct}%</strong>
+                      </span>
+                      <span>
+                        3M: <strong className="text-emerald-300">{fg.ann_3m_pct >= 0 ? "+" : ""}{fg.ann_3m_pct}%</strong>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
-            {/* BEA I-O + ASC 280 Dependency Clusters */}
+            {/* 8 Dynamic BEA I-O + ASC 280 Dependency Clusters (Sorted by Live Pressure Score) */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono text-xs">
-              {(data.supply_chain_bottlenecks.bea_clusters || []).map((cl: any) => (
-                <div key={cl.cluster_id} className="p-3.5 rounded-lg bg-slate-950/70 border border-slate-800 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-slate-100">{cl.title}</span>
-                    <span className="text-[10px] text-indigo-300 shrink-0"><MetricTip term="BEA I-O">BEA</MetricTip> {cl.bea_io_code?.split(" ")[0]}</span>
+              {(data.supply_chain_bottlenecks.bea_clusters || []).map((cl: any) => {
+                const isSelectedCluster = clusterFilter === cl.cluster_id;
+                const supTickers: string[] = cl.supplier_tickers || [];
+                const finvizHref = buildFinvizUrl(supTickers);
+                const stageLabel = String(cl.lifecycle_stage || "EARLY_ROTATION").replace(/_/g, " ");
+                const marginAlpha = cl.margin_transfer_alpha_20d_pct;
+                return (
+                  <div
+                    key={cl.cluster_id}
+                    className={`p-3.5 rounded-lg bg-slate-950/70 border space-y-2 transition ${
+                      isSelectedCluster ? "border-cyan-400 ring-1 ring-cyan-400/40" : "border-slate-800"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="font-bold text-slate-100">{cl.title}</div>
+                        <div className="text-[10px] text-indigo-300">
+                          <MetricTip term="BEA I-O">BEA</MetricTip> {cl.bea_io_code}
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        {cl.pressure_score !== undefined && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-950/80 border border-indigo-600/60 text-indigo-200 font-bold text-[10px]">
+                            Pressure: {cl.pressure_score}/100
+                          </span>
+                        )}
+                        {cl.lifecycle_stage && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                              cl.lifecycle_stage === "ACUTE_SQUEEZE"
+                                ? "bg-amber-950/80 border-amber-600/60 text-amber-300"
+                                : cl.lifecycle_stage === "EARLY_ROTATION"
+                                  ? "bg-emerald-950/80 border-emerald-600/60 text-emerald-300"
+                                  : cl.lifecycle_stage === "CROWDED_EXTENDED"
+                                    ? "bg-rose-950/80 border-rose-600/60 text-rose-300"
+                                    : "bg-slate-900 border-slate-700 text-slate-300"
+                            }`}
+                          >
+                            {stageLabel}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="text-[11px] text-slate-400 font-sans">
+                      Tier-1: <span className="text-slate-200">{cl.tier1_end_demand}</span> &rarr;{" "}
+                      Bottlenecks: <span className="text-amber-300">{(cl.tier2_3_bottlenecks || []).join(", ")}</span>
+                    </div>
+
+                    {/* Dynamic Cluster Telemetry Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] px-2.5 py-1.5 rounded bg-slate-900/80 border border-slate-800/80">
+                      <span className={Number(marginAlpha ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"}>
+                        <MetricTip term="MARGIN TRANSFER">Alpha vs {cl.tier1_benchmark_etf || "SPY"}</MetricTip>:{" "}
+                        <strong>
+                          {marginAlpha !== undefined ? `${Number(marginAlpha) >= 0 ? "+" : ""}${marginAlpha}%` : "--"}
+                        </strong>
+                      </span>
+                      <span className="text-cyan-300">
+                        Breadth &gt;50EMA: <strong>{cl.breadth_above_50ema_pct ?? "--"}%</strong>
+                      </span>
+                      <span className="text-slate-300">
+                        10-Q: <strong>{cl.q10_confirmed_count ?? 0}</strong> | GDELT: <strong>{cl.gdelt_intensity ?? "--"}</strong>
+                      </span>
+                      <button
+                        onClick={() => setClusterFilter(isSelectedCluster ? "ALL" : cl.cluster_id)}
+                        className={`px-1.5 py-0.5 rounded border text-[10px] font-bold transition ${
+                          isSelectedCluster
+                            ? "bg-cyan-600 border-cyan-400 text-white"
+                            : "bg-slate-950 border-slate-700 text-slate-300 hover:border-cyan-400"
+                        }`}
+                      >
+                        {isSelectedCluster ? "Showing Cluster" : "Filter Cards"}
+                      </button>
+                    </div>
+
+                    {/* Suppliers Row + Direct Comma-Separated Finviz Link */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-[10px] text-slate-500 mr-1">
+                          <MetricTip term="ASC 280">Suppliers</MetricTip>:
+                        </span>
+                        {supTickers.map((tk: string) => (
+                          <Link
+                            key={tk}
+                            href={`/stock-analysis?ticker=${tk}`}
+                            className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-300 hover:border-cyan-400 text-[10px]"
+                          >
+                            ${tk}
+                          </Link>
+                        ))}
+                      </div>
+                      {supTickers.length > 0 && (
+                        <a
+                          href={finvizHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-600/60 text-cyan-200 hover:bg-cyan-900/70 hover:text-white text-[10px] font-bold shrink-0 transition"
+                          title={`Open ${supTickers.join(",")} in Finviz`}
+                        >
+                          <span>Finviz ({supTickers.length})</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+
+                    {Array.isArray(cl.gdelt_headlines) && cl.gdelt_headlines.length > 0 && (
+                      <div className="text-[10px] text-slate-400 font-sans truncate border-t border-slate-800/70 pt-1">
+                        <span className="text-indigo-300 font-mono font-semibold">GDELT:</span> {cl.gdelt_headlines[0]}
+                      </div>
+                    )}
                   </div>
-                  <div className="text-[11px] text-slate-400 font-sans">
-                    Tier-1: <span className="text-slate-200">{cl.tier1_end_demand}</span> &rarr;{" "}
-                    Bottlenecks: <span className="text-amber-300">{(cl.tier2_3_bottlenecks || []).join(", ")}</span>
+                );
+              })}
+            </div>
+
+            {/* SEC EDGAR "Lazy Prices" 10-Q Text Diffs Strip */}
+            {Array.isArray(data.supply_chain_bottlenecks.lazy_prices_10q_diffs) &&
+              data.supply_chain_bottlenecks.lazy_prices_10q_diffs.length > 0 && (
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
+                    <div className="flex items-center gap-2 text-xs font-mono">
+                      <Sparkles className="w-4 h-4 text-amber-400" />
+                      <span className="font-bold text-white uppercase">
+                        <MetricTip term="LAZY PRICES">SEC EDGAR 10-Q &ldquo;Lazy Prices&rdquo; Backlog &amp; Pricing-Power Filings</MetricTip>
+                      </span>
+                      <span className="text-slate-400">
+                        ({data.supply_chain_bottlenecks.lazy_prices_10q_diffs.length} confirmed)
+                      </span>
+                    </div>
+                    <a
+                      href={buildFinvizUrl(
+                        data.supply_chain_bottlenecks.lazy_prices_10q_diffs.map((d: any) => d.ticker)
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-600/60 text-cyan-200 hover:bg-cyan-900/70 text-[10px] font-mono font-bold transition"
+                    >
+                      <span>Finviz 10-Q List</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1 pt-1">
-                    <span className="text-[10px] text-slate-500 mr-1"><MetricTip term="ASC 280">Suppliers</MetricTip>:</span>
-                    {(cl.supplier_tickers || []).map((tk: string) => (
-                      <Link key={tk} href={`/stock-analysis?ticker=${tk}`} className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-300 hover:border-cyan-400 text-[10px]">
-                        ${tk}
-                      </Link>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                    {data.supply_chain_bottlenecks.lazy_prices_10q_diffs.slice(0, 9).map((d: any) => (
+                      <div key={d.rec_key || d.ticker} className="p-2.5 rounded bg-slate-900/75 border border-slate-800 space-y-1">
+                        <div className="flex items-center justify-between font-mono text-[11px]">
+                          <Link href={`/stock-analysis?ticker=${d.ticker}`} className="font-bold text-cyan-300 hover:underline">
+                            ${d.ticker}
+                          </Link>
+                          <span className="text-slate-400">{d.file_date}</span>
+                          <span className="px-1.5 py-0.2 rounded bg-emerald-950 border border-emerald-700/60 text-emerald-300 text-[10px] font-bold">
+                            Diff {d.diff_score}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-snug font-sans line-clamp-2">{d.summary}</p>
+                        {Array.isArray(d.matched_terms) && d.matched_terms.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5 font-mono text-[9px]">
+                            {d.matched_terms.map((t: string) => (
+                              <span key={t} className="px-1 py-0.2 rounded bg-slate-950 border border-slate-700 text-amber-300">
+                                {t}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     ))}
                   </div>
                 </div>
-              ))}
-            </div>
+              )}
           </section>
         )}
 
@@ -768,6 +1102,18 @@ function TradeIdeas2Content() {
                 2 Hard Gates + Confluence Score (0&ndash;100) + Triple-Barrier Meta-Labeling + Dynamic Macro Alignment
               </p>
             </div>
+            {filteredList.length > 0 && (
+              <a
+                href={buildFinvizUrl(filteredList.map((i) => i.raw_ticker || extractFirstTicker(i.ticker)))}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-950/60 border border-cyan-600/60 text-cyan-200 hover:bg-cyan-900/70 hover:text-white text-xs font-mono font-bold transition"
+                title="Open current filtered tickers in Finviz"
+              >
+                <span>Open Filtered in Finviz ({filteredList.length})</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
           </div>
 
           {filteredList.length === 0 ? (
