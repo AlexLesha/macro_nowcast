@@ -275,7 +275,7 @@ class CftcSentimentClient:
                     from app.db.stock_compressed_store import StockCompressedStore
                 except ImportError:
                     from backend.app.db.stock_compressed_store import StockCompressedStore
-                cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=6 * 3600)
+                cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=12 * 3600)
                 if cached and isinstance(cached.get("items"), list) and cached["items"]:
                     return cached["items"]
             except Exception:
@@ -298,7 +298,7 @@ class CftcSentimentClient:
                         params={
                             "$where": f"cftc_contract_market_code in({d_str})",
                             "$order": "report_date_as_yyyy_mm_dd DESC",
-                            "$limit": 156 * len(disagg_codes),
+                            "$limit": max(2500, 180 * len(disagg_codes)),
                         },
                     )
                     if r_d.status_code == 200:
@@ -312,7 +312,7 @@ class CftcSentimentClient:
                         params={
                             "$where": f"cftc_contract_market_code in({t_str})",
                             "$order": "report_date_as_yyyy_mm_dd DESC",
-                            "$limit": 156 * len(tff_codes),
+                            "$limit": max(2500, 180 * len(tff_codes)),
                         },
                     )
                     if r_t.status_code == 200:
@@ -382,6 +382,7 @@ class CftcSentimentClient:
                 "percentile_3y": comm_pct_3y,
                 "spec_percentile_3y": spec_pct_3y,
                 "percentile_52w": comm_pct_52w,
+                "velocity_4w_pct": comm_unwind_4w,
                 "unwind_velocity_4w_pct": comm_unwind_4w,
                 "spec_unwind_velocity_4w_pct": spec_unwind_4w,
                 "extreme_signal": extreme_signal,

@@ -531,6 +531,34 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "SEC EDGAR 10-Q Textual Delta Mining (Cohen, Malloy & Nguyen Framework)",
     explanation: "Identifies meaningful shifts in quarterly 10-Q risk/MD&A wording around order backlog, lead times, capacity constraints, and pricing power before Wall Street consensus revises estimates.",
   },
+  PCA: {
+    formula: "Sign-Restricted Cross-Asset Latent Macro Factor Extraction (-3σ to +3σ)",
+    explanation: "Decomposes 20-day standardized moves across Rates, FX, Credit, Commodities, and Equities into implied Growth, Inflation, and Liquidity pricing so mispriced outlier asset classes stand out.",
+  },
+  IMPLIED_GROWTH: {
+    formula: "Cross-Asset Group Composite Weighted by Pro-Cyclical Growth Sensitivities (-3σ to +3σ)",
+    explanation: "Measures how much real economic acceleration or deceleration a specific asset class (e.g., Credit vs. Equities) is pricing independently of Wall Street surveys.",
+  },
+  SPILLOVER: {
+    formula: "Diebold–Yilmaz Generalized 10-Day Forecast Error Variance Decomposition (VAR(2))",
+    explanation: "Quantifies total Systemic Connectedness (0–100%) and net shock transmission across Bonds (^MOVE), Dollar (UUP), Credit (HYG), Copper (CPER), Crude (USO), and Equities (SPY).",
+  },
+  DIEBOLD_YILMAZ: {
+    formula: "Systemic Connectedness % = Off-Diagonal Generalized Variance Shares / N",
+    explanation: "Readings <50% indicate segmented idiosyncratic markets; >75% indicate tight systemic contagion where shocks in the Net Transmitter propagate rapidly everywhere.",
+  },
+  FAIR_VALUE_GAP: {
+    formula: "Gap Z = (Actual 20D Return − Ridge Cross-Asset Predicted Return) / Residual σ",
+    explanation: "Measures whether an ETF/asset has lagged or overshot what Rates, FX, Credit, Commodities, and global equities justify over the trailing 126-day rolling window.",
+  },
+  R_SQUARED: {
+    formula: "Rolling 126-Day Out-of-Sample Fit Confidence (R² ∈ [0.00, 0.99])",
+    explanation: "Strict correlation regime gate: R² ≥ 0.55 validates catch-up gaps for /trade-ideas-2; R² < 0.45 flags a Regime Break (do not fade broken correlations).",
+  },
+  CFTC_VEL: {
+    formula: "4-Week Net Positioning Unwind Velocity (% of Open Interest) + 156W Percentile",
+    explanation: "Measures whether crowded commercial hedgers or leveraged speculators are actively unwinding into a fair-value catch-up trade (Fuel Aligned vs Crowding Warning).",
+  },
   OPEX: {
     formula: "Monthly / Quarterly Equity Options Expiration Cycle",
     explanation: "Pre-OpEx structural pin dampens swings as dealer Vanna/Charm flows dominate; Post-OpEx opens a 'Window of Weakness' where macro liquidity drives direction.",

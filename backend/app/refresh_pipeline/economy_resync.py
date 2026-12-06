@@ -56,6 +56,7 @@ VP_AND_MACRO_EXTRA_FRED_SERIES: List[str] = [
     "NCBEILQ027S", "CE16OV", "CIVPART", "CP", "Y001RC1Q027SBEA",
     "AMTMUO", "PPICRM", "PPIITM", "TLMFGCONS", "TLPWRCONS",
     "CAPUTLG335S", "MNFCTRIRSA", "PCU4831114831115", "PCU484121484121", "ADXDNO", "IPG3344S",
+    "WEI", "STLFSI4", "DGS30",
 ]
 
 
@@ -293,6 +294,22 @@ class EconomyHistoricalResyncOrchestrator:
         liq_suite = LiquidityEngine.build_complete_liquidity_payload(force_refresh=True)
         prom_payload = PrometheusSystematicEngine.build_full_payload(force_refresh=True, force_network=False)
         gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=True, liq_suite=liq_suite)
+        # Hydrate CrossAssetAlphaEngine strictly from freshly committed DB rows BEFORE updating summary export / Trade Ideas 2
+        caa_dislocations = 0
+        try:
+            try:
+                from app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+            except ImportError:
+                from backend.app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+            caa_res = CrossAssetAlphaEngine.build_payload(
+                force_refresh=True, force_network=False, precomputed_gms=gms
+            )
+            caa_dislocations = int(((caa_res or {}).get("summary_strip") or {}).get("top_dislocations_count", 0))
+            if isinstance(caa_res, dict) and caa_res.get("summary_strip"):
+                gms["cross_asset_alpha"] = dict(caa_res["summary_strip"])
+                GlobalMacroStateManager.set_atomic_state(gms)
+        except Exception as caa_err:
+            logger.debug(f"[EconomyResync] CrossAssetAlpha hydrate notice: {caa_err}")
         ScenariosEngine.build_scenarios_payload(force=True)
         ti2_total = 0
         try:
@@ -308,6 +325,7 @@ class EconomyHistoricalResyncOrchestrator:
             "cftc_contracts_written": cftc_written,
             "net_liquidity_usd_bn": ((gms or {}).get("liquidity") or {}).get("net_liquidity_usd_bn"),
             "prometheus_regime": ((prom_payload or {}).get("prometheus_signals") or {}).get("dominant_8_regime"),
+            "cross_asset_dislocations": caa_dislocations,
             "trade_ideas_2_count": ti2_total,
         }
 

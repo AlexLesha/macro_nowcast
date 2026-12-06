@@ -2282,25 +2282,38 @@ async def trigger_options_vol_history_refresh(
 # ------------------------------------------------------------------
 # Cross-Asset Leading Alpha, Transmission & Hedging Efficiency
 # ------------------------------------------------------------------
+@api_router.get("/v1/cross-asset-alpha")
+@api_router.get("/cross-asset-alpha")
 @api_router.get("/v1/macro/cross-asset-alpha")
 @api_router.get("/macro/cross-asset-alpha")
 async def get_macro_cross_asset_alpha(
     force: bool = Query(False, description="Force rebuild bypassing DB master TTL")
 ):
-    """Returns 5-Scorecard Cross-Asset Leading Alpha, Transmission & Hedging payload."""
+    """Returns Cross-Asset Gap Radar, PCA Strip, 6-Stage Waterfall, Spillover & 5 Scorecards."""
     import asyncio
+    from fastapi.responses import JSONResponse
+
     try:
-        from app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
-    except ImportError:
-        from backend.app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+        try:
+            from app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+        except ImportError:
+            from backend.app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
 
-    if not force:
-        cached = await asyncio.to_thread(CrossAssetAlphaEngine.get_cached_payload)
-        if cached:
-            return _sanitize_floats(cached)
+        if not force:
+            cached = await asyncio.to_thread(CrossAssetAlphaEngine.get_cached_payload)
+            if cached:
+                return _sanitize_floats(cached)
 
-    payload = await asyncio.to_thread(CrossAssetAlphaEngine.build_payload, force)
-    return _sanitize_floats(payload)
+        payload = await asyncio.to_thread(
+            CrossAssetAlphaEngine.build_payload, force, (True if force else None)
+        )
+        return _sanitize_floats(payload)
+    except Exception as exc:
+        logger.error("[CrossAssetAlpha] Endpoint error: %s", exc, exc_info=True)
+        return JSONResponse(
+            status_code=500,
+            content={"status": "error", "detail": f"{type(exc).__name__}: {exc}"},
+        )
 
 
 @api_router.post("/v1/macro/cross-asset-alpha/refresh")

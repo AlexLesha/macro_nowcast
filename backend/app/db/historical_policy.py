@@ -32,6 +32,7 @@ FRED_NON_REVISABLE_SERIES: FrozenSet[str] = frozenset({
     "DGS2",
     "DGS5",
     "DGS10",
+    "DGS30",
     "DGS3MO",
     "DFII5",
     "DFII10",

@@ -858,6 +858,7 @@ class TradeIdeas2Engine:
                     "s2_cot_extremes": [],
                     "s3_bubble_shorts": [],
                     "s4_bottlenecks": [],
+                    "s5_cross_asset_gaps": [],
                     "all": [],
                 },
                 "long_horizon": {
@@ -1654,6 +1655,155 @@ class TradeIdeas2Engine:
         s4_candidates = _isolate_scanner("S4", _scan_s4)
         s4_ideas = s4_candidates[:8]
 
+        # S5: Cross-Asset Fair-Value Dislocation & Catch-Up Gaps (Reads cross_asset_alpha_master_v1, zero duplicate regressions)
+        caa_payload: Dict[str, Any] = {}
+        try:
+            caa_payload = StockCompressedStore.get_macro_liquidity_payload(
+                "cross_asset_alpha_master_v1", max_age_seconds=12 * 3600
+            ) or {}
+            if (not caa_payload or not caa_payload.get("fair_value_gap_matrix")) and force_network is not False:
+                try:
+                    from app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+                except ImportError:
+                    from backend.app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+                caa_payload = CrossAssetAlphaEngine.build_payload(
+                    force_refresh=False, force_network=force_network, precomputed_gms=gms
+                )
+            feed_diag["cross_asset_alpha"] = {
+                "status": "ok",
+                "matrix_rows": len(caa_payload.get("fair_value_gap_matrix") or []),
+            }
+        except Exception as e:
+            feed_diag["cross_asset_alpha"] = {"status": "error", "error": str(e)}
+
+        def _scan_s5() -> List[Dict[str, Any]]:
+            out: List[Dict[str, Any]] = []
+            matrix = caa_payload.get("fair_value_gap_matrix") or []
+            for row in matrix:
+                reg_st = str(row.get("regime_status") or "")
+                gap_z = _safe_float(row.get("gap_z_score"), 0.0)
+                r_sq = _safe_float(row.get("r_squared"), 0.0)
+                # Strict Gate: |gap_z| >= 1.5 AND r_squared >= 0.55 (never admit REGIME_BREAK_IGNORE)
+                if reg_st not in ("ACTIONABLE_GAP_LONG", "ACTIONABLE_GAP_SHORT"):
+                    continue
+                if abs(gap_z) < 1.5 or r_sq < 0.55:
+                    continue
+
+                tk = str(row.get("ticker") or "").upper()
+                is_sh = (reg_st == "ACTIONABLE_GAP_SHORT")
+                actual_px = _safe_float(row.get("actual_price"), 0.0)
+                fv_px = _safe_float(row.get("fair_value_price"), actual_px)
+                gap_pct = _safe_float(row.get("gap_pct"), 0.0)
+                drivers = ", ".join(row.get("top_drivers") or []) or "Cross-Asset Factors"
+                cftc_v = str(row.get("cftc_valve") or "NON_COT")
+                opt_v = str(row.get("options_valve") or "EQUITY_ONLY")
+
+                # 0-100 Spec Score Breakdown: Gap (0-35) + R^2 (0-25) + CFTC (0-20) + Options/OPEX (0-20)
+                gap_pts = min(35.0, max(15.0, (abs(gap_z) / 3.0) * 35.0))
+                r2_pts = min(25.0, max(10.0, ((r_sq - 0.45) / 0.50) * 25.0))
+                cftc_pts = 20.0 if cftc_v == "FUEL_ALIGNED" else (2.0 if cftc_v == "CROWDING_WARNING" else 10.0)
+                opt_pts = 18.0 if opt_v == "UNPINNED_ACCELERATOR" else (8.0 if opt_v == "PINNED_UNTIL_OPEX" else 10.0)
+                total_conv = min(98.0, gap_pts + r2_pts + cftc_pts + opt_pts)
+
+                s_px = closes_df[tk].dropna().astype(float) if (tk in closes_df.columns and len(closes_df[tk].dropna()) >= 40) else None
+                if s_px is not None:
+                    v_s = volumes_df[tk].dropna() if (not volumes_df.empty and tk in volumes_df.columns) else pd.Series(dtype=float)
+                    est_atr = max(float(s_px.iloc[-1]) * 0.018, float(s_px.diff().abs().tail(14).mean() or 1.0))
+                    stop_px = round(actual_px + 1.5 * est_atr if is_sh else max(0.01, actual_px - 1.5 * est_atr), 2)
+                    summary = (
+                        f"${tk} trades {gap_z:+.2f}σ ({gap_pct:+.1f}%) vs cross-asset Ridge Fair Value ${fv_px:.2f} (R²={r_sq:.2f}), driven by {drivers}. "
+                        f"CFTC valve is `{cftc_v}` and OPEX valve is `{opt_v}`; mean reversion targets ${fv_px:.2f} while an R² drop < 0.45 invalidates correlation."
+                    )
+                    card = _build_scorecard(
+                        ticker=tk,
+                        name=f"{tk} Cross-Asset Dislocation",
+                        asset_class="Cross-Asset Gap Setup",
+                        algo_code="S5",
+                        algo_label="S5 • Cross-Asset Gap",
+                        theme="Fair-Value Catch-Up Dislocation",
+                        order_tier="1st Order",
+                        close_s=s_px,
+                        spy_s=spy_s,
+                        raw_score=max(35.0, total_conv - 10.0),
+                        macro_boost=_macro_boost(is_bull_cyclical=(not is_sh), is_short_idea=is_sh),
+                        macro_throttle=macro_throttle,
+                        plain_english_summary=summary,
+                        actionable_direction=(
+                            f"{'Defined-Risk Put Spread / Short' if is_sh else 'Tactical Long / Call Spread'} targeting Fair Value ${fv_px:.2f} ({abs(gap_pct):.1f}% catch-up)"
+                        ),
+                        invalidation_stop=f"Close {'above' if is_sh else 'below'} 1.5x ATR stop ${stop_px:.2f} or Model R² < 0.45",
+                        vol_s=v_s,
+                        metric_tags=["FAIR_VALUE_GAP", "PCA", "R_SQUARED", "ML4T"],
+                        is_short=is_sh,
+                        extra_fields={
+                            "fair_value_price": fv_px,
+                            "gap_pct": gap_pct,
+                            "gap_z_score": gap_z,
+                            "r_squared": r_sq,
+                            "cftc_valve": cftc_v,
+                            "options_valve": opt_v,
+                            "top_drivers": row.get("top_drivers") or [],
+                        },
+                    )
+                    # Anchor ML4T target cleanly to Cross-Asset Fair Value & 1.5x ATR stop
+                    if isinstance(card.get("triple_barrier"), dict):
+                        card["triple_barrier"]["upper_profit_target"] = round(fv_px, 2)
+                        card["triple_barrier"]["lower_stop_loss"] = stop_px
+                else:
+                    est_atr = max(0.5, actual_px * 0.022)
+                    stop_px = round(actual_px + 1.5 * est_atr if is_sh else max(0.01, actual_px - 1.5 * est_atr), 2)
+                    ml = MetaLabelingEngine.evaluate_trade_idea(
+                        spot_price=max(1.0, actual_px),
+                        vams_score=-0.6 if is_sh else 0.6,
+                        ibs=0.82 if is_sh else 0.18,
+                        rvol_20d=1.25,
+                        residual_z_60d=-abs(gap_z),
+                        macro_regime_throttle=macro_throttle,
+                        rsi_14d=68.0 if is_sh else 34.0,
+                        atr_14=est_atr,
+                    )
+                    ml_tb = ml["triple_barrier"]
+                    ml_tb["upper_profit_target"] = round(fv_px, 2)
+                    ml_tb["lower_stop_loss"] = stop_px
+                    card = {
+                        "ticker": f"${tk}",
+                        "raw_ticker": tk,
+                        "name": f"{tk} Cross-Asset Dislocation",
+                        "asset_class": "Cross-Asset Gap Setup",
+                        "algorithm": "S5",
+                        "algorithm_label": "S5 • Cross-Asset Gap",
+                        "theme": "Fair-Value Catch-Up Dislocation",
+                        "order_tier": "1st Order",
+                        "live_price": round(actual_px, 2),
+                        "outlier_score": round(total_conv, 1),
+                        "conviction_tier": "TIER1" if total_conv >= 70.0 else "TIER2",
+                        "is_short": is_sh,
+                        "fair_value_price": fv_px,
+                        "gap_pct": gap_pct,
+                        "gap_z_score": gap_z,
+                        "r_squared": r_sq,
+                        "cftc_valve": cftc_v,
+                        "options_valve": opt_v,
+                        "top_drivers": row.get("top_drivers") or [],
+                        "meta_labeling": True,
+                        "probability_of_success": ml["probability_of_success"],
+                        "probability_pct": ml["probability_pct"],
+                        "meta_verdict": ml["meta_verdict"],
+                        "meta_badge": ml["verdict_badge"],
+                        "triple_barrier": ml_tb,
+                        "metric_tags": ["FAIR_VALUE_GAP", "PCA", "R_SQUARED", "ML4T"],
+                        "plain_english_summary": (
+                            f"${tk} trades {gap_z:+.2f}σ ({gap_pct:+.1f}%) vs cross-asset Fair Value ${fv_px:.2f} (R²={r_sq:.2f}), driven by {drivers}."
+                        ),
+                        "actionable_direction": f"{'Short / Put Spread' if is_sh else 'Long / Call Spread'} targeting Fair Value ${fv_px:.2f}",
+                        "invalidation_stop": f"Close {'above' if is_sh else 'below'} 1.5x ATR stop ${stop_px:.2f} or Model R² < 0.45",
+                    }
+                out.append(card)
+            out.sort(key=lambda x: x["outlier_score"], reverse=True)
+            return out[:8]
+
+        s5_ideas = _isolate_scanner("S5", _scan_s5)
+
         # L1: Capital Cycle 3.0 + No-Dilution + Open-Market Form 4 Cluster
         contraction_secs = {
             str(sec_row.get("sector", "")).lower()
@@ -2002,7 +2152,7 @@ class TradeIdeas2Engine:
         # ======================================================================
         # Dynamic Bottom-of-Section Actionable Verdicts & Next Trade Advisors
         # ======================================================================
-        short_all = s1_ideas + s2_ideas + s3_ideas + s4_ideas
+        short_all = s1_ideas + s2_ideas + s3_ideas + s4_ideas + s5_ideas
         long_all = l1_ideas + l2_ideas + l4_ideas
         top_short_tks = [x["ticker"] for x in sorted(short_all, key=lambda x: x["outlier_score"], reverse=True)[:3]]
         top_long_tks = [x["ticker"] for x in sorted(long_all, key=lambda x: x["outlier_score"], reverse=True)[:3]]
@@ -2012,7 +2162,7 @@ class TradeIdeas2Engine:
             "short_horizon": {
                 "plain_english_verdict": (
                     f"Under `{active_regime}` ({macro_ctx['hedgeye_monthly_quad']}, FCTI {macro_ctx['prometheus_fcti_z']:+.2f}σ {macro_ctx['prometheus_liquidity_state']}), "
-                    f"the short-horizon engine flagged {len(s1_ideas)} coiled breakouts, {len(s2_ideas)} COT extremes, {len(s3_ideas)} LPPL climax shorts, and {len(s4_ideas)} bottleneck setups."
+                    f"the short-horizon engine flagged {len(s1_ideas)} coiled breakouts, {len(s2_ideas)} COT extremes, {len(s3_ideas)} LPPL climax shorts, {len(s4_ideas)} bottleneck setups, and {len(s5_ideas)} Cross-Asset Fair-Value Gaps."
                 ),
                 "next_outcomes_and_positioning": (
                     f"Deploy `1.0x` sizing on Tier-1 setups ({', '.join(top_short_tks) or 'selective leaders'}) ONLY when macro throttle ({macro_throttle:.2f}x) and FCTI remain supportive; "
@@ -2079,6 +2229,7 @@ class TradeIdeas2Engine:
                     "s2_cot_extremes": s2_ideas,
                     "s3_bubble_shorts": s3_ideas,
                     "s4_bottlenecks": s4_ideas,
+                    "s5_cross_asset_gaps": s5_ideas,
                     "all": short_all,
                 },
                 "long_horizon": {
@@ -2105,6 +2256,7 @@ class TradeIdeas2Engine:
                 "s2": len(s2_ideas),
                 "s3": len(s3_ideas),
                 "s4": len(s4_ideas),
+                "s5": len(s5_ideas),
                 "l1": len(l1_ideas),
                 "l2": len(l2_ideas),
                 "l3": len(l3_ideas),

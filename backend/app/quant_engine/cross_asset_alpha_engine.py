@@ -32,12 +32,12 @@ import yfinance as yf
 try:
     from app.db import SessionLocal
     from app.db.stock_compressed_store import StockCompressedStore
-    from app.models.db_models import OptionsDualClockCache, OptionsVolHistory
+    from app.models.db_models import MacroSeries, OptionsDualClockCache, OptionsVolHistory
     from app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
 except ImportError:
     from backend.app.db import SessionLocal
     from backend.app.db.stock_compressed_store import StockCompressedStore
-    from backend.app.models.db_models import OptionsDualClockCache, OptionsVolHistory
+    from backend.app.models.db_models import MacroSeries, OptionsDualClockCache, OptionsVolHistory
     from backend.app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
 
 logger = logging.getLogger("macropulse.cross_asset_alpha")
@@ -49,12 +49,25 @@ TIER3_MASTER_KEY = "cross_asset_alpha_master_v1"
 
 TIER0_TTL_SEC = 315_360_000  # 10 years (immutable 2010-2025 archive)
 TIER1_TTL_SEC = 2_592_000    # 30 days (monthly priors)
-TIER2_TTL_SEC = 21_600       # 6 hours (7-ticker daily strip)
+TIER2_TTL_SEC = 21_600       # 6 hours (cross-asset daily strip)
 TIER3_TTL_SEC = 7_200        # 2 hours (synthesized master)
 MEM_TTL_SEC = 300.0          # 5 minutes hot RAM cache
 
 ARCHIVE_TICKERS = ["SPY", "TLT", "GLD", "UUP", "HYG", "IEF", "EEM"]
-LEADING_ONLY_TICKERS = ["HYG", "LQD", "AUDJPY=X", "USDJPY=X", "CPER", "RSP", "EEM"]
+LEADING_ONLY_TICKERS = [
+    "HYG", "LQD", "AUDJPY=X", "USDJPY=X", "EURUSD=X", "AUDUSD=X", "USDCNH=X",
+    "CPER", "RSP", "EEM", "DBA", "UNG", "SLV", "PPLT",
+    "EWZ", "EWA", "EWJ", "FXI", "COPX", "FXE", "FXY", "IBIT",
+    "^MOVE", "^VIX",
+]
+FAIR_VALUE_UNIVERSE = [
+    "SPY", "QQQ", "IWM", "RSP", "TLT", "IEF", "HYG", "LQD",
+    "GLD", "SLV", "PPLT", "CPER", "COPX", "USO", "UNG", "DBA",
+    "UUP", "FXE", "FXY", "EEM", "EWZ", "EWA", "EWJ", "FXI",
+    "IBIT", "XLE", "XLF", "XLK", "XLI", "XLU",
+]
+SPILLOVER_PROXIES = ["^MOVE", "UUP", "HYG", "CPER", "USO", "SPY"]
+STAGE0_FRED_SERIES = ["WEI", "ICSA", "T5YIFR", "STLFSI4", "DGS2", "DGS5", "DGS10", "DGS30", "DFII10", "BAMLH0A0HYM2"]
 
 _MEM_CACHE: Dict[str, Any] = {"payload": None, "ts": 0.0}
 _ASYNC_LOCK: Optional[asyncio.Lock] = None
@@ -85,18 +98,75 @@ def _safe_float(val: Any, default: Optional[float] = 0.0, digits: int = 2) -> Op
 
 
 def _sanitize_obj(obj: Any) -> Any:
+    if isinstance(obj, (bool, np.bool_)):
+        return bool(obj)
     if isinstance(obj, float):
         return 0.0 if (math.isnan(obj) or math.isinf(obj)) else obj
     if isinstance(obj, (np.floating,)):
         v = float(obj)
         return 0.0 if (math.isnan(v) or math.isinf(v)) else v
-    if isinstance(obj, (np.integer,)):
+    if isinstance(obj, (int, np.integer)):
         return int(obj)
     if isinstance(obj, dict):
         return {k: _sanitize_obj(v) for k, v in obj.items()}
     if isinstance(obj, list):
         return [_sanitize_obj(x) for x in obj]
     return obj
+
+
+def _load_stage0_fred_from_db(allow_hydrate_missing: bool = False) -> Dict[str, pd.Series]:
+    """
+    Loads Stage 0 & Rates FRED history from `macro_series` DB.
+    When `allow_hydrate_missing=True`, ONLY ingests missing WEI/STLFSI4/DGS30 series
+    obeying `historical_policy.py` (never overwrites non-revisable DGS30 past dates).
+    """
+    grouped: Dict[str, List[Tuple[pd.Timestamp, float]]] = {}
+
+    def _query_db() -> Dict[str, List[Tuple[pd.Timestamp, float]]]:
+        m: Dict[str, List[Tuple[pd.Timestamp, float]]] = {}
+        try:
+            with SessionLocal() as db:
+                rows = (
+                    db.query(MacroSeries.series_id, MacroSeries.date, MacroSeries.value)
+                    .filter(MacroSeries.series_id.in_(STAGE0_FRED_SERIES))
+                    .order_by(MacroSeries.series_id.asc(), MacroSeries.date.asc())
+                    .all()
+                )
+            for sid, dt, val in rows:
+                if val is not None and dt is not None:
+                    m.setdefault(str(sid).upper(), []).append((pd.to_datetime(dt), float(val)))
+        except Exception as e:
+            logger.debug(f"[CrossAssetAlpha] FRED DB read notice: {e}")
+        return m
+
+    grouped = _query_db()
+    if allow_hydrate_missing:
+        missing_new = [sid for sid in ("WEI", "STLFSI4", "DGS30") if not grouped.get(sid)]
+        if missing_new:
+            try:
+                try:
+                    from app.ingestion.fred_client import FredClient
+                except ImportError:
+                    from backend.app.ingestion.fred_client import FredClient
+                fc = FredClient()
+                with SessionLocal() as db:
+                    for sid in missing_new:
+                        try:
+                            fc.ingest_series(sid, db, limit_records=260, full_historical_resync=False)
+                        except Exception as ie:
+                            logger.debug(f"[CrossAssetAlpha] FRED hydrate notice ({sid}): {ie}")
+                grouped = _query_db()
+            except Exception as e:
+                logger.debug(f"[CrossAssetAlpha] FRED hydrate batch notice: {e}")
+
+    out: Dict[str, pd.Series] = {}
+    for sid in STAGE0_FRED_SERIES:
+        pts = grouped.get(sid, [])
+        if pts:
+            idx = pd.DatetimeIndex([p[0] for p in pts])
+            s = pd.Series([p[1] for p in pts], index=idx).sort_index()
+            out[sid] = s[~s.index.duplicated(keep="last")]
+    return out
 
 
 def _extract_close_frame(raw: pd.DataFrame, tickers: List[str]) -> pd.DataFrame:
@@ -254,7 +324,12 @@ class CrossAssetAlphaEngine:
             db_payload = StockCompressedStore.get_macro_liquidity_payload(
                 TIER3_MASTER_KEY, max_age_seconds=TIER3_TTL_SEC
             )
-            if isinstance(db_payload, dict) and db_payload.get("scorecard_1_stock_bond_hedge_matrix"):
+            if (
+                isinstance(db_payload, dict)
+                and db_payload.get("scorecard_1_stock_bond_hedge_matrix")
+                and db_payload.get("who_is_lying_pca")
+                and db_payload.get("fair_value_gap_matrix") is not None
+            ):
                 _MEM_CACHE["payload"] = db_payload
                 _MEM_CACHE["ts"] = now
                 out = dict(db_payload)
@@ -398,6 +473,7 @@ class CrossAssetAlphaEngine:
         cls,
         cached_batch: Dict[str, Any],
         force_refresh: bool = False,
+        force_network: Optional[bool] = None,
     ) -> pd.DataFrame:
         bench_df = BenchmarkETFCacheManager.get_benchmark_closes()
         lead_payload = cached_batch.get(TIER2_DAILY_KEY)
@@ -410,32 +486,51 @@ class CrossAssetAlphaEngine:
             except Exception:
                 lead_payload = None
         lead_df = _deserialize_df(lead_payload)
+        existing_cols = [
+            t for t in LEADING_ONLY_TICKERS
+            if (not lead_df.empty and t in lead_df.columns and len(lead_df[t].dropna()) >= 60)
+        ]
+        missing_cols = [t for t in LEADING_ONLY_TICKERS if t not in existing_cols]
         has_valid_hist = (not lead_df.empty) and len(lead_df) >= 120
 
-        need_download = (not has_valid_hist) or force_refresh or (TIER2_DAILY_KEY not in cached_batch)
-        if need_download:
-            fetch_period = "5d" if has_valid_hist else "2y"
-            logger.info(f"[CrossAssetAlpha] Downloading Tier 2 leading strip (period={fetch_period})...")
-            try:
-                raw = yf.download(
-                    LEADING_ONLY_TICKERS,
-                    period=fetch_period,
-                    interval="1d",
-                    progress=False,
-                    auto_adjust=True,
-                )
-                new_df = _extract_close_frame(raw, LEADING_ONLY_TICKERS)
-                if not new_df.empty:
-                    if has_valid_hist:
-                        # Keep settled past closes immutable in lead_df; append new sessions cleanly
-                        lead_df = lead_df.combine_first(new_df).sort_index().tail(520)
-                    else:
-                        lead_df = new_df
-                    StockCompressedStore.save_macro_liquidity_payload(
-                        TIER2_DAILY_KEY, _serialize_df(lead_df, digits=3)
-                    )
-            except Exception as e:
-                logger.warning(f"[CrossAssetAlpha] Tier 2 download warning: {e}")
+        if force_network is not False:
+            need_full_missing = bool(missing_cols) and (force_network is True or force_network is None)
+            need_trailing = bool(force_refresh or (TIER2_DAILY_KEY not in cached_batch) or (not has_valid_hist))
+            if need_full_missing or need_trailing:
+                try:
+                    changed = False
+                    if missing_cols:
+                        logger.info(f"[CrossAssetAlpha] Downloading 2y history for {len(missing_cols)} new Tier 2 tickers...")
+                        raw_m = yf.download(
+                            missing_cols,
+                            period="2y",
+                            interval="1d",
+                            progress=False,
+                            auto_adjust=True,
+                        )
+                        new_m = _extract_close_frame(raw_m, missing_cols)
+                        if not new_m.empty:
+                            lead_df = new_m if lead_df.empty else lead_df.combine_first(new_m).sort_index().tail(520)
+                            changed = True
+                    if existing_cols and (force_refresh or TIER2_DAILY_KEY not in cached_batch):
+                        logger.info(f"[CrossAssetAlpha] Appending 5d closes for {len(existing_cols)} Tier 2 tickers...")
+                        raw_t = yf.download(
+                            existing_cols,
+                            period="5d",
+                            interval="1d",
+                            progress=False,
+                            auto_adjust=True,
+                        )
+                        new_t = _extract_close_frame(raw_t, existing_cols)
+                        if not new_t.empty:
+                            lead_df = new_t if lead_df.empty else lead_df.combine_first(new_t).sort_index().tail(520)
+                            changed = True
+                    if changed and not lead_df.empty:
+                        StockCompressedStore.save_macro_liquidity_payload(
+                            TIER2_DAILY_KEY, _serialize_df(lead_df, digits=3)
+                        )
+                except Exception as e:
+                    logger.warning(f"[CrossAssetAlpha] Tier 2 download warning: {e}")
 
         if bench_df is not None and not bench_df.empty:
             bench_df = bench_df.copy()
@@ -460,9 +555,10 @@ class CrossAssetAlphaEngine:
     def build_payload(
         cls,
         force_refresh: bool = False,
+        force_network: Optional[bool] = None,
         precomputed_gms: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Builds full 5-scorecard Cross-Asset Leading Alpha & Hedging Efficiency payload."""
+        """Builds full Cross-Asset Gap Radar, PCA Strip, Spillover & 5-Scorecard payload."""
         t0 = time.perf_counter()
         if not force_refresh:
             cached = cls.get_cached_payload()
@@ -475,7 +571,7 @@ class CrossAssetAlphaEngine:
                 if cached:
                     return cached
 
-            # 1. Batch-load Tier 0, Tier 1, Tier 2 from Postgres in a single query
+            # 1. Batch-load Tier 0, Tier 1, Tier 2 & CFTC COT cache from Postgres
             cached_batch: Dict[str, Any] = {}
             try:
                 cached_batch = StockCompressedStore.get_macro_liquidity_payloads_batch({
@@ -487,7 +583,23 @@ class CrossAssetAlphaEngine:
                 logger.debug(f"[CrossAssetAlpha] Batch DB read notice: {e}")
 
             archive_df, priors = cls._ensure_tier0_and_tier1(cached_batch, force_archive=False)
-            daily_df = cls._ensure_tier2_daily(cached_batch, force_refresh=force_refresh)
+            daily_df = cls._ensure_tier2_daily(
+                cached_batch, force_refresh=force_refresh, force_network=force_network
+            )
+            fred_map = _load_stage0_fred_from_db(allow_hydrate_missing=(force_network is not False))
+
+            # CFTC 156-week Disagg + TFF cache (shared with /trade-ideas-2)
+            cot_items: List[Dict[str, Any]] = []
+            try:
+                try:
+                    from app.ingestion.cftc_sentiment_client import CftcSentimentClient
+                except ImportError:
+                    from backend.app.ingestion.cftc_sentiment_client import CftcSentimentClient
+                cot_items = CftcSentimentClient().fetch_disaggregated_and_tff_summary(
+                    force_refresh=False, force_network=(force_network is not False)
+                )
+            except Exception as e:
+                logger.debug(f"[CrossAssetAlpha] CFTC load notice: {e}")
 
             # 2. Load Unified Global Macro State & Options DB tables (no chain scraping)
             gms = precomputed_gms
@@ -503,16 +615,43 @@ class CrossAssetAlphaEngine:
             gms = gms or {}
             opt_ctx = _load_options_db_context()
 
-            # 3. Compute the 5 Institutional Scorecards
+            # 3. Compute Options A + C + B + 5 Institutional Scorecards
+            who_is_lying_pca = cls._build_who_is_lying_pca(daily_df, fred_map)
+            spillover_leadership = cls._compute_spillover_leadership(daily_df)
+            fair_value_gap_matrix, gap_summary = cls._build_fair_value_gap_matrix(
+                daily_df, cot_items, opt_ctx, gms
+            )
+
             sc1 = cls._build_scorecard_1_stock_bond_matrix(daily_df, archive_df, priors, gms)
             sc2 = cls._build_scorecard_2_leading_canaries(daily_df, gms)
             sc3 = cls._build_scorecard_3_synthetic_fci(daily_df, sc2, gms)
             sc4 = cls._build_scorecard_4_options_hedging_efficiency(sc1, sc3, opt_ctx, gms)
-            sc5 = cls._build_scorecard_5_transmission_cascade(sc1, sc2, sc3, sc4, opt_ctx, gms)
+            sc5 = cls._build_scorecard_5_transmission_cascade(
+                sc1, sc2, sc3, sc4, opt_ctx, gms,
+                daily_df=daily_df,
+                fred_map=fred_map,
+                spillover_leadership=spillover_leadership,
+            )
 
             reg = gms.get("regime") or {}
             liq = gms.get("liquidity") or {}
             elapsed = round(time.perf_counter() - t0, 2)
+
+            actionable_gaps = [
+                r for r in fair_value_gap_matrix
+                if r.get("regime_status") in ("ACTIONABLE_GAP_LONG", "ACTIONABLE_GAP_SHORT")
+            ]
+            top_dislocations = [
+                {
+                    "ticker": r["ticker"],
+                    "gap_z_score": r["gap_z_score"],
+                    "gap_pct": r["gap_pct"],
+                    "r_squared": r["r_squared"],
+                    "regime_status": r["regime_status"],
+                    "fair_value_price": r["fair_value_price"],
+                }
+                for r in actionable_gaps[:3]
+            ]
 
             summary_strip = {
                 "as_of_utc": datetime.now(timezone.utc).isoformat(),
@@ -528,6 +667,12 @@ class CrossAssetAlphaEngine:
                 "top_hedge_vehicle": sc4.get("top_recommended_hedge"),
                 "cascade_score_0_100": sc5.get("cascade_composite_score"),
                 "headline_verdict": sc5["advisor_block"]["actionable_verdict"],
+                # Cross-Asset Gap Radar exports for GlobalMacroStateManager & /trade-ideas-2
+                "lying_asset_class": who_is_lying_pca.get("lying_asset_class"),
+                "systemic_connectedness_pct": spillover_leadership.get("systemic_connectedness_pct"),
+                "net_shock_transmitter": spillover_leadership.get("net_shock_transmitter"),
+                "top_dislocations_count": len(actionable_gaps),
+                "top_dislocations": top_dislocations,
             }
 
             payload = _sanitize_obj({
@@ -540,7 +685,7 @@ class CrossAssetAlphaEngine:
                     "tier0_ttl_note": "10Y Immutable (2010-2025)",
                     "tier1_priors_ttl_note": "30D Monthly Structural Priors",
                     "tier2_daily_rows": int(len(daily_df)),
-                    "tier2_ttl_note": "6H Leading Strip + 12H Benchmark ETFs",
+                    "tier2_ttl_note": "6H 24-Ticker Strip + 12H Benchmark ETFs",
                     "tier3_master_ttl_note": "2H Master DB + 5m RAM",
                 },
                 "global_macro_context": {
@@ -553,6 +698,11 @@ class CrossAssetAlphaEngine:
                     "real_10y_yield_pct": _safe_float((gms.get("volatility_and_plumbing") or {}).get("real_10y_yield_pct"), 2.0, 2),
                 },
                 "summary_strip": summary_strip,
+                "who_is_lying_pca": who_is_lying_pca,
+                "waterfall_6_stage": sc5.get("waterfall_6_stage", {}),
+                "spillover_leadership": spillover_leadership,
+                "fair_value_gap_matrix": fair_value_gap_matrix,
+                "fair_value_gap_summary": gap_summary,
                 "scorecard_1_stock_bond_hedge_matrix": sc1,
                 "scorecard_2_leading_canaries": sc2,
                 "scorecard_3_synthetic_fci": sc3,
@@ -1012,6 +1162,536 @@ class CrossAssetAlphaEngine:
         }
 
     @classmethod
+    def _rolling_change_z(cls, series: Optional[pd.Series], is_rate: bool = False, lookback: int = 20, window: int = 252) -> Tuple[float, float]:
+        """Returns (latest_20d_change_or_pct, rolling_252d_zscore)."""
+        if series is None or not isinstance(series, pd.Series):
+            return 0.0, 0.0
+        s = series.dropna().astype(float)
+        if len(s) <= lookback + 10:
+            return 0.0, 0.0
+        chg = s.diff(lookback).dropna() if is_rate else (np.log(s / s.shift(lookback)) * 100.0).dropna()
+        if len(chg) < 20:
+            return 0.0, 0.0
+        tail = chg.tail(window)
+        latest = float(tail.iloc[-1])
+        mu = float(tail.mean())
+        sd = float(tail.std(ddof=1))
+        z = float(np.clip((latest - mu) / max(1e-6, sd), -3.0, 3.0)) if sd > 1e-6 else 0.0
+        return round(latest, 2), round(z, 2)
+
+    @classmethod
+    def _build_who_is_lying_pca(
+        cls,
+        daily_df: pd.DataFrame,
+        fred_map: Dict[str, pd.Series],
+    ) -> Dict[str, Any]:
+        """
+        Option C: 'Who Is Lying?' Sign-Restricted Latent-Factor Matrix across 5 asset groups.
+        Extracts Market-Implied Growth, Inflation, and Liquidity (-3σ..+3σ) per asset class
+        independently and flags >= 1.25σ outliers vs peer median.
+        """
+        dgs2 = fred_map.get("DGS2")
+        dgs5 = fred_map.get("DGS5")
+        dgs10 = fred_map.get("DGS10")
+        dgs30 = fred_map.get("DGS30")
+        dfii10 = fred_map.get("DFII10")
+        hy_oas = fred_map.get("BAMLH0A0HYM2")
+
+        s5_30 = None
+        if isinstance(dgs30, pd.Series) and isinstance(dgs5, pd.Series):
+            comb = pd.concat([dgs30.rename("l"), dgs5.rename("s")], axis=1).dropna()
+            if not comb.empty:
+                s5_30 = comb["l"] - comb["s"]
+
+        def _d(tk: str) -> Optional[pd.Series]:
+            return daily_df[tk].dropna() if (not daily_df.empty and tk in daily_df.columns) else None
+
+        hyg_lqd = None
+        if _d("HYG") is not None and _d("LQD") is not None:
+            hl = pd.concat([_d("HYG").rename("h"), _d("LQD").rename("l")], axis=1).dropna()
+            if not hl.empty:
+                hyg_lqd = hl["h"] / hl["l"].replace(0, np.nan)
+
+        def _sign_blend(specs: List[Tuple[Optional[pd.Series], bool, float, float, float]]) -> Dict[str, float]:
+            g_vals, i_vals, l_vals = [], [], []
+            for ser, is_rate, sg, si, sl in specs:
+                if ser is None or len(ser.dropna()) < 35:
+                    continue
+                _, z = cls._rolling_change_z(ser, is_rate=is_rate)
+                if sg != 0:
+                    g_vals.append(sg * z)
+                if si != 0:
+                    i_vals.append(si * z)
+                if sl != 0:
+                    l_vals.append(sl * z)
+            ig = round(float(np.clip(np.mean(g_vals), -3.0, 3.0)), 2) if g_vals else 0.0
+            ii = round(float(np.clip(np.mean(i_vals), -3.0, 3.0)), 2) if i_vals else 0.0
+            il = round(float(np.clip(np.mean(l_vals), -3.0, 3.0)), 2) if l_vals else 0.0
+            comp = round(float(np.clip(0.50 * ig + 0.35 * il + 0.15 * ii, -3.0, 3.0)), 2)
+            return {
+                "implied_growth_z": ig,
+                "implied_inflation_z": ii,
+                "implied_liquidity_z": il,
+                "composite_risk_z": comp,
+            }
+
+        rates_specs = [
+            (dgs2, True, +1.0, +0.7, -0.8),
+            (dgs10, True, +0.9, +0.9, -0.7),
+            (dfii10, True, +0.4, +0.3, -1.0),
+            (s5_30, True, +1.0, +0.8, 0.0),
+        ]
+        if all(sp[0] is None for sp in rates_specs):
+            rates_specs = [(_d("IEF"), False, -0.9, -0.7, +0.7), (_d("TLT"), False, -0.8, -0.9, +0.6)]
+
+        group_defs = [
+            ("Rates", "DGS2, DGS10, DFII10, 5s30s", rates_specs),
+            ("FX", "UUP (inv), USDJPY, AUDJPY, EURUSD", [
+                (_d("UUP"), False, -0.8, -0.4, -1.0),
+                (_d("USDJPY=X"), False, +0.6, +0.4, +0.5),
+                (_d("AUDJPY=X"), False, +1.0, +0.7, +0.9),
+                (_d("EURUSD=X"), False, +0.8, +0.5, +0.8),
+            ]),
+            ("Credit", "HYG/LQD Ratio, HY OAS (inv)", [
+                (hyg_lqd, False, +1.0, 0.0, +1.0),
+                (hy_oas, True, -1.0, 0.0, -1.0),
+                (_d("HYG"), False, +0.8, 0.0, +0.9),
+            ]),
+            ("Commodities", "CPER, USO, GLD, DBA", [
+                (_d("CPER"), False, +1.0, +0.8, +0.6),
+                (_d("USO"), False, +0.7, +1.0, 0.0),
+                (_d("GLD"), False, -0.3, +0.9, +0.8),
+                (_d("DBA"), False, +0.3, +1.0, 0.0),
+            ]),
+            ("Equities", "SPY, IWM, RSP, EEM", [
+                (_d("SPY"), False, +1.0, +0.2, +0.9),
+                (_d("IWM"), False, +1.0, +0.3, +0.9),
+                (_d("RSP"), False, +1.0, +0.3, +0.8),
+                (_d("EEM"), False, +0.9, +0.5, +1.0),
+            ]),
+        ]
+
+        groups: List[Dict[str, Any]] = []
+        for g_name, g_proxies, specs in group_defs:
+            scores = _sign_blend(specs)
+            groups.append({"group": g_name, "proxies": g_proxies, **scores})
+
+        comp_vals = [g["composite_risk_z"] for g in groups]
+        dispersion_sigma = round(float(np.std(comp_vals)), 2) if comp_vals else 0.0
+        max_dev = 0.0
+        lying_group: Optional[str] = None
+        lying_direction = "ALIGNED"
+
+        for idx, g in enumerate(groups):
+            peers = [comp_vals[j] for j in range(len(groups)) if j != idx]
+            peer_med = float(np.median(peers)) if peers else 0.0
+            dev = round(float(g["composite_risk_z"] - peer_med), 2)
+            g["peer_median_z"] = round(peer_med, 2)
+            g["deviation_from_peers_z"] = dev
+            g["is_outlier"] = bool(abs(dev) >= 1.25)
+            g["outlier_label"] = (
+                "OUTLIER / LYING (TOO OPTIMISTIC)" if dev >= 1.25
+                else ("OUTLIER / LYING (TOO PESSIMISTIC)" if dev <= -1.25 else "CONSISTENT")
+            )
+            if abs(dev) >= 1.25 and abs(dev) > abs(max_dev):
+                max_dev = dev
+                lying_group = g["group"]
+                lying_direction = "PRICING_TOO_MUCH_GROWTH" if dev > 0 else "PRICING_TOO_MUCH_STRESS"
+
+        # Build concise cross-asset divergence headline
+        growth_leader = max(groups, key=lambda x: x["implied_growth_z"])
+        growth_laggard = min(groups, key=lambda x: x["implied_growth_z"])
+        if lying_group:
+            diag_headline = (
+                f"{lying_group} is the {abs(max_dev):.2f}σ outlier ({lying_direction.replace('_', ' ').lower()}) — "
+                f"{growth_laggard['group']} prices caution ({growth_laggard['implied_growth_z']:+.2f}σ growth) while {growth_leader['group']} prices expansion ({growth_leader['implied_growth_z']:+.2f}σ)."
+            )
+        else:
+            diag_headline = (
+                f"Cross-asset pricing dispersion is {dispersion_sigma:.2f}σ (<1.25σ threshold) — "
+                f"Rates, FX, Credit, Commodities & Equities are broadly aligned on macro pricing."
+            )
+
+        advisor = {
+            "plain_english_summary": (
+                "Translates 20-day standardized moves across 5 distinct markets (Rates, FX, Credit, Commodities, Equities) into a common macro language: Growth, Inflation, and Liquidity Z-scores. When one market disagrees sharply with the other four, it is usually mispriced ('lying') and snaps back."
+            ),
+            "what_changes_mean": (
+                "If Cross-Asset Dispersion exceeds 1.25σ -> One asset class is ignoring shifts already priced by the other four (e.g., Equities still pricing Goldilocks while Credit & Rates price slowdown). "
+                "When Dispersion is below 1.0σ -> Macro consensus is synchronized across asset classes."
+            ),
+            "actionable_verdict": diag_headline,
+            "next_trade_advisor": {
+                "look_next": f"Compare {growth_leader['group']} ({growth_leader['composite_risk_z']:+.2f}σ) vs {growth_laggard['group']} ({growth_laggard['composite_risk_z']:+.2f}σ) over the next 5–10 sessions.",
+                "correlated_confirmation": "Watch Credit (HYG/LQD) and Yen Carry (AUDJPY) — historically the truth-tellers that pull lagging Equities or Commodities into line.",
+                "causation_channel": "Cross-asset funding & credit spreads tighten financial conditions first before equity multiples or physical spot prices catch up.",
+                "actionable_setup": (
+                    f"Fade outlier pricing in {lying_group} via defined-risk spreads toward Fair Value Gaps."
+                    if lying_group
+                    else "Follow synchronized trend toward top high-R² Fair-Value Gap catch-up setups below."
+                ),
+            },
+        }
+
+        return {
+            "groups": groups,
+            "dispersion_sigma": dispersion_sigma,
+            "lying_asset_class": lying_group,
+            "lying_direction": lying_direction,
+            "max_deviation_sigma": round(abs(max_dev), 2),
+            "diagnosis_headline": diag_headline,
+            "advisor_block": advisor,
+        }
+
+    @classmethod
+    def _compute_spillover_leadership(cls, daily_df: pd.DataFrame) -> Dict[str, Any]:
+        """
+        Pure NumPy Diebold-Yilmaz (2012) Generalized FEVD from rolling 126D VAR(2)
+        across representative shock proxies (^MOVE, UUP, HYG, CPER, USO, SPY).
+        """
+        avail = [tk for tk in SPILLOVER_PROXIES if (not daily_df.empty and tk in daily_df.columns and len(daily_df[tk].dropna()) >= 90)]
+        default_res = {
+            "systemic_connectedness_pct": 52.0,
+            "connectedness_regime": "ELEVATED",
+            "net_shock_transmitter": "UUP",
+            "top_net_receivers": ["SPY", "HYG"],
+            "proxy_nodes": [],
+            "window_days": 0,
+        }
+        if len(avail) < 4:
+            return default_res
+
+        sub = daily_df[avail].dropna().tail(130)
+        rets = np.log(sub / sub.shift(1)).dropna()
+        if len(rets) < 60:
+            return default_res
+
+        # Standardize returns cleanly so covariance scale doesn't skew VAR coefficients
+        Y = ((rets - rets.mean()) / rets.std(ddof=1).replace(0, 1.0)).dropna().values
+        T, N = Y.shape
+        p = 2
+        if T <= p + 15:
+            return default_res
+
+        try:
+            Y_target = Y[p:, :]  # (T-2, N)
+            X_lags = np.hstack([Y[p - 1 : T - 1, :], Y[p - 2 : T - 2, :], np.ones((T - p, 1))])  # (T-2, 2N+1)
+            reg_mat = np.eye(X_lags.shape[1]) * 1e-3
+            reg_mat[-1, -1] = 0.0
+            B = np.linalg.solve(X_lags.T @ X_lags + reg_mat, X_lags.T @ Y_target)  # (2N+1, N)
+            resid = Y_target - X_lags @ B
+            Sigma = (resid.T @ resid) / max(1, (T - p - 2 * N - 1))
+            Sigma = Sigma + np.eye(N) * 1e-5
+
+            B1 = B[:N, :].T
+            B2 = B[N : 2 * N, :].T
+
+            # 10-step Moving Average representation Phi_h
+            H = 10
+            Phis = [np.eye(N)]
+            for h in range(1, H):
+                if h == 1:
+                    Phis.append(B1)
+                else:
+                    Phis.append(B1 @ Phis[h - 1] + B2 @ Phis[h - 2])
+
+            diag_sig = np.maximum(np.diag(Sigma), 1e-6)
+            theta = np.zeros((N, N))
+            for i in range(N):
+                denom = 0.0
+                for h in range(H):
+                    row_i = Phis[h][i : i + 1, :]
+                    denom += float((row_i @ Sigma @ row_i.T)[0, 0])
+                denom = max(denom, 1e-8)
+                for j in range(N):
+                    num = 0.0
+                    sig_j = Sigma[:, j : j + 1]
+                    for h in range(H):
+                        val = float((Phis[h][i : i + 1, :] @ sig_j)[0, 0])
+                        num += val * val
+                    theta[i, j] = (num / diag_sig[j]) / denom
+
+            # Row-normalize Generalized FEVD so rows sum to 1.0
+            row_sums = np.maximum(theta.sum(axis=1, keepdims=True), 1e-8)
+            theta_norm = (theta / row_sums) * 100.0
+
+            off_diag_sum = float(theta_norm.sum() - np.trace(theta_norm))
+            systemic_conn = round(off_diag_sum / N, 1)
+
+            nodes: List[Dict[str, Any]] = []
+            for idx, tk in enumerate(avail):
+                to_others = round(float(theta_norm[:, idx].sum() - theta_norm[idx, idx]) / N, 1)
+                from_others = round(float(theta_norm[idx, :].sum() - theta_norm[idx, idx]) / N, 1)
+                net_sp = round(to_others - from_others, 1)
+                nodes.append({
+                    "ticker": tk,
+                    "to_others_pct": to_others,
+                    "from_others_pct": from_others,
+                    "net_spillover_pct": net_sp,
+                    "role": "TRANSMITTER" if net_sp >= 0 else "RECEIVER",
+                })
+            nodes.sort(key=lambda r: r["net_spillover_pct"], reverse=True)
+
+            regime = (
+                "SYSTEMIC_RISK" if systemic_conn >= 75.0
+                else ("SEGMENTED" if systemic_conn < 50.0 else "ELEVATED")
+            )
+            top_tx = nodes[0]["ticker"] if nodes else "UUP"
+            receivers = [n["ticker"] for n in reversed(nodes) if n["net_spillover_pct"] < 0][:3]
+            if not receivers and len(nodes) >= 2:
+                receivers = [n["ticker"] for n in nodes[-2:]]
+
+            return {
+                "systemic_connectedness_pct": systemic_conn,
+                "connectedness_regime": regime,
+                "net_shock_transmitter": top_tx,
+                "top_net_receivers": receivers,
+                "proxy_nodes": nodes,
+                "window_days": int(len(rets)),
+            }
+        except Exception as e:
+            logger.debug(f"[CrossAssetAlpha] Diebold-Yilmaz spillover fallback notice: {e}")
+            return default_res
+
+    @classmethod
+    def _build_fair_value_gap_matrix(
+        cls,
+        daily_df: pd.DataFrame,
+        cot_items: List[Dict[str, Any]],
+        opt_ctx: Dict[str, Any],
+        gms: Dict[str, Any],
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        """
+        Option A + Module D: Rolling 126D Ridge Regression (alpha=5.0) Fair-Value Gap Matrix
+        with strict R^2 >= 0.55 Regime-Break Gate and CFTC COT + Options/OPEX Release Valve.
+        """
+        cot_by_tk = {str(c.get("ticker", "")).upper(): c for c in (cot_items or []) if c.get("ticker")}
+        opt_spy = (opt_ctx.get("dual_clock") or {}).get("SPY") or {}
+        global_gex = str(
+            opt_spy.get("gex_regime")
+            or (gms.get("options_and_dealer_positioning") or {}).get("dealer_gamma_regime")
+            or "POSITIVE_GAMMA_STABILIZING"
+        )
+        global_opex_days = opt_spy.get("days_to_opex")
+        if global_opex_days is None:
+            global_opex_days = (gms.get("options_and_dealer_positioning") or {}).get("days_until_opex", 10)
+        global_skew_shift = round(float(opt_ctx.get("cboe_skew", 135.0)) - 130.0, 1)
+
+        # Orthogonal cross-asset factor pools covering the 5 macro pillars
+        factor_pools = [
+            ("Rates", ["TLT", "IEF"]),
+            ("Dollar", ["UUP", "FXE"]),
+            ("Credit", ["HYG", "LQD"]),
+            ("Metals", ["CPER", "GLD"]),
+            ("Energy", ["USO", "XLE"]),
+            ("Equities", ["SPY", "EEM"]),
+            ("RatesVol", ["^MOVE", "AUDJPY=X"]),
+        ]
+        # Ticker alias swaps so predictor pools never collide with the target itself
+        peer_swaps = {
+            "TLT": "IEF", "IEF": "TLT",
+            "UUP": "FXE", "FXE": "UUP", "FXY": "USDJPY=X",
+            "HYG": "LQD", "LQD": "HYG",
+            "CPER": "COPX", "COPX": "CPER",
+            "GLD": "SLV", "SLV": "GLD", "PPLT": "SLV",
+            "USO": "XLE", "XLE": "USO", "UNG": "USO",
+            "SPY": "RSP", "QQQ": "XLK", "XLK": "QQQ", "IWM": "RSP", "RSP": "IWM",
+            "EEM": "FXI", "EWZ": "EEM", "EWA": "AUDUSD=X", "EWJ": "FXY", "FXI": "EEM",
+            "XLI": "IWM", "XLF": "HYG", "XLU": "TLT",
+        }
+
+        rows_out: List[Dict[str, Any]] = []
+        if daily_df.empty:
+            return rows_out, {"actionable_count": 0, "regime_break_count": 0}
+
+        rets20 = np.log(daily_df / daily_df.shift(20)).dropna(how="all") * 100.0
+        for tk in FAIR_VALUE_UNIVERSE:
+            if tk not in daily_df.columns or tk not in rets20.columns:
+                continue
+            s_px = daily_df[tk].dropna().astype(float)
+            if len(s_px) < 110:
+                continue
+
+            # Select orthogonal factors strictly excluding target tk
+            chosen_factors: List[str] = []
+            for _, pool in factor_pools:
+                cand = None
+                for f_tk in pool:
+                    if f_tk != tk and f_tk != peer_swaps.get(tk) and f_tk in rets20.columns and len(rets20[f_tk].dropna()) >= 90:
+                        cand = f_tk
+                        break
+                if cand is None:
+                    for f_tk in pool:
+                        if f_tk != tk and f_tk in rets20.columns and len(rets20[f_tk].dropna()) >= 90:
+                            cand = f_tk
+                            break
+                if cand and cand not in chosen_factors:
+                    chosen_factors.append(cand)
+
+            if len(chosen_factors) < 4:
+                continue
+
+            sub = rets20[[tk] + chosen_factors].dropna().tail(126)
+            if len(sub) < 70:
+                continue
+
+            y = sub[tk].values.astype(float)
+            X_raw = sub[chosen_factors].values.astype(float)
+            x_mu = X_raw.mean(axis=0)
+            x_sd = np.where(X_raw.std(axis=0, ddof=1) > 1e-6, X_raw.std(axis=0, ddof=1), 1.0)
+            X_std = (X_raw - x_mu) / x_sd
+
+            # Add unpenalized intercept + Ridge penalty (alpha = 5.0)
+            X_des = np.hstack([np.ones((len(sub), 1)), X_std])
+            reg = np.eye(X_des.shape[1]) * 5.0
+            reg[0, 0] = 0.0
+            beta = np.linalg.solve(X_des.T @ X_des + reg, X_des.T @ y)
+            y_hat = X_des @ beta
+            resid = y - y_hat
+
+            ss_res = float(np.sum(resid ** 2))
+            ss_tot = float(np.sum((y - y.mean()) ** 2))
+            r_sq = round(float(np.clip(1.0 - (ss_res / max(1e-8, ss_tot)), 0.0, 0.99)), 2)
+
+            res_sd = max(0.35, float(np.std(resid, ddof=1)))
+            actual_ret_20 = float(y[-1])
+            pred_ret_20 = float(y_hat[-1])
+            gap_z = round(float(np.clip((actual_ret_20 - pred_ret_20) / res_sd, -4.5, 4.5)), 2)
+
+            actual_price = round(float(s_px.iloc[-1]), 2)
+            base_price_20d = float(s_px.loc[:sub.index[-1]].iloc[-21]) if len(s_px.loc[:sub.index[-1]]) >= 21 else float(s_px.iloc[-21])
+            fair_value_price = round(base_price_20d * math.exp(pred_ret_20 / 100.0), 2)
+            gap_pct = round(((actual_price / max(1e-6, fair_value_price)) - 1.0) * 100.0, 2)
+
+            # Top 2 cross-asset drivers moving fair value
+            contrib = beta[1:] * X_std[-1, :]
+            top_idx = np.argsort(np.abs(contrib))[::-1][:2]
+            top_drivers = [f"{chosen_factors[i]} {X_raw[-1, i]:+.1f}%" for i in top_idx]
+
+            # Strict R^2 Regime-Break Gate
+            if abs(gap_z) >= 1.5 and r_sq < 0.45:
+                reg_status = "REGIME_BREAK_IGNORE"
+            elif gap_z <= -1.5 and r_sq >= 0.55:
+                reg_status = "ACTIONABLE_GAP_LONG"
+            elif gap_z >= 1.5 and r_sq >= 0.55:
+                reg_status = "ACTIONABLE_GAP_SHORT"
+            elif abs(gap_z) >= 1.5 and 0.45 <= r_sq < 0.55:
+                reg_status = "WATCH_TRANSITION"
+            else:
+                reg_status = "FAIRLY_PRICED"
+
+            # Module D1: CFTC COT Positioning Release Valve
+            cot_row = cot_by_tk.get(tk)
+            if cot_row:
+                cftc_pct = _safe_float(cot_row.get("percentile_3y"), 50.0, 1)
+                cftc_vel = _safe_float(cot_row.get("velocity_4w_pct", cot_row.get("unwind_velocity_4w_pct")), 0.0, 1)
+                if reg_status == "ACTIONABLE_GAP_LONG" and ((cftc_pct or 50.0) >= 65.0 or (cftc_vel or 0.0) > 1.0):
+                    cftc_valve = "FUEL_ALIGNED"
+                elif reg_status == "ACTIONABLE_GAP_SHORT" and ((cftc_pct or 50.0) <= 30.0 or (cftc_vel or 0.0) < -1.0):
+                    cftc_valve = "FUEL_ALIGNED"
+                elif (reg_status == "ACTIONABLE_GAP_LONG" and (cftc_vel or 0.0) < -2.0) or (reg_status == "ACTIONABLE_GAP_SHORT" and (cftc_vel or 0.0) > 2.0):
+                    cftc_valve = "CROWDING_WARNING"
+                else:
+                    cftc_valve = "NEUTRAL"
+            else:
+                cftc_pct = None
+                cftc_vel = None
+                cftc_valve = "NON_COT"
+
+            # Module D2: Options/OPEX Release Valve (liquid ETFs from DB caches, zero network)
+            opt_dc = (opt_ctx.get("dual_clock") or {}).get(tk)
+            tk_gex = str((opt_dc or {}).get("gex_regime") or "")
+            tk_opex = (opt_dc or {}).get("days_to_opex")
+            tk_skew = global_skew_shift
+            if not opt_dc and tk in ("SPY", "QQQ", "IWM", "TLT", "GLD", "SLV", "HYG", "EEM", "XLE", "XLF", "XLK", "XLI", "XLU", "USO", "COPX"):
+                try:
+                    om = StockCompressedStore.get_latest_options_microstructure(tk)
+                    if isinstance(om, dict) and om.get("spot"):
+                        tk_gex = str(om.get("dealer_gamma_regime") or global_gex)
+                        tk_skew = _safe_float(om.get("skew_25d"), global_skew_shift, 1)
+                except Exception:
+                    pass
+            if tk_gex:
+                days_op = int(tk_opex if tk_opex is not None else global_opex_days or 10)
+                if "POSITIVE" in tk_gex.upper() and days_op <= 7:
+                    opt_valve = "PINNED_UNTIL_OPEX"
+                elif "NEGATIVE" in tk_gex.upper() or days_op <= 3:
+                    opt_valve = "UNPINNED_ACCELERATOR"
+                else:
+                    opt_valve = "NEUTRAL_SURFACE"
+            else:
+                tk_gex = global_gex if tk in ("RSP", "EWZ", "EWA", "EWJ", "FXI", "IBIT", "DIA") else "NON_OPTIONABLE_MACRO"
+                days_op = int(global_opex_days or 10)
+                opt_valve = "EQUITY_ONLY"
+
+            rows_out.append({
+                "ticker": tk,
+                "actual_price": actual_price,
+                "fair_value_price": fair_value_price,
+                "gap_pct": gap_pct,
+                "gap_z_score": gap_z,
+                "r_squared": r_sq,
+                "regime_status": reg_status,
+                "top_drivers": top_drivers,
+                "cftc_percentile_3y": cftc_pct,
+                "cftc_velocity_4w_pct": cftc_vel,
+                "cftc_valve": cftc_valve,
+                "dealer_gex_regime": tk_gex,
+                "opex_unpin_days": days_op,
+                "skew_25d_shift": tk_skew,
+                "options_valve": opt_valve,
+            })
+
+        # Sort actionable dislocations first, then by |gap_z_score|
+        prio = {
+            "ACTIONABLE_GAP_LONG": 0,
+            "ACTIONABLE_GAP_SHORT": 0,
+            "WATCH_TRANSITION": 1,
+            "REGIME_BREAK_IGNORE": 2,
+            "FAIRLY_PRICED": 3,
+        }
+        rows_out.sort(key=lambda r: (prio.get(r["regime_status"], 9), -abs(float(r["gap_z_score"]))))
+
+        actionable = [r for r in rows_out if r["regime_status"] in ("ACTIONABLE_GAP_LONG", "ACTIONABLE_GAP_SHORT")]
+        reg_breaks = [r for r in rows_out if r["regime_status"] == "REGIME_BREAK_IGNORE"]
+        top_a = actionable[0] if actionable else (rows_out[0] if rows_out else None)
+
+        summary = {
+            "total_evaluated": len(rows_out),
+            "actionable_count": len(actionable),
+            "regime_break_count": len(reg_breaks),
+            "advisor_block": {
+                "plain_english_summary": (
+                    "Fits a 126-day Ridge Regression model across orthogonal cross-asset drivers (Rates, Dollar, Credit, Copper/Oil/Gold, Equities) to estimate where each ETF/asset should trade today ('Fair Value') vs. spot price — strictly blocking signals whenever model R² drops below 0.45 (Correlation/Regime Break)."
+                ),
+                "what_changes_mean": (
+                    "If |Gap| >= 1.5σ AND R² >= 0.55 -> High-confidence catch-up trade promoted directly into /trade-ideas-2 (S5). "
+                    "If R² < 0.45 -> Historical relationship broke (Regime Break); DO NOT blindly fade."
+                ),
+                "actionable_verdict": (
+                    f"{len(actionable)} actionable cross-asset catch-up setups clear |Gap| >= 1.5σ & R² >= 0.55 ({len(reg_breaks)} Regime Breaks quarantined). "
+                    + (
+                        f"Top dislocation: ${top_a['ticker']} at {top_a['gap_z_score']:+.2f}σ ({top_a['gap_pct']:+.1f}% vs fair value ${top_a['fair_value_price']}, R²={top_a['r_squared']:.2f})."
+                        if top_a else "No assets evaluated."
+                    )
+                ),
+                "next_trade_advisor": {
+                    "look_next": (
+                        f"Watch ${top_a['ticker']} ({top_a['regime_status']}) and its drivers ({', '.join(top_a['top_drivers'])})"
+                        if top_a else "Watch top cross-asset movers crossing |1.5σ| with R² >= 0.55."
+                    ),
+                    "correlated_confirmation": "Verify CFTC 4W Unwind Velocity (`FUEL_ALIGNED`) & Post-OPEX Unpinning before sizing full Tier-1 risk.",
+                    "causation_channel": "Cross-asset factor repricing creates temporary relative-value dislocations held open by dealer gamma pins until OPEX or COT capitulation.",
+                    "actionable_setup": (
+                        f"Open /trade-ideas-2 (`S5 • Cross-Asset Gap`) for ML4T Triple-Barrier entry/stop on ${top_a['ticker']}."
+                        if actionable else "Respect market equilibrium; monitor `WATCH_TRANSITION` names approaching R² >= 0.55."
+                    ),
+                },
+            },
+        }
+        return rows_out, summary
+
+    @classmethod
     def _build_scorecard_5_transmission_cascade(
         cls,
         sc1: Dict[str, Any],
@@ -1020,33 +1700,26 @@ class CrossAssetAlphaEngine:
         sc4: Dict[str, Any],
         opt_ctx: Dict[str, Any],
         gms: Dict[str, Any],
+        daily_df: Optional[pd.DataFrame] = None,
+        fred_map: Optional[Dict[str, pd.Series]] = None,
+        spillover_leadership: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """4-Stage Macro Transmission Cascade wiring Plumbing -> Credit/Vol -> Leading Econ -> Equity Tape."""
+        """6-Stage Causal Macro Transmission Waterfall + Stalled Waterfall Detector."""
         liq = gms.get("liquidity") or {}
         vol = gms.get("volatility_and_plumbing") or {}
         reg = gms.get("regime") or {}
         labor_pmi = gms.get("labor_and_pmi") or {}
         vp = gms.get("variant_perception") or {}
+        fred_map = fred_map or {}
+        daily_df = daily_df if isinstance(daily_df, pd.DataFrame) else pd.DataFrame()
+        sp = spillover_leadership or {}
 
-        net_liq_4w = float(liq.get("monthly_roc_bn", 0.0) or 0.0)
-        reserves = float(liq.get("bank_reserves_bn", 3200.0) or 3200.0)
-        move_idx = float(vol.get("move_index", 95.0) or 95.0)
-        aud_jpy_21 = next((c["roc_21d_pct"] for c in sc2.get("canaries", []) if "AUD/JPY" in c["name"]), 0.0)
-        s1_score = round(float(np.clip(50.0 + net_liq_4w / 10.0 + (reserves - 3050.0) * 0.04 + (98.0 - move_idx) * 0.5 + aud_jpy_21 * 2.5, 10.0, 95.0)), 1)
-
-        hyg_ief_z = next((c["z_score_252d"] for c in sc2.get("canaries", []) if "HYG" in c["name"]), 0.0)
-        term_slope = float((sc4.get("vol_snapshot") or {}).get("term_slope_30_93", 0.90))
-        gex_regime = str((sc4.get("vol_snapshot") or {}).get("gex_regime", "POSITIVE_GAMMA_CUSHION"))
-        s2_score = round(float(np.clip(55.0 + hyg_ief_z * 14.0 + (0.95 - term_slope) * 90.0 + (8.0 if "POSITIVE" in gex_regime else -10.0), 10.0, 95.0)), 1)
-
-        pmi_comp = float(labor_pmi.get("composite_pmi_75_25", 51.0) or 51.0)
-        vp_score = float(vp.get("macro_risk_score", 50.0) or 50.0)
-        fci_val = float(sc3.get("fci_score_0_100", 50.0))
-        s3_score = round(float(np.clip(0.35 * ((pmi_comp - 45.0) * 8.0) + 0.35 * vp_score + 0.30 * fci_val, 10.0, 95.0)), 1)
-
-        rsp_spy_21 = next((c["roc_21d_pct"] for c in sc2.get("canaries", []) if "RSP" in c["name"]), 0.0)
-        throttle = float(reg.get("macro_throttle_pct", 50.0) or 50.0)
-        s4_score = round(float(np.clip(0.55 * throttle + 0.45 * (50.0 + rsp_spy_21 * 6.0), 10.0, 95.0)), 1)
+        def _imp_z(tk: str, is_rate: bool = False, inv: bool = False) -> float:
+            ser = daily_df[tk].dropna() if (not daily_df.empty and tk in daily_df.columns) else fred_map.get(tk)
+            if ser is None or len(ser.dropna()) < 25:
+                return 0.0
+            _, z = cls._rolling_change_z(ser, is_rate=is_rate, lookback=20 if not is_rate else 10, window=252)
+            return round(-z if inv else z, 2)
 
         def _stage_status(sc: float) -> str:
             if sc >= 62.0:
@@ -1057,70 +1730,170 @@ class CrossAssetAlphaEngine:
                 return "CAUTIOUS_LEADING"
             return "NEUTRAL_MIXED"
 
-        stages = [
+        # Stage 0 (Real Economy Weekly/Daily Bridge — kept out of daily regression)
+        wei_s = fred_map.get("WEI")
+        icsa_s = fred_map.get("ICSA")
+        t5y_s = fred_map.get("T5YIFR")
+        stl_s = fred_map.get("STLFSI4")
+        wei_val = _safe_float(wei_s.dropna().iloc[-1], 2.0, 2) if (wei_s is not None and not wei_s.dropna().empty) else 2.0
+        icsa_val = _safe_float(icsa_s.dropna().iloc[-1], 220.0, 0) if (icsa_s is not None and not icsa_s.dropna().empty) else 220.0
+        t5y_val = _safe_float(t5y_s.dropna().iloc[-1], 2.3, 2) if (t5y_s is not None and not t5y_s.dropna().empty) else 2.3
+        stl_val = _safe_float(stl_s.dropna().iloc[-1], 0.0, 2) if (stl_s is not None and not stl_s.dropna().empty) else 0.0
+        z0 = round(float(np.clip(((wei_val - 1.5) * 0.6) - (stl_val * 0.8), -3.0, 3.0)), 2)
+        s0_score = round(float(np.clip(50.0 + z0 * 14.0, 10.0, 95.0)), 1)
+
+        # Stage 1 (Rates & Bond Vol, T+0-5d)
+        net_liq_4w = float(liq.get("monthly_roc_bn", 0.0) or 0.0)
+        reserves = float(liq.get("bank_reserves_bn", 3200.0) or 3200.0)
+        move_idx = float(vol.get("move_index", 95.0) or 95.0)
+        dgs2_z = _imp_z("DGS2", is_rate=True)
+        dfii10_z = _imp_z("DFII10", is_rate=True)
+        z1 = round(float(np.clip((98.0 - move_idx) * 0.04 + (net_liq_4w / 45.0) - 0.35 * dfii10_z, -3.0, 3.0)), 2)
+        s1_score = round(float(np.clip(50.0 + z1 * 14.0, 10.0, 95.0)), 1)
+
+        # Stage 2 (FX & Carry, T+1-10d)
+        aud_jpy_21 = next((c["roc_21d_pct"] for c in sc2.get("canaries", []) if "AUD/JPY" in c["name"]), 0.0)
+        uup_z = _imp_z("UUP", inv=True)
+        audjpy_z = _imp_z("AUDJPY=X")
+        z2 = round(float(np.clip(0.55 * audjpy_z + 0.45 * uup_z, -3.0, 3.0)), 2)
+        s2_score = round(float(np.clip(50.0 + z2 * 14.0 + aud_jpy_21 * 1.5, 10.0, 95.0)), 1)
+
+        # Stage 3 (Credit & Equity Vol, T+5-15d)
+        hyg_ief_z = next((c["z_score_252d"] for c in sc2.get("canaries", []) if "HYG" in c["name"]), 0.0)
+        term_slope = float((sc4.get("vol_snapshot") or {}).get("term_slope_30_93", 0.90))
+        gex_regime = str((sc4.get("vol_snapshot") or {}).get("gex_regime", "POSITIVE_GAMMA_CUSHION"))
+        z3 = round(float(np.clip(0.65 * hyg_ief_z + (0.95 - term_slope) * 4.0, -3.0, 3.0)), 2)
+        s3_score = round(float(np.clip(55.0 + hyg_ief_z * 14.0 + (0.95 - term_slope) * 90.0 + (8.0 if "POSITIVE" in gex_regime else -10.0), 10.0, 95.0)), 1)
+
+        # Stage 4 (Commodities, T+10-30d)
+        cper_z = _imp_z("CPER")
+        uso_z = _imp_z("USO")
+        gld_z = _imp_z("GLD")
+        dba_z = _imp_z("DBA")
+        z4 = round(float(np.clip(float(np.mean([cper_z, uso_z, dba_z])), -3.0, 3.0)), 2)
+        s4_score = round(float(np.clip(50.0 + z4 * 14.0, 10.0, 95.0)), 1)
+
+        # Stage 5 (Equities & Countries, T+15-45d)
+        rsp_spy_21 = next((c["roc_21d_pct"] for c in sc2.get("canaries", []) if "RSP" in c["name"]), 0.0)
+        throttle = float(reg.get("macro_throttle_pct", 50.0) or 50.0)
+        spy_z = _imp_z("SPY")
+        iwm_z = _imp_z("IWM")
+        eem_z = _imp_z("EEM")
+        z5 = round(float(np.clip(float(np.mean([spy_z, iwm_z, eem_z])), -3.0, 3.0)), 2)
+        s5_score = round(float(np.clip(0.55 * throttle + 0.45 * (50.0 + rsp_spy_21 * 6.0), 10.0, 95.0)), 1)
+
+        pmi_comp = float(labor_pmi.get("composite_pmi_75_25", 51.0) or 51.0)
+        vp_score = float(vp.get("macro_risk_score", 50.0) or 50.0)
+        fci_val = float(sc3.get("fci_score_0_100", 50.0))
+
+        # 6-Stage Causal Waterfall Nodes
+        stages_6 = [
+            {
+                "stage_num": 0,
+                "title": "Stage 0: Real Economy & Stress",
+                "lag_window": "Weekly/DB Bridge",
+                "status": _stage_status(s0_score),
+                "score_0_100": s0_score,
+                "impulse_20d_z": z0,
+                "key_metrics": [f"WEI: {wei_val:.2f}%", f"STLFSI4: {stl_val:+.2f}", f"ICSA: {icsa_val:,.0f}K", f"T5YIFR: {t5y_val:.2f}%"],
+                "transmission_note": "Weekly activity & stress baseline (kept outside daily regressions to avoid step artifacts).",
+            },
             {
                 "stage_num": 1,
-                "title": "Stage 1: Liquidity Plumbing & FX Carry",
+                "title": "Stage 1: Rates & Bond Vol",
+                "lag_window": "T+0–5d",
                 "status": _stage_status(s1_score),
                 "score_0_100": s1_score,
-                "key_metrics": [
-                    f"Net Liq 4W: {net_liq_4w:+.1f}B",
-                    f"Reserves: ${reserves:,.0f}B",
-                    f"MOVE: {move_idx:.1f}",
-                    f"AUD/JPY 21D: {aud_jpy_21:+.2f}%",
-                ],
-                "transmission_note": "Wholesale dollar & yen funding sets global risk capacity before credit or equities react.",
+                "impulse_20d_z": z1,
+                "key_metrics": [f"MOVE: {move_idx:.1f}", f"Net Liq 4W: {net_liq_4w:+.1f}B", f"DGS2 Z: {dgs2_z:+.2f}σ", f"DFII10 Z: {dfii10_z:+.2f}σ"],
+                "transmission_note": "Treasury rates, real yields, and MOVE bond volatility reprice risk-free discounting immediately.",
             },
             {
                 "stage_num": 2,
-                "title": "Stage 2: Credit & Volatility Surface",
+                "title": "Stage 2: FX & Global Carry",
+                "lag_window": "T+1–10d",
                 "status": _stage_status(s2_score),
                 "score_0_100": s2_score,
-                "key_metrics": [
-                    f"HYG/IEF Z: {hyg_ief_z:+.2f}σ",
-                    f"VIX/VIX3M: {term_slope:.3f}",
-                    f"VRP Z: {(sc4.get('vol_snapshot') or {}).get('vrp_z_252d', 0.0):+.2f}σ",
-                    f"Dealer: {'Pos GEX' if 'POSITIVE' in gex_regime else 'Neg GEX'}",
-                ],
-                "transmission_note": "Dealer gamma & credit spreads translate plumbing shifts into realized market volatility.",
+                "impulse_20d_z": z2,
+                "key_metrics": [f"AUDJPY 21D: {aud_jpy_21:+.2f}%", f"UUP (inv) Z: {uup_z:+.2f}σ", f"AUDJPY Z: {audjpy_z:+.2f}σ"],
+                "transmission_note": "Broad Dollar and Yen carry transmit wholesale funding liquidity across non-US markets.",
             },
             {
                 "stage_num": 3,
-                "title": "Stage 3: Leading Real Economy & FCI",
+                "title": "Stage 3: Credit & Equity Vol",
+                "lag_window": "T+5–15d",
                 "status": _stage_status(s3_score),
                 "score_0_100": s3_score,
-                "key_metrics": [
-                    f"75/25 PMI: {pmi_comp:.1f}",
-                    f"VP Risk: {vp_score:.0f}/100",
-                    f"Leading FCI: {fci_val:.1f}/100",
-                    f"Quad: {reg.get('hedgeye_monthly_quad', 'QUAD_2')}",
-                ],
-                "transmission_note": "75/25 Services PMI, Labor Quits/V/U, and FCI capture forward corporate pricing & earnings momentum.",
+                "impulse_20d_z": z3,
+                "key_metrics": [f"HYG/IEF Z: {hyg_ief_z:+.2f}σ", f"VIX/VIX3M: {term_slope:.3f}", f"75/25 PMI: {pmi_comp:.1f}", f"GEX: {'Pos' if 'POSITIVE' in gex_regime else 'Neg'}"],
+                "transmission_note": "Corporate HY spreads & options term slope lock in financing availability.",
             },
             {
                 "stage_num": 4,
-                "title": "Stage 4: Equity Tape & Asset Allocation",
+                "title": "Stage 4: Physical Commodities",
+                "lag_window": "T+10–30d",
                 "status": _stage_status(s4_score),
                 "score_0_100": s4_score,
-                "key_metrics": [
-                    f"GRID: {reg.get('active_regime_label', 'REFLATION')}",
-                    f"Throttle: {throttle:.0f}%",
-                    f"RSP/SPY 21D: {rsp_spy_21:+.2f}%",
-                    f"SPY 21D: {sc2.get('spy_21d_roc_pct', 0.0):+.2f}%",
-                ],
-                "transmission_note": "Final price confirmation; narrow SPY gains without Stage 1–3 support indicate distribution.",
+                "impulse_20d_z": z4,
+                "key_metrics": [f"CPER Z: {cper_z:+.2f}σ", f"USO Z: {uso_z:+.2f}σ", f"GLD Z: {gld_z:+.2f}σ", f"DBA Z: {dba_z:+.2f}σ"],
+                "transmission_note": "Industrial metals, crude, and softs absorb dollar liquidity & real-economy demand lags.",
+            },
+            {
+                "stage_num": 5,
+                "title": "Stage 5: Equities & Countries",
+                "lag_window": "T+15–45d",
+                "status": _stage_status(s5_score),
+                "score_0_100": s5_score,
+                "impulse_20d_z": z5,
+                "key_metrics": [f"SPY Z: {spy_z:+.2f}σ", f"IWM Z: {iwm_z:+.2f}σ", f"EEM Z: {eem_z:+.2f}σ", f"RSP/SPY 21D: {rsp_spy_21:+.2f}%"],
+                "transmission_note": "Large/small equities and international beta close cross-asset catch-up gaps last.",
             },
         ]
 
-        cascade_composite = round(0.30 * s1_score + 0.25 * s2_score + 0.25 * s3_score + 0.20 * s4_score, 1)
-        leading_minus_tape = round(((s1_score + s2_score) / 2.0) - s4_score, 1)
+        # Stalled Waterfall Detector (Stages 1-3 moved >= 1.2σ while Stage 4 or 5 lags >= 1.0σ)
+        upstream_z = float(np.mean([z1, z2, z3]))
+        lag_4 = upstream_z - z4
+        lag_5 = upstream_z - z5
+        stalled_gap_alert = False
+        stalled_stage = None
+        follow_dir = "SYNCHRONIZED"
+        hist_lag = "Aligned across Stages 1–5"
+        if abs(upstream_z) >= 1.2 and (abs(lag_4) >= 1.0 or abs(lag_5) >= 1.0):
+            stalled_gap_alert = True
+            if abs(lag_5) >= abs(lag_4):
+                stalled_stage = "Stage 4 → Stage 5 (Equities Lagging)"
+                hist_lag = "T+15–45d Equity Catch-Up Window"
+            else:
+                stalled_stage = "Stage 3 → Stage 4 (Commodities Lagging)"
+                hist_lag = "T+10–30d Commodity Catch-Up Window"
+            follow_dir = (
+                f"BULLISH CATCH-UP PENDING ({stalled_stage})"
+                if upstream_z > 0
+                else f"DOWNSIDE / RISK-OFF CATCH-UP PENDING ({stalled_stage})"
+            )
 
-        if leading_minus_tape >= 8.0:
-            causal_signal = f"POSITIVE LEAD (+{leading_minus_tape:.1f} pts): Plumbing & credit lead equities higher — accumulate cyclical dips."
+        waterfall_6_stage = {
+            "stages": stages_6,
+            "upstream_1_to_3_z": round(upstream_z, 2),
+            "stage4_lag_z": round(lag_4, 2),
+            "stage5_lag_z": round(lag_5, 2),
+            "stalled_gap_alert": stalled_gap_alert,
+            "stalled_connector_stage": stalled_stage,
+            "predicted_follow_through_direction": follow_dir,
+            "historical_lag_window": hist_lag,
+        }
+
+        cascade_composite = round(0.25 * s1_score + 0.20 * s2_score + 0.25 * s3_score + 0.15 * s4_score + 0.15 * s5_score, 1)
+        leading_minus_tape = round(((s1_score + s2_score + s3_score) / 3.0) - s5_score, 1)
+
+        if stalled_gap_alert:
+            causal_signal = f"STALLED WATERFALL ({stalled_stage}): Upstream Stages 1–3 impulse {upstream_z:+.2f}σ vs downstream lag — {follow_dir} ({hist_lag})."
+        elif leading_minus_tape >= 8.0:
+            causal_signal = f"POSITIVE LEAD (+{leading_minus_tape:.1f} pts): Plumbing, FX & credit lead equities higher — accumulate cyclical dips."
         elif leading_minus_tape <= -8.0:
-            causal_signal = f"NEGATIVE LEAD ({leading_minus_tape:.1f} pts): Plumbing/credit deteriorating faster than SPY tape — hedge upside rallies."
+            causal_signal = f"NEGATIVE LEAD ({leading_minus_tape:.1f} pts): Plumbing/credit deteriorating faster than equity tape — hedge upside rallies."
         else:
-            causal_signal = "SYNCHRONIZED TRANSMISSION: Leading plumbing/credit and equity tape are aligned."
+            causal_signal = "SYNCHRONIZED TRANSMISSION: Leading plumbing, FX, credit, commodities, and equities are aligned."
 
         trade_queue = [
             {
@@ -1131,7 +1904,7 @@ class CrossAssetAlphaEngine:
                     else "Capital Preservation Barbell: High-FCF Quality ($QUAL) + Gold ($GLD) + $USFR"
                 ),
                 "direction": "BULLISH RISK-ON" if cascade_composite >= 55.0 else "DEFENSIVE / SELECTIVE",
-                "causal_driver": f"Composite Transmission {cascade_composite:.1f}/100 | Leading FCI {fci_val:.1f}/100 | Net Liq 4W {net_liq_4w:+.1f}B.",
+                "causal_driver": f"Composite {cascade_composite:.1f}/100 | Connectedness {sp.get('systemic_connectedness_pct', 52.0)}% (Tx: {sp.get('net_shock_transmitter', 'UUP')}).",
                 "confirming_asset": "HYG/IEF Z-Score & RSP/SPY Equal-Weight Breadth.",
                 "invalidation": f"VIX/VIX3M > 1.00 inversion OR SPY breaking Gamma Flip ({(sc4.get('vol_snapshot') or {}).get('gamma_flip', 'below spot')}).",
                 "horizon": "4–13 Weeks",
@@ -1146,32 +1919,32 @@ class CrossAssetAlphaEngine:
                 "horizon": "Through Next Monthly OPEX",
             },
             {
-                "role": "CONFIRMATION TRIGGER TO WATCH NEXT",
-                "trade_title": "Stage 1 -> Stage 2 Breakout / Breakdown Watch",
-                "direction": "CAUSATION CATALYST",
-                "causal_driver": f"Stage 1 Plumbing ({s1_score:.0f}) + Stage 2 Credit/Vol ({s2_score:.0f}) vs Stage 4 Tape ({s4_score:.0f}).",
-                "confirming_asset": "AUD/JPY Carry & Regional Banks ($KRE) vs Consumer Staples ($XLP).",
-                "invalidation": "Reserves dropping < $3.0T LCLoR or SOFR-IORB spiking > +5 bps.",
-                "horizon": "1–4 Weeks",
+                "role": "DIEBOLD-YILMAZ SHOCK WATCH",
+                "trade_title": f"Monitor Shock Transmitter {sp.get('net_shock_transmitter', 'UUP')} → Receivers {', '.join(sp.get('top_net_receivers') or ['SPY'])}",
+                "direction": follow_dir,
+                "causal_driver": f"Stages 1–3 {upstream_z:+.2f}σ vs Stage 4 ({z4:+.2f}σ) / Stage 5 ({z5:+.2f}σ).",
+                "confirming_asset": f"{sp.get('net_shock_transmitter', 'UUP')} & AUD/JPY 20D trend.",
+                "invalidation": "Downstream gap closing within 0.5σ restores cross-stage equilibrium.",
+                "horizon": hist_lag,
             },
         ]
 
         advisor = {
             "plain_english_summary": (
-                "Connects the entire causal chain left-to-right: Fed plumbing and FX carry move first -> credit spreads and dealer options react second -> Services PMI and FCI move third -> S&P 500 equity prices confirm last."
+                "Connects the entire 6-stage causal chain left-to-right: Weekly Real Economy & Stress (Stage 0) -> Treasury Rates & MOVE (Stage 1) -> FX & Yen Carry (Stage 2) -> Credit & Vol (Stage 3) -> Commodities (Stage 4) -> Equities (Stage 5). Diebold–Yilmaz Spillover measures which market is currently exporting shocks to the rest."
             ),
             "what_changes_mean": (
-                "When Stages 1–2 rise ahead of Stage 4 -> Pullbacks are buying opportunities because liquidity is expanding upstream. "
-                "When Stages 1–2 drop while Stage 4 is high -> Equities are running on fumes and vulnerable to air-pockets."
+                "When Systemic Connectedness > 75% -> Contagion regime; one shock propagates everywhere quickly. "
+                "When Stages 1–3 move > 1.2σ while Stages 4–5 lag -> A Stalled Waterfall signals an imminent multi-week catch-up trade."
             ),
             "actionable_verdict": (
-                f"Transmission Cascade Composite: {cascade_composite:.1f}/100. {causal_signal}"
+                f"6-Stage Waterfall Composite: {cascade_composite:.1f}/100 | Systemic Connectedness: {sp.get('systemic_connectedness_pct', 52.0)}% (Transmitter: {sp.get('net_shock_transmitter', 'UUP')}). {causal_signal}"
             ),
             "next_trade_advisor": {
-                "look_next": "Stage 1 AUD/JPY & MOVE + Stage 2 HYG/IEF for early inflection before Stage 4 SPY reacts.",
-                "correlated_confirmation": "RSP/SPY breadth & 75/25 Services PMI New Orders.",
-                "causation_channel": "Liquidity Reserves -> Dealer Vol/Credit -> FCI & PMI -> Broad Equity Multiple Expansion/Compression.",
-                "actionable_setup": f"{trade_queue[0]['trade_title']} hedged with {sc4.get('top_recommended_hedge', 'Put Spread')}.",
+                "look_next": f"Watch {sp.get('net_shock_transmitter', 'UUP')} (Net Shock Transmitter) and Stage 2/3 HYG/IEF + AUD/JPY over the next 5–10 sessions.",
+                "correlated_confirmation": "RSP/SPY breadth, 75/25 PMI New Orders, & CFTC 4W Positioning Unwinds.",
+                "causation_channel": "Macro Rates/Dollar Shocks -> Carry & Credit Tightening -> Commodity & Equity Catch-Up (T+10–45d lag).",
+                "actionable_setup": f"{trade_queue[0]['trade_title']} | Follow-through focus: {', '.join(sp.get('top_net_receivers') or ['SPY', 'EEM'])}.",
             },
         }
 
@@ -1179,7 +1952,8 @@ class CrossAssetAlphaEngine:
             "cascade_composite_score": cascade_composite,
             "leading_minus_tape_spread": leading_minus_tape,
             "causal_signal": causal_signal,
-            "stages": stages,
+            "stages": stages_6,
+            "waterfall_6_stage": waterfall_6_stage,
             "master_trade_advisor_queue": trade_queue,
             "advisor_block": advisor,
         }
@@ -1188,4 +1962,4 @@ class CrossAssetAlphaEngine:
 async def refresh_cross_asset_alpha_async(force: bool = True) -> Dict[str, Any]:
     lock = _get_async_lock()
     async with lock:
-        return await asyncio.to_thread(CrossAssetAlphaEngine.build_payload, force)
+        return await asyncio.to_thread(CrossAssetAlphaEngine.build_payload, force, force)

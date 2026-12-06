@@ -108,15 +108,30 @@ export default function CrossAssetAlphaPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [gapFilter, setGapFilter] = useState<"ALL" | "ACTIONABLE" | "REGIME_BREAK">("ALL");
 
   const loadData = useCallback(async (force: boolean = false) => {
     if (force) setRefreshing(true);
     setErrorMsg(null);
     try {
-      const url = getApiUrl(`/api/v1/macro/cross-asset-alpha${force ? "?force=true" : ""}`);
+      const url = getApiUrl(`/api/v1/cross-asset-alpha${force ? "?force=true" : ""}`);
       const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+        let detail = "";
+        try {
+          const txt = await res.text();
+          if (txt) {
+            try {
+              const p = JSON.parse(txt);
+              detail = p?.detail || p?.message || txt;
+            } catch {
+              detail = txt;
+            }
+          }
+        } catch {
+          // ignore
+        }
+        throw new Error(`HTTP ${res.status}${detail ? ` — ${detail}` : ""}`);
       }
       const json = await res.json();
       setData(json);
@@ -136,12 +151,45 @@ export default function CrossAssetAlphaPage() {
   }, [loadData]);
 
   const gms = data?.global_macro_context || {};
+  const pca = data?.who_is_lying_pca || {};
+  const waterfall6 = data?.waterfall_6_stage || {};
+  const spillover = data?.spillover_leadership || {};
+  const gapMatrix: any[] = data?.fair_value_gap_matrix || [];
+  const gapSummary = data?.fair_value_gap_summary || {};
   const sc1 = data?.scorecard_1_stock_bond_hedge_matrix || {};
   const sc2 = data?.scorecard_2_leading_canaries || {};
   const sc3 = data?.scorecard_3_synthetic_fci || {};
   const sc4 = data?.scorecard_4_options_hedging_efficiency || {};
   const sc5 = data?.scorecard_5_transmission_cascade || {};
   const dbTiers = data?.db_tiers || {};
+
+  const actionableRows = gapMatrix.filter(
+    (r) => r.regime_status === "ACTIONABLE_GAP_LONG" || r.regime_status === "ACTIONABLE_GAP_SHORT"
+  );
+  const regimeBreakRows = gapMatrix.filter((r) => r.regime_status === "REGIME_BREAK_IGNORE");
+  const filteredGapRows =
+    gapFilter === "ACTIONABLE"
+      ? actionableRows
+      : gapFilter === "REGIME_BREAK"
+        ? regimeBreakRows
+        : gapMatrix;
+
+  const renderDivergenceBar = (val: number) => {
+    const pct = Math.min(50, (Math.abs(val) / 3.0) * 50);
+    const isPos = val >= 0;
+    return (
+      <div className="relative h-2 rounded-full bg-slate-800 overflow-hidden w-full">
+        <div className="absolute left-1/2 top-0 bottom-0 w-px bg-slate-500/70" />
+        <div
+          className={`absolute top-0 bottom-0 rounded-full ${isPos ? "bg-emerald-400" : "bg-rose-400"}`}
+          style={{
+            left: isPos ? "50%" : `${50 - pct}%`,
+            width: `${pct}%`,
+          }}
+        />
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100">
@@ -253,43 +301,218 @@ export default function CrossAssetAlphaPage() {
           </div>
         ) : (
           <>
-            {/* SCORECARD 5 (TOP CAUSAL VIEW): 4-STAGE MACRO TRANSMISSION CASCADE */}
+            {/* TOP STRIP (OPTION C): "WHO IS LYING?" LATENT-FACTOR MATRIX */}
+            {Array.isArray(pca.groups) && pca.groups.length > 0 && (
+              <section className="rounded-xl border border-indigo-500/40 bg-[#111827] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-amber-400" />
+                      <h2 className="text-base font-bold text-white">
+                        1. &ldquo;Who Is Lying?&rdquo; <MetricTip term="PCA">Latent-Factor Matrix</MetricTip> (
+                        <MetricTip term="IMPLIED_GROWTH">Implied Growth / Inflation / Liquidity</MetricTip>)
+                      </h2>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-1 font-mono">{pca.diagnosis_headline}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                    <span className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-cyan-300">
+                      <MetricTip term="DISPERSION">Dispersion</MetricTip>: <strong>{pca.dispersion_sigma}σ</strong>
+                    </span>
+                    {pca.lying_asset_class ? (
+                      <span className="px-2.5 py-1 rounded bg-amber-950/70 border border-amber-500/60 text-amber-300 font-bold">
+                        OUTLIER / LYING: {pca.lying_asset_class} ({pca.max_deviation_sigma}σ)
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-1 rounded bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 font-bold">
+                        CROSS-ASSET ALIGNED
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs font-mono">
+                  {pca.groups.map((grp: any) => (
+                    <div
+                      key={grp.group}
+                      className={`rounded-lg border p-3.5 space-y-2.5 ${
+                        grp.is_outlier
+                          ? "border-amber-500/70 bg-amber-950/20 shadow-md shadow-amber-950/30"
+                          : "border-slate-800 bg-slate-900/75"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-bold text-white text-sm">{grp.group}</span>
+                        {grp.is_outlier ? (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-950/80 border border-rose-500/60 text-rose-300 text-[10px] font-bold">
+                            OUTLIER / LYING
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-400 text-[10px]">
+                            {grp.deviation_from_peers_z > 0 ? "+" : ""}
+                            {grp.deviation_from_peers_z}σ
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate" title={grp.proxies}>
+                        {grp.proxies}
+                      </div>
+
+                      <div className="space-y-2">
+                        <div>
+                          <div className="flex justify-between text-[11px] mb-0.5">
+                            <span className="text-slate-400">Growth</span>
+                            <span className={grp.implied_growth_z >= 0 ? "text-emerald-300 font-bold" : "text-rose-300 font-bold"}>
+                              {grp.implied_growth_z > 0 ? "+" : ""}{grp.implied_growth_z}σ
+                            </span>
+                          </div>
+                          {renderDivergenceBar(Number(grp.implied_growth_z || 0))}
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[11px] mb-0.5">
+                            <span className="text-slate-400">Inflation</span>
+                            <span className={grp.implied_inflation_z >= 0 ? "text-amber-300 font-bold" : "text-cyan-300 font-bold"}>
+                              {grp.implied_inflation_z > 0 ? "+" : ""}{grp.implied_inflation_z}σ
+                            </span>
+                          </div>
+                          {renderDivergenceBar(Number(grp.implied_inflation_z || 0))}
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[11px] mb-0.5">
+                            <span className="text-slate-400">Liquidity</span>
+                            <span className={grp.implied_liquidity_z >= 0 ? "text-emerald-300 font-bold" : "text-rose-300 font-bold"}>
+                              {grp.implied_liquidity_z > 0 ? "+" : ""}{grp.implied_liquidity_z}σ
+                            </span>
+                          </div>
+                          {renderDivergenceBar(Number(grp.implied_liquidity_z || 0))}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <ScorecardAdvisorPanel advisor={pca.advisor_block} />
+              </section>
+            )}
+
+            {/* SECTION 2: 6-STAGE CAUSAL WATERFALL & DIEBOLD-YILMAZ SPILLOVER LEADERSHIP */}
             <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                 <div className="flex items-center gap-2">
                   <GitBranch className="h-4 w-4 text-cyan-400" />
                   <h2 className="text-base font-bold text-white">
-                    1. <MetricTip term="TRANSMISSION_CASCADE">4-Stage Macro Transmission Cascade</MetricTip> &amp; Master Trade Advisor
+                    2. <MetricTip term="TRANSMISSION_CASCADE">6-Stage Causal Waterfall</MetricTip> &amp;{" "}
+                    <MetricTip term="DIEBOLD_YILMAZ">Diebold&ndash;Yilmaz Spillover</MetricTip>
                   </h2>
                 </div>
-                <span className="text-xs font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-cyan-300">
-                  Lead − Tape Spread: {sc5.leading_minus_tape_spread > 0 ? `+${sc5.leading_minus_tape_spread}` : sc5.leading_minus_tape_spread} pts
-                </span>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                  <span className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-cyan-300">
+                    Composite: <strong>{sc5.cascade_composite_score}/100</strong>
+                  </span>
+                  <span className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                    Lead &minus; Tape: <strong>{sc5.leading_minus_tape_spread > 0 ? `+${sc5.leading_minus_tape_spread}` : sc5.leading_minus_tape_spread} pts</strong>
+                  </span>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-                {(sc5.stages || []).map((st: any) => (
+              {/* Stalled Waterfall Alert Connector */}
+              {waterfall6.stalled_gap_alert && (
+                <div className="rounded-lg border border-amber-500/60 bg-amber-950/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-amber-200 shadow-sm shadow-amber-500/20">
+                  <div className="flex items-center gap-2">
+                    <Zap className="h-4 w-4 text-amber-400 animate-pulse shrink-0" />
+                    <span>
+                      <strong className="text-amber-300">STALLED GAP &rarr; FOLLOW-THROUGH PENDING:</strong>{" "}
+                      {waterfall6.predicted_follow_through_direction} ({waterfall6.stalled_connector_stage})
+                    </span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-slate-950 border border-amber-700/60 text-amber-300">
+                    Lag Window: {waterfall6.historical_lag_window}
+                  </span>
+                </div>
+              )}
+
+              {/* 6-Stage Horizontal Causal Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5">
+                {(waterfall6.stages || sc5.stages || []).map((st: any) => (
                   <div
                     key={st.stage_num}
-                    className={`rounded-lg border p-3.5 space-y-2 ${STAGE_STYLE[st.status] || STAGE_STYLE.NEUTRAL_MIXED}`}
+                    className={`rounded-lg border p-3 space-y-2 ${STAGE_STYLE[st.status] || STAGE_STYLE.NEUTRAL_MIXED}`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-mono font-bold uppercase">{st.title}</span>
-                      <span className="text-xs font-mono font-black px-2 py-0.5 rounded bg-slate-950/80 border border-slate-700">
-                        {st.score_0_100}/100
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-mono font-bold uppercase leading-tight">{st.title}</span>
+                      <span className="text-[11px] font-mono font-black px-1.5 py-0.5 rounded bg-slate-950/80 border border-slate-700 shrink-0">
+                        {st.score_0_100}
                       </span>
                     </div>
-                    <div className="space-y-1 text-xs font-mono text-slate-200">
+                    <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                      <span>{st.lag_window || "Live"}</span>
+                      {st.impulse_20d_z !== undefined && (
+                        <span className={Number(st.impulse_20d_z) >= 0 ? "text-emerald-300 font-bold" : "text-rose-300 font-bold"}>
+                          20D: {st.impulse_20d_z > 0 ? "+" : ""}{st.impulse_20d_z}σ
+                        </span>
+                      )}
+                    </div>
+                    <div className="space-y-1 text-[11px] font-mono text-slate-200">
                       {(st.key_metrics || []).map((km: string, idx: number) => (
-                        <div key={idx} className="flex items-center gap-1.5">
+                        <div key={idx} className="flex items-center gap-1 truncate">
                           <ArrowRight className="h-3 w-3 text-cyan-400 shrink-0" />
-                          <span>{km}</span>
+                          <span className="truncate">{km}</span>
                         </div>
                       ))}
                     </div>
-                    <p className="text-xs text-slate-400 pt-1 border-t border-slate-800/70">{st.transmission_note}</p>
                   </div>
                 ))}
+              </div>
+
+              {/* Compact Diebold-Yilmaz Spillover Leadership Strip */}
+              <div className="rounded-lg border border-slate-800 bg-slate-950/75 p-3.5 space-y-2.5 text-xs font-mono">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-cyan-300 font-bold">
+                      <MetricTip term="SPILLOVER">Systemic Connectedness</MetricTip>:{" "}
+                      <span className="text-white">{spillover.systemic_connectedness_pct ?? "--"}%</span>{" "}
+                      <span
+                        className={`ml-1 px-1.5 py-0.2 rounded text-[10px] border ${
+                          spillover.connectedness_regime === "SYSTEMIC_RISK"
+                            ? "bg-rose-950 border-rose-600 text-rose-300"
+                            : spillover.connectedness_regime === "SEGMENTED"
+                              ? "bg-emerald-950 border-emerald-700 text-emerald-300"
+                              : "bg-amber-950 border-amber-700 text-amber-300"
+                        }`}
+                      >
+                        {spillover.connectedness_regime === "SEGMENTED"
+                          ? "SEGMENTED (<50%)"
+                          : spillover.connectedness_regime === "SYSTEMIC_RISK"
+                            ? "SYSTEMIC RISK (>75%)"
+                            : "ELEVATED (50-75%)"}
+                      </span>
+                    </span>
+                    <span className="text-slate-300">
+                      Net Shock Transmitter: <strong className="text-amber-300">{spillover.net_shock_transmitter || "--"}</strong>
+                    </span>
+                    <span className="text-slate-300">
+                      Top Receivers:{" "}
+                      <strong className="text-cyan-300">{(spillover.top_net_receivers || []).join(", ") || "--"}</strong>
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-500">Rolling {spillover.window_days || 126}D VAR(2) FEVD</span>
+                </div>
+                {Array.isArray(spillover.proxy_nodes) && spillover.proxy_nodes.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {spillover.proxy_nodes.map((nd: any) => (
+                      <span
+                        key={nd.ticker}
+                        className={`px-2 py-0.5 rounded border text-[11px] ${
+                          nd.net_spillover_pct >= 0
+                            ? "bg-amber-950/50 border-amber-700/60 text-amber-200"
+                            : "bg-slate-900 border-slate-700 text-slate-300"
+                        }`}
+                      >
+                        {nd.ticker}: {nd.net_spillover_pct > 0 ? "+" : ""}{nd.net_spillover_pct}% ({nd.role})
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Master 3-Card Trade Advisor Queue */}
@@ -311,13 +534,192 @@ export default function CrossAssetAlphaPage() {
               <ScorecardAdvisorPanel advisor={sc5.advisor_block} />
             </section>
 
-            {/* SCORECARD 1: 60/40 STOCK-BOND CORRELATION & SAFE-HAVEN BALLAST MATRIX */}
+            {/* SECTION 3 (OPTION A CORE): CROSS-ASSET FAIR-VALUE DISLOCATION & CATCH-UP MATRIX */}
+            <section className="rounded-xl border border-cyan-500/40 bg-[#111827] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <TrendingUp className="h-4 w-4 text-emerald-400" />
+                    <h2 className="text-base font-bold text-white">
+                      3. Cross-Asset <MetricTip term="FAIR_VALUE_GAP">Fair-Value Dislocation</MetricTip> &amp; Catch-Up Matrix (Strict{" "}
+                      <MetricTip term="R_SQUARED">R&sup2; &ge; 0.55</MetricTip> Gate)
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-1 font-mono">
+                    Rolling 126D Ridge Regression vs orthogonal macro factors + CFTC 156W Velocity &amp; OPEX Release Valve. Qualifying setups auto-feed{" "}
+                    <Link href="/trade-ideas-2" className="text-cyan-300 hover:underline">/trade-ideas-2 (S5)</Link>.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
+                  <button
+                    onClick={() => setGapFilter("ALL")}
+                    className={`px-2.5 py-1 rounded border transition ${
+                      gapFilter === "ALL"
+                        ? "bg-blue-600 border-blue-400 text-white font-bold"
+                        : "bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800"
+                    }`}
+                  >
+                    All ({gapMatrix.length})
+                  </button>
+                  <button
+                    onClick={() => setGapFilter("ACTIONABLE")}
+                    className={`px-2.5 py-1 rounded border transition ${
+                      gapFilter === "ACTIONABLE"
+                        ? "bg-emerald-600 border-emerald-400 text-white font-bold"
+                        : "bg-slate-900 border-slate-700 text-emerald-300 hover:bg-slate-800"
+                    }`}
+                  >
+                    Actionable Gaps (|Z|&ge;1.5 &amp; R&sup2;&ge;0.55) ({actionableRows.length})
+                  </button>
+                  <button
+                    onClick={() => setGapFilter("REGIME_BREAK")}
+                    className={`px-2.5 py-1 rounded border transition ${
+                      gapFilter === "REGIME_BREAK"
+                        ? "bg-amber-600 border-amber-400 text-white font-bold"
+                        : "bg-slate-900 border-slate-700 text-amber-300 hover:bg-slate-800"
+                    }`}
+                  >
+                    Regime Breaks (R&sup2;&lt;0.45) ({regimeBreakRows.length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-slate-800 rounded-lg">
+                <table className="w-full text-left text-xs font-mono">
+                  <thead className="bg-slate-900 text-slate-400 border-b border-slate-800">
+                    <tr>
+                      <th className="py-2.5 px-3">Asset</th>
+                      <th className="py-2.5 px-3">Spot vs Fair Value</th>
+                      <th className="py-2.5 px-3">Gap (σ)</th>
+                      <th className="py-2.5 px-3">Model R&sup2;</th>
+                      <th className="py-2.5 px-3">Top Cross-Asset Drivers</th>
+                      <th className="py-2.5 px-3"><MetricTip term="CFTC_VEL">CFTC COT (156W + 4W Vel)</MetricTip></th>
+                      <th className="py-2.5 px-3">OPEX / Options Valve</th>
+                      <th className="py-2.5 px-3">Status Badge</th>
+                      <th className="py-2.5 px-3">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {filteredGapRows.map((row: any) => {
+                      const isActionable =
+                        row.regime_status === "ACTIONABLE_GAP_LONG" || row.regime_status === "ACTIONABLE_GAP_SHORT";
+                      const isRegimeBreak = row.regime_status === "REGIME_BREAK_IGNORE";
+                      return (
+                        <tr
+                          key={row.ticker}
+                          className={`hover:bg-slate-800/40 ${isRegimeBreak ? "bg-slate-950/60 opacity-85" : ""}`}
+                        >
+                          <td className="py-2.5 px-3 font-bold text-white">
+                            <Link href={`/stock-analysis?ticker=${row.ticker}`} className="hover:text-cyan-300">
+                              ${row.ticker}
+                            </Link>
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-200">
+                            ${row.actual_price} &rarr; <strong className="text-cyan-300">${row.fair_value_price}</strong>{" "}
+                            <span className="text-slate-400">({row.gap_pct > 0 ? "+" : ""}{row.gap_pct}%)</span>
+                          </td>
+                          <td
+                            className={`py-2.5 px-3 font-bold ${
+                              Number(row.gap_z_score) <= -1.5
+                                ? "text-emerald-400"
+                                : Number(row.gap_z_score) >= 1.5
+                                  ? "text-rose-400"
+                                  : "text-slate-300"
+                            }`}
+                          >
+                            {row.gap_z_score > 0 ? "+" : ""}{row.gap_z_score}σ
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`font-bold ${
+                                Number(row.r_squared) >= 0.55
+                                  ? "text-emerald-300"
+                                  : Number(row.r_squared) < 0.45
+                                    ? "text-amber-300"
+                                    : "text-slate-300"
+                              }`}
+                            >
+                              {Number(row.r_squared).toFixed(2)}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-300 font-sans">
+                            {(row.top_drivers || []).join(" • ")}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {row.cftc_percentile_3y !== null && row.cftc_percentile_3y !== undefined ? (
+                              <span className="text-slate-200">
+                                {row.cftc_percentile_3y}%ile ({row.cftc_velocity_4w_pct > 0 ? "+" : ""}{row.cftc_velocity_4w_pct}%){" "}
+                                <span
+                                  className={`ml-1 text-[10px] font-bold ${
+                                    row.cftc_valve === "FUEL_ALIGNED"
+                                      ? "text-emerald-400"
+                                      : row.cftc_valve === "CROWDING_WARNING"
+                                        ? "text-rose-400"
+                                        : "text-slate-400"
+                                  }`}
+                                >
+                                  {row.cftc_valve}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">Non-COT</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-300">
+                            <span>{row.options_valve}</span>
+                            {row.opex_unpin_days !== undefined && (
+                              <span className="text-slate-500 ml-1">({row.opex_unpin_days}d OPEX)</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              title={isRegimeBreak ? "Correlation broken (R² < 0.45) — do not blindly fade" : undefined}
+                              className={`px-2 py-0.5 rounded border text-[10px] font-bold inline-block ${
+                                row.regime_status === "ACTIONABLE_GAP_LONG"
+                                  ? "bg-emerald-950 text-emerald-300 border-emerald-600"
+                                  : row.regime_status === "ACTIONABLE_GAP_SHORT"
+                                    ? "bg-rose-950 text-rose-300 border-rose-600"
+                                    : isRegimeBreak
+                                      ? "bg-amber-950/60 text-amber-300 border-amber-700/70"
+                                      : row.regime_status === "WATCH_TRANSITION"
+                                        ? "bg-indigo-950 text-indigo-300 border-indigo-700"
+                                        : "bg-slate-800 text-slate-400 border-slate-700"
+                              }`}
+                            >
+                              {isRegimeBreak ? "REGIME BREAK (IGNORE)" : String(row.regime_status).replace(/_/g, " ")}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {isActionable ? (
+                              <Link
+                                href="/trade-ideas-2?tab=short_horizon"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-cyan-950/70 border border-cyan-600/60 text-cyan-200 hover:bg-cyan-900 font-bold"
+                              >
+                                <span>View Setup</span>
+                                <ArrowRight className="w-3 h-3" />
+                              </Link>
+                            ) : (
+                              <span className="text-slate-500">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <ScorecardAdvisorPanel advisor={gapSummary.advisor_block} />
+            </section>
+
+            {/* RETAINED SCORECARD 1: 60/40 STOCK-BOND CORRELATION & SAFE-HAVEN BALLAST MATRIX */}
             <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                 <div className="flex items-center gap-2">
                   <Layers className="h-4 w-4 text-amber-400" />
                   <h2 className="text-base font-bold text-white">
-                    2. <MetricTip term="STOCK_BOND_CORR">60/40 Stock-Bond Correlation</MetricTip> &amp; Safe-Haven Hedge Efficacy Matrix
+                    4. <MetricTip term="STOCK_BOND_CORR">60/40 Stock-Bond Correlation</MetricTip> &amp; Safe-Haven Hedge Efficacy Matrix
                   </h2>
                 </div>
                 <span className="text-xs font-mono px-2.5 py-1 rounded bg-amber-950/60 border border-amber-700/50 text-amber-300 font-bold">
@@ -403,7 +805,7 @@ export default function CrossAssetAlphaPage() {
                 <div className="flex items-center gap-2">
                   <Activity className="h-4 w-4 text-emerald-400" />
                   <h2 className="text-base font-bold text-white">
-                    3. <MetricTip term="AUD_JPY_CARRY">FX Carry</MetricTip>, <MetricTip term="HYG_IEF_CREDIT">Credit-vs-Duration</MetricTip>, <MetricTip term="COPPER_GOLD">Copper/Gold</MetricTip> &amp; <MetricTip term="RSP_SPY_BREADTH">Breadth</MetricTip> Canaries
+                    5. <MetricTip term="AUD_JPY_CARRY">FX Carry</MetricTip>, <MetricTip term="HYG_IEF_CREDIT">Credit-vs-Duration</MetricTip>, <MetricTip term="COPPER_GOLD">Copper/Gold</MetricTip> &amp; <MetricTip term="RSP_SPY_BREADTH">Breadth</MetricTip> Canaries
                   </h2>
                 </div>
                 <span className="text-xs font-mono px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-emerald-300 font-bold">
@@ -470,7 +872,7 @@ export default function CrossAssetAlphaPage() {
                 <div className="flex items-center gap-2">
                   <TrendingUp className="h-4 w-4 text-cyan-400" />
                   <h2 className="text-base font-bold text-white">
-                    4. <MetricTip term="SYNTHETIC_FCI">Synthetic Leading Financial Conditions Impulse (FCI)</MetricTip>
+                    6. <MetricTip term="SYNTHETIC_FCI">Synthetic Leading Financial Conditions Impulse (FCI)</MetricTip>
                   </h2>
                 </div>
                 <span
@@ -519,7 +921,7 @@ export default function CrossAssetAlphaPage() {
                 <div className="flex items-center gap-2">
                   <Zap className="h-4 w-4 text-indigo-400" />
                   <h2 className="text-base font-bold text-white">
-                    5. Cross-Asset <MetricTip term="CONVEXITY_HEDGE">Options Hedging Efficiency &amp; Convexity Matrix</MetricTip>
+                    7. Cross-Asset <MetricTip term="CONVEXITY_HEDGE">Options Hedging Efficiency &amp; Convexity Matrix</MetricTip>
                   </h2>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
