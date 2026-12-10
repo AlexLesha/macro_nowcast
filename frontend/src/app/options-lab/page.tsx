@@ -294,6 +294,8 @@ export default function OptionsLabPage() {
   const mv = intel?.master_verdict;
   const badges = intel?.card_badges || {};
   const chartInsights = intel?.chart_insights || {};
+  const obsSurf = dualClock?.observable_surface || data?.observable_surface || null;
+  const payoffRec = dualClock?.ibkr_payoff_recommendation || data?.ibkr_payoff_recommendation || null;
   const liveSpot = dualClock?.spot_price ?? data?.module_1_gex_and_collar?.spot_price;
 
   const m1 = data?.module_1_gex_and_collar;
@@ -301,6 +303,7 @@ export default function OptionsLabPage() {
   const m3 = data?.module_3_move_vix_cosigner;
   const m4 = data?.module_4_term_structure_and_vrp;
   const m5 = data?.module_5_flow_and_capitulation;
+  const isGexDisabled = (c1?.gex_mode || dualClock?.gex_mode || obsSurf?.gex_mode || m1?.gex_mode) === "DISABLED_OBSERVABLE_SURFACE_ONLY";
 
   const macroPlumbing = data?.macro_plumbing_state || {};
   const opexCal = macroPlumbing.opex_calendar || {};
@@ -793,14 +796,16 @@ export default function OptionsLabPage() {
                     )}
                   </div>
 
-                  {/* Row 2, Card 1: Net GEX Regime */}
+                  {/* Row 2, Card 1: Net GEX Regime (SPX/SPY/QQQ/IWM Guardrail) */}
                   <div className="p-3 rounded-lg bg-[#090e18] border border-slate-800 h-full flex flex-col justify-between min-w-0">
                     <div>
                       <div className="flex flex-wrap items-baseline justify-between gap-x-1.5 gap-y-0.5">
                         <span className="text-slate-400 text-[10px] leading-tight whitespace-normal">
-                          <MetricTip term="NET GEX REGIME">Net GEX Regime</MetricTip>
+                          <MetricTip term={isGexDisabled ? "SINGLE-STOCK GEX GUARDRAIL" : "NET GEX REGIME"}>
+                            Net GEX Regime
+                          </MetricTip>
                         </span>
-                        {c1.gex_strength && (
+                        {!isGexDisabled && c1.gex_strength && (
                           <div
                             className={`text-[10px] font-bold leading-tight whitespace-normal break-words ${SHORT_TAG_TEXT_STYLES[c1.gex_strength.color] || SHORT_TAG_TEXT_STYLES.GRAY
                               }`}
@@ -809,19 +814,33 @@ export default function OptionsLabPage() {
                           </div>
                         )}
                       </div>
-                      <div className={`text-xs font-black mt-0.5 leading-tight ${c1.net_gex_m >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                        {c1.net_gex_m >= 0 ? "+" : ""}{c1.net_gex_m}M <span className="text-[10px] text-slate-400">/ 1%</span>
-                      </div>
-                      <IntelBadgePill badge={badges.net_gex} showNote={Boolean(badges.net_gex?.relation_note?.includes("Override"))} compact />
+                      {isGexDisabled ? (
+                        <div className="text-[11px] font-bold text-amber-300 mt-1 leading-snug">
+                          DISABLED (OBSERVABLE SURFACE ONLY)
+                        </div>
+                      ) : (
+                        <>
+                          <div className={`text-xs font-black mt-0.5 leading-tight ${(c1.net_gex_m ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                            {(c1.net_gex_m ?? 0) >= 0 ? "+" : ""}{c1.net_gex_m}M <span className="text-[10px] text-slate-400">/ 1%</span>
+                          </div>
+                          <IntelBadgePill badge={badges.net_gex} showNote={Boolean(badges.net_gex?.relation_note?.includes("Override"))} compact />
+                        </>
+                      )}
                     </div>
                     <div className="text-[10px] text-slate-400 mt-0.5 leading-tight">
-                      <div>
-                        <MetricTip term="GAMMA FLIP">Flip</MetricTip> ${c1.gamma_flip} &bull; ${c1.put_wall}–${c1.call_wall}
-                      </div>
-                      {c1.gex_strength && (
-                        <div className="text-slate-500">
-                          {c1.gex_strength.pct_of_adv}% ADV &bull; {c1.gex_strength.dte_used} DTE
-                        </div>
+                      {isGexDisabled ? (
+                        <span>Single-stock OI GEX signs invert during call squeezes; see RV Cone &amp; Spot-Vol below.</span>
+                      ) : (
+                        <>
+                          <div>
+                            <MetricTip term="GAMMA FLIP">Flip</MetricTip> ${c1.gamma_flip} &bull; ${c1.put_wall}–${c1.call_wall}
+                          </div>
+                          {c1.gex_strength && (
+                            <div className="text-slate-500">
+                              {c1.gex_strength.pct_of_adv}% ADV &bull; {c1.gex_strength.dte_used} DTE
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -1030,7 +1049,20 @@ export default function OptionsLabPage() {
 
                       {/* Row 1 (Clock 1): Charts 1A & 1B Full Page Width */}
                       <div className="space-y-4">
-                        {/* Chart 1A: Granular Strike Exposure Profile (Always Full Width) */}
+                        {/* Chart 1A: Granular Strike Exposure Profile (Hidden for Single Stocks via GEX Guardrail) */}
+                        {isGexDisabled ? (
+                          <div className="p-4 rounded-xl bg-amber-950/20 border border-amber-500/40 text-xs font-mono space-y-1.5">
+                            <div className="flex items-center gap-2 font-bold text-amber-300">
+                              <MetricTip term="SINGLE-STOCK GEX GUARDRAIL">
+                                OI-Assumed GEX Walls Hidden for ${selectedTicker} (DISABLED_OBSERVABLE_SURFACE_ONLY)
+                              </MetricTip>
+                            </div>
+                            <p className="text-slate-300 font-sans text-xs leading-relaxed">
+                              OI-assumed dealer GEX (&ldquo;Call Walls&rdquo; / &ldquo;Put Walls&rdquo;) is restricted strictly to benchmark index ETFs (SPY, SPX, QQQ, IWM).
+                              Single stocks drive flow via retail call buying (dealers short upside gamma), so signals below use Observable Zero-Mean RV Cones, 20D Spot-Vol Correlation, and 25-Delta Risk Reversals instead.
+                            </p>
+                          </div>
+                        ) : (
                         <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2">
@@ -1165,6 +1197,7 @@ export default function OptionsLabPage() {
                           </div>
                           <ChartReadoutStrip insight={chartInsights.chart_1a_strikes} />
                         </div>
+                        )}
 
                         {/* Chart 1B: Breeden-Litzenberger OPEX Density (Always Full Width) */}
                         <div className="p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
@@ -1323,6 +1356,186 @@ export default function OptionsLabPage() {
               </div>
             )}
 
+          </section>
+        )}
+
+        {/* =====================================================================
+            PHASE 3 OBSERVABLE VOL SURFACE (RV CONES, SPOT-VOL CORR, 25D RR & IBKR PAYOFF)
+           ===================================================================== */}
+        {(obsSurf || payoffRec) && (
+          <section className="rounded-xl border border-emerald-500/35 bg-[#111827] p-5 space-y-4 shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <span className="text-xs font-mono uppercase tracking-wider text-emerald-400 font-bold">
+                  Observable Vol Surface &amp; IBKR Payoff Structurer &bull; Zero-Fallback Telemetry
+                </span>
+                <h2 className="text-base font-bold text-white mt-0.5">
+                  ${selectedTicker}{" "}
+                  <MetricTip term="RV CONE">Zero-Mean RV Cone</MetricTip>,{" "}
+                  <MetricTip term="SPOT-VOL CORR">20D Spot-Vol Correlation</MetricTip>,{" "}
+                  <MetricTip term="25D RISK REVERSAL">25-Delta Risk Reversal</MetricTip> &amp;{" "}
+                  <MetricTip term="IBKR PAYOFF">IBKR Payoff Router</MetricTip>
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                <span
+                  className={`px-2.5 py-1 rounded-full border font-bold ${
+                    obsSurf?.gex_mode === "DISABLED_OBSERVABLE_SURFACE_ONLY"
+                      ? "bg-amber-950/70 border-amber-500/50 text-amber-300"
+                      : "bg-cyan-950/70 border-cyan-500/50 text-cyan-300"
+                  }`}
+                >
+                  <MetricTip term="SINGLE-STOCK GEX GUARDRAIL">
+                    {obsSurf?.gex_mode || "INDEX_REFERENCE_ENABLED"}
+                  </MetricTip>
+                </span>
+                <span
+                  className={`px-2.5 py-1 rounded-full border font-bold ${
+                    obsSurf?.circuit_breaker_status === "RED"
+                      ? "bg-rose-950/80 border-rose-500 text-rose-300"
+                      : obsSurf?.circuit_breaker_status === "AMBER"
+                        ? "bg-amber-950/80 border-amber-500 text-amber-300"
+                        : "bg-emerald-950/80 border-emerald-500 text-emerald-300"
+                  }`}
+                >
+                  CB: {obsSurf?.circuit_breaker_status || "UNKNOWN"}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {/* Left 2 cols: Zero-Mean Realized Volatility Cone Chart */}
+              <div className="lg:col-span-2 p-4 rounded-xl bg-[#090e18] border border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                  <span className="font-bold text-slate-200 uppercase">
+                    <MetricTip term="RV CONE">Zero-Mean Annualized RV Cone (5D &ndash; 252D)</MetricTip>
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                    <span className="text-slate-400">
+                      EWMA (&lambda;=0.94): <strong className="text-cyan-300">{obsSurf?.ewma_rv_pct != null ? `${obsSurf.ewma_rv_pct}%` : "DATA_UNAVAILABLE"}</strong>
+                    </span>
+                    <span className="text-slate-400">
+                      RV5&minus;RV60: <strong className={Number(obsSurf?.rv_curve_5d_60d ?? 0) > 0 ? "text-amber-300" : "text-emerald-300"}>
+                        {obsSurf?.rv_curve_5d_60d != null ? `${Number(obsSurf.rv_curve_5d_60d) >= 0 ? "+" : ""}${obsSurf.rv_curve_5d_60d}%` : "DATA_UNAVAILABLE"}
+                      </strong>
+                    </span>
+                    <span className="text-slate-400">
+                      <MetricTip term="ZERO-MEAN VRP">VRP (30D)</MetricTip>:{" "}
+                      <strong className={Number(obsSurf?.vrp_30d ?? 0) >= 0 ? "text-emerald-300" : "text-rose-400"}>
+                        {obsSurf?.vrp_30d != null ? `${Number(obsSurf.vrp_30d) >= 0 ? "+" : ""}${obsSurf.vrp_30d} pts` : "DATA_UNAVAILABLE"}
+                      </strong>
+                      {obsSurf?.vrp_z_252d != null && ` (${Number(obsSurf.vrp_z_252d) >= 0 ? "+" : ""}${obsSurf.vrp_z_252d}σ)`}
+                    </span>
+                  </div>
+                </div>
+
+                {(obsSurf?.rv_cones || []).length > 0 ? (
+                  <div className="w-full h-[240px]">
+                    <ResponsiveContainer width="100%" height={240}>
+                      <ComposedChart data={obsSurf.rv_cones}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <XAxis dataKey="label" stroke="#94a3b8" fontSize={11} />
+                        <YAxis stroke="#94a3b8" fontSize={11} unit="%" />
+                        <Tooltip
+                          contentStyle={{ backgroundColor: "#0b1220", borderColor: "#334155", fontSize: "11px" }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: "11px" }} />
+                        <Line type="monotone" dataKey="p95" name="95th Pct" stroke="#fb7185" strokeDasharray="3 3" dot={false} />
+                        <Line type="monotone" dataKey="p75" name="75th Pct" stroke="#f59e0b" strokeDasharray="2 2" dot={false} />
+                        <Line type="monotone" dataKey="p50" name="Median (p50)" stroke="#64748b" dot={false} />
+                        <Line type="monotone" dataKey="p25" name="25th Pct" stroke="#38bdf8" strokeDasharray="2 2" dot={false} />
+                        <Line type="monotone" dataKey="p5" name="5th Pct" stroke="#10b981" strokeDasharray="3 3" dot={false} />
+                        <Line type="monotone" dataKey="current" name="Current RV" stroke="#22d3ee" strokeWidth={3} dot={{ r: 4 }} />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <div className="p-6 text-center text-xs font-mono text-slate-400">DATA_UNAVAILABLE</div>
+                )}
+              </div>
+
+              {/* Right Col: Spot-Vol Correlation + 25D Risk Reversal + IBKR Payoff Recommendation */}
+              <div className="space-y-3 font-mono text-xs">
+                <div className="p-3.5 rounded-xl bg-[#090e18] border border-slate-800 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400 text-[11px]">
+                      <MetricTip term="SPOT-VOL CORR">20D Spot-Vol Correlation</MetricTip>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded border text-[10px] font-bold ${
+                        obsSurf?.spot_vol?.regime_flag === "UPSIDE_CALL_SQUEEZE"
+                          ? "bg-amber-950/80 border-amber-500 text-amber-300"
+                          : obsSurf?.spot_vol?.regime_flag === "NORMAL_PUT_SKEW_REGIME"
+                            ? "bg-cyan-950/80 border-cyan-500 text-cyan-300"
+                            : "bg-slate-900 border-slate-700 text-slate-300"
+                      }`}
+                    >
+                      {obsSurf?.spot_vol?.regime_flag || "WARMING_UP"}
+                    </span>
+                  </div>
+                  <div className="text-base font-black text-white">
+                    {obsSurf?.spot_vol?.spot_vol_corr_20d != null
+                      ? `${Number(obsSurf.spot_vol.spot_vol_corr_20d) >= 0 ? "+" : ""}${obsSurf.spot_vol.spot_vol_corr_20d}`
+                      : obsSurf?.spot_vol?.status || "WARMING_UP"}
+                  </div>
+                  <p className="text-[11px] font-sans text-slate-300 leading-snug">
+                    {obsSurf?.spot_vol?.interpretation || "Collecting daily IV & spot pairs."}
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-[#090e18] border border-slate-800 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400 text-[11px]">
+                      <MetricTip term="25D RISK REVERSAL">25-Delta Risk Reversal (Put−Call IV)</MetricTip>
+                    </span>
+                    {obsSurf?.call_skew_inverted && (
+                      <span className="px-2 py-0.5 rounded bg-amber-950/80 border border-amber-500 text-amber-300 text-[10px] font-bold">
+                        CALL_SKEW_INVERTED
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-base font-black text-cyan-300">
+                      {obsSurf?.rr_25d != null ? `${Number(obsSurf.rr_25d) >= 0 ? "+" : ""}${obsSurf.rr_25d}%` : "DATA_UNAVAILABLE"}
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      1Y Pctile:{" "}
+                      <strong className="text-slate-200">
+                        {obsSurf?.rr_25d_pctile_1y != null ? `${obsSurf.rr_25d_pctile_1y}th` : obsSurf?.rr_25d_status || "WARMING_UP"}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+
+                {payoffRec && (
+                  <div
+                    className={`p-3.5 rounded-xl border space-y-1.5 ${
+                      payoffRec.short_vol_banned
+                        ? "bg-rose-950/25 border-rose-500/50"
+                        : "bg-emerald-950/20 border-emerald-500/40"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-emerald-300 uppercase">
+                        <MetricTip term="IBKR PAYOFF">Recommended IBKR Payoff Structure</MetricTip>
+                      </span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                        {payoffRec.direction}
+                      </span>
+                    </div>
+                    <div className="text-sm font-black text-white leading-snug">
+                      {payoffRec.structure}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      DTE: {payoffRec.dte_window} &bull; Strikes: {payoffRec.delta_target}
+                    </div>
+                    <p className="text-[11px] font-sans text-slate-300 leading-snug">
+                      {payoffRec.rationale}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
           </section>
         )}
 

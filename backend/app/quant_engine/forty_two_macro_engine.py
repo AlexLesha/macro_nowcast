@@ -888,17 +888,32 @@ class FortyTwoMacroLiveBuilder:
         return round(float(np.clip((curr - mean) / std, -6.5, 6.5)), 2)
 
     @classmethod
-    def build_live_42macro_dashboard(cls, force: bool = False) -> Dict[str, Any]:
-        # Fast-Path: Database Cache Lookup (<15ms)
-        if not force:
+    def build_live_42macro_dashboard(cls, force: bool = False, circuit_breaker_red: bool = False) -> Dict[str, Any]:
+        try:
             try:
-                try:
-                    from backend.app.db.stock_compressed_store import StockCompressedStore
-                except ImportError:
-                    from app.db.stock_compressed_store import StockCompressedStore
+                from backend.app.db.stock_compressed_store import StockCompressedStore
+            except ImportError:
+                from app.db.stock_compressed_store import StockCompressedStore
+        except Exception:
+            StockCompressedStore = None  # type: ignore
+
+        if not circuit_breaker_red and StockCompressedStore is not None:
+            try:
+                raw_liq = StockCompressedStore.get_macro_liquidity_payload("raw_liquidity_engine", max_age_seconds=1800)
+                if raw_liq and ((raw_liq.get("early_risk_off_circuit_breaker") or {}).get("status") == "RED"):
+                    circuit_breaker_red = True
+            except Exception:
+                pass
+
+        # Fast-Path: Database Cache Lookup (<15ms)
+        if not force and StockCompressedStore is not None:
+            try:
                 cached = StockCompressedStore.get_macro_liquidity_payload("live_42macro_dashboard", max_age_seconds=900)
-                if cached and (cached.get("kiss_and_drmo") or {}).get("kiss_lite_portfolio"):
-                    return cached
+                kiss_lite_cached = (cached or {}).get("kiss_and_drmo", {}).get("kiss_lite_portfolio") if cached else None
+                if cached and kiss_lite_cached:
+                    has_override = bool(cached.get("early_risk_off_override") or kiss_lite_cached.get("early_risk_off_override"))
+                    if not (circuit_breaker_red and not has_override):
+                        return cached
             except Exception:
                 pass
         try:
@@ -1014,6 +1029,8 @@ class FortyTwoMacroLiveBuilder:
         ):
             override_reasons.append(f"VIX9D/VIX {vix9d_vix_ratio:.2f}x (>1.05) + SOFR-IORB {sofr_iorb_bps:+.1f} bps (>+10 bps)")
 
+        if circuit_breaker_red and "Module 1 Circuit Breaker RED" not in override_reasons:
+            override_reasons.append("Module 1 Circuit Breaker RED")
         early_risk_off_override = len(override_reasons) > 0
         early_override_reason = "; ".join(override_reasons) if early_risk_off_override else None
         early_override_metrics = {

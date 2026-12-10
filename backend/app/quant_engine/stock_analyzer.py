@@ -2609,6 +2609,114 @@ class SingleStockXRayEngine:
             "relative_valuation_verdict": relative_verdict,
         }
 
+        # Phase 4 Module 4: 6 Live Conviction & Supply-Chain Desk Pillars
+        from concurrent.futures import ThreadPoolExecutor as _ConvPool
+        insider_clusters: Dict[str, Any] = {"status": "DATA_UNAVAILABLE"}
+        filing_bottleneck_diff: Dict[str, Any] = {"status": "DATA_UNAVAILABLE"}
+        try:
+            try:
+                from app.ingestion.sec_form4_client import SecForm4Client
+                from app.ingestion.sec_10q_diff_client import Sec10QDiffClient
+            except ImportError:
+                from backend.app.ingestion.sec_form4_client import SecForm4Client
+                from backend.app.ingestion.sec_10q_diff_client import Sec10QDiffClient
+            with _ConvPool(max_workers=2) as cpool:
+                f_f4 = cpool.submit(SecForm4Client.fetch_insider_clusters, clean_ticker, cik10)
+                f_10q = cpool.submit(Sec10QDiffClient.fetch_bottleneck_diff, clean_ticker, cik10, False)
+                insider_clusters = f_f4.result()
+                filing_bottleneck_diff = f_10q.result()
+        except Exception as m4_sec_err:
+            insider_clusters = {"status": "UPSTREAM_UNAVAILABLE", "error": str(m4_sec_err)}
+            filing_bottleneck_diff = {"status": "UPSTREAM_UNAVAILABLE", "error": str(m4_sec_err)}
+
+        ibkr_short_borrow: Dict[str, Any] = {"status": "DATA_UNAVAILABLE"}
+        try:
+            try:
+                from app.ingestion.ibkr_borrow_client import IBKRBorrowClient
+            except ImportError:
+                from backend.app.ingestion.ibkr_borrow_client import IBKRBorrowClient
+            borrow_row = IBKRBorrowClient.get_borrow_metrics(clean_ticker)
+            if isinstance(borrow_row, dict):
+                ibkr_short_borrow = {"status": "ok", **borrow_row}
+            else:
+                ibkr_short_borrow = {"status": "DATA_UNAVAILABLE", "ticker": clean_ticker}
+        except Exception as b_err:
+            ibkr_short_borrow = {"status": "UPSTREAM_UNAVAILABLE", "error": str(b_err)}
+
+        eps_revisions_breadth: Dict[str, Any] = {"status": "DATA_UNAVAILABLE"}
+        try:
+            try:
+                from app.quant_engine.revisions_breadth_engine import RevisionsBreadthEngine
+            except ImportError:
+                from backend.app.quant_engine.revisions_breadth_engine import RevisionsBreadthEngine
+            rev_all = RevisionsBreadthEngine.compute_revisions_breadth(force_refresh=False) or {}
+            rev_status = rev_all.get("status", "DATA_UNAVAILABLE")
+            t_match = next(
+                (r for r in (rev_all.get("stock_revisions") or rev_all.get("current_day_consensus") or []) if str(r.get("ticker", "")).upper() == clean_ticker),
+                None,
+            )
+            s_match = next(
+                (sb for sb in (rev_all.get("sector_breadth") or []) if sector.lower() in str(sb.get("sector", "")).lower() or str(sb.get("sector", "")).lower() in sector.lower()),
+                None,
+            )
+            eps_revisions_breadth = {
+                "status": rev_status,
+                "as_of_date": rev_all.get("as_of_date"),
+                "history_days_available": rev_all.get("history_days_available", 0),
+                "ticker_snapshot": t_match,
+                "sector_breadth": s_match,
+            }
+        except Exception as rev_err:
+            eps_revisions_breadth = {"status": "UPSTREAM_UNAVAILABLE", "error": str(rev_err)}
+
+        sector_capital_cycle: Dict[str, Any] = {"status": "DATA_UNAVAILABLE"}
+        try:
+            from app.db.stock_compressed_store import StockCompressedStore as _SCSCap
+            cap_cache = _SCSCap.get_macro_liquidity_payload("vp_sector_capcycle_v1", max_age_seconds=45 * 86400) or {}
+            cap_list = cap_cache.get("sectors") or (cap_cache if isinstance(cap_cache, list) else [])
+            if isinstance(cap_list, dict):
+                cap_list = list(cap_list.values())
+            cap_match = next(
+                (row for row in (cap_list or []) if isinstance(row, dict) and (sector.lower() in str(row.get("sector", "")).lower() or str(row.get("sector", "")).lower() in sector.lower())),
+                None,
+            )
+            if cap_match:
+                sector_capital_cycle = {"status": "ok", **cap_match}
+        except Exception as cap_err:
+            sector_capital_cycle = {"status": "UPSTREAM_UNAVAILABLE", "error": str(cap_err)}
+
+        ibkr_payoff_suggestion: Dict[str, Any] = {"status": "DATA_UNAVAILABLE"}
+        try:
+            try:
+                from app.quant_engine.options_dual_clock import recommend_ibkr_payoff_structure, _get_circuit_breaker_status
+            except ImportError:
+                from backend.app.quant_engine.options_dual_clock import recommend_ibkr_payoff_structure, _get_circuit_breaker_status
+            cb_now = _get_circuit_breaker_status()
+            vams_lbl = str(vams_pr.get("vams_label", "NEUTRAL")).upper()
+            dir_for_payoff = "BULLISH" if "BULL" in vams_lbl else ("BEARISH" if "BEAR" in vams_lbl else "NEUTRAL")
+            r_tk_log = np.log(stock_close / stock_close.shift(1)).dropna()
+            rv20_s = (np.sqrt(252.0 * (r_tk_log ** 2).rolling(20).mean()) * 100.0).dropna().tail(252)
+            rv_pctile = round(float((rv20_s <= float(rv20_s.iloc[-1])).mean() * 100.0), 1) if len(rv20_s) >= 20 else None
+            surf_stub = {"rv_20d_pctile_1y": rv_pctile}
+            payoff_rec = recommend_ibkr_payoff_structure(surf_stub, dir_for_payoff, cb_now)
+            if cb_now == "RED":
+                eq_vehicle = "Avoid New Longs / Hold $SGOV T-Bills or Hedge"
+            elif dir_for_payoff == "BULLISH" and insider_clusters.get("cluster_buy_signal"):
+                eq_vehicle = "Direct Shares (1% NAV stop) or 80D LEAPS Call"
+            elif dir_for_payoff == "BULLISH":
+                eq_vehicle = "Direct Shares / Cash-Secured Put on Pullback"
+            elif dir_for_payoff == "BEARISH":
+                eq_vehicle = "Defined-Risk Debit Put Spread / Avoid Naked Short"
+            else:
+                eq_vehicle = "Wait / Cash-Secured Put at Structural Support"
+            ibkr_payoff_suggestion = {
+                "status": "ok",
+                "equity_vehicle": eq_vehicle,
+                **payoff_rec,
+            }
+        except Exception as pay_err:
+            ibkr_payoff_suggestion = {"status": "UPSTREAM_UNAVAILABLE", "error": str(pay_err)}
+
         final_payload = {
             "status": "ok",
             "ticker": clean_ticker,
@@ -2690,6 +2798,12 @@ class SingleStockXRayEngine:
             "peers": peers_cohort,
             "peer_valuations": peers_cohort,
             "options_surface": options_surface_data,
+            "insider_clusters": insider_clusters,
+            "filing_bottleneck_diff": filing_bottleneck_diff,
+            "ibkr_short_borrow": ibkr_short_borrow,
+            "eps_revisions_breadth": eps_revisions_breadth,
+            "sector_capital_cycle": sector_capital_cycle,
+            "ibkr_payoff_suggestion": ibkr_payoff_suggestion,
         }
 
         # Technique 4: Persist compressed snapshot for instant repeat visits (<10ms)

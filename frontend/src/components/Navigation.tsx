@@ -19,7 +19,7 @@ import { usePathname } from "next/navigation";
 import { RefreshModal } from "./RefreshModal";
 import { ExportModal } from "./ExportModal";
 import { getApiUrl } from "@/lib/api";
-import { MAIN_NAV_ITEMS } from "@/lib/navigation";
+import { MAIN_NAV_ITEMS, CONTEXT_ARCHIVE_NAV_ITEMS } from "@/lib/navigation";
 
 export const Navigation: React.FC = () => {
   const pathname = usePathname();
@@ -28,6 +28,7 @@ export const Navigation: React.FC = () => {
   const [displayDate, setDisplayDate] = useState<string>("");
   const [isRefreshModalOpen, setIsRefreshModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isArchiveOpen, setIsArchiveOpen] = useState(false);
   const [liveHeaderBadge, setLiveHeaderBadge] = useState<string>("Syncing Global Regime...");
   const [fontScale, setFontScale] = useState<number>(100);
 
@@ -238,13 +239,15 @@ export const Navigation: React.FC = () => {
             </div>
           </div>
 
-          {/* TEXT-BASED NAVIGATION WITH PIPE SEPARATORS (IDENTICAL TO BOTTOM FOOTER) */}
+          {/* TEXT-BASED NAVIGATION: 5 DECISION MODULES + CONTEXT & ARCHIVE DROPDOWN */}
           <nav
             id="header-text-navigation-bar"
             className="flex flex-wrap items-center justify-center gap-y-1 font-mono text-xs md:text-sm"
           >
             {MAIN_NAV_ITEMS.map((item, idx) => {
-              const isActive = pathname === item.href;
+              const isActive =
+                pathname === item.href ||
+                (item.href === "/stock-xray" && pathname === "/stock-analysis");
               return (
                 <React.Fragment key={item.href}>
                   {idx > 0 && (
@@ -252,6 +255,7 @@ export const Navigation: React.FC = () => {
                   )}
                   <Link
                     href={item.href}
+                    onClick={() => setIsArchiveOpen(false)}
                     id={`header-nav-link-${item.href.replace("/", "") || "summary"}`}
                     className={`transition font-medium ${
                       isActive
@@ -264,6 +268,48 @@ export const Navigation: React.FC = () => {
                 </React.Fragment>
               );
             })}
+
+            <span className="text-slate-600 px-1.5 md:px-2 select-none">|</span>
+
+            <div className="relative inline-block">
+              <button
+                type="button"
+                id="header-context-archive-toggle"
+                onClick={() => setIsArchiveOpen((prev) => !prev)}
+                className={`transition font-medium cursor-pointer ${
+                  CONTEXT_ARCHIVE_NAV_ITEMS.some((c) => pathname === c.href)
+                    ? "text-amber-300 font-bold underline underline-offset-4 decoration-amber-400"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Context &amp; Archive {isArchiveOpen ? "▴" : "▾"}
+              </button>
+
+              {isArchiveOpen && (
+                <div
+                  id="header-context-archive-menu"
+                  className="absolute right-0 mt-2 w-60 rounded-xl border border-slate-700 bg-[#0b1220] shadow-2xl py-1.5 z-50"
+                >
+                  {CONTEXT_ARCHIVE_NAV_ITEMS.map((sub) => {
+                    const subActive = pathname === sub.href;
+                    return (
+                      <Link
+                        key={sub.href}
+                        href={sub.href}
+                        onClick={() => setIsArchiveOpen(false)}
+                        className={`block px-3.5 py-1.5 text-xs transition ${
+                          subActive
+                            ? "bg-cyan-950/70 text-cyan-300 font-bold"
+                            : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
+                        }`}
+                      >
+                        {sub.label}
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </nav>
         </div>
       </header>

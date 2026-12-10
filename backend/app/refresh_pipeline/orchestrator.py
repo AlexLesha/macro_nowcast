@@ -278,9 +278,19 @@ class RefreshPipelineOrchestrator:
             def _run_cftc():
                 try:
                     from app.quant_engine.liquidity_allocation_service import LiquidityAllocationService
+                    from app.ingestion.cftc_sentiment_client import CftcSentimentClient
+                    CftcSentimentClient().fetch_156w_master_summary(force_refresh=False, force_network=True)
                     return LiquidityAllocationService.get_cftc_cached(force_refresh=False)
                 except Exception as e:
                     logger.warning(f"CFTC COT fetch notice: {e}")
+                    return None
+
+            def _run_ibkr_borrow():
+                try:
+                    from app.ingestion.ibkr_borrow_client import IBKRBorrowClient
+                    return IBKRBorrowClient.fetch_and_cache(force_refresh=False)
+                except Exception as e:
+                    logger.warning(f"IBKR short borrow sync notice: {e}")
                     return None
 
             def _run_options():
@@ -318,24 +328,46 @@ class RefreshPipelineOrchestrator:
                     logger.warning(f"LaborAndPMIEngine refresh notice: {e}")
                     return None
 
-            with ThreadPoolExecutor(max_workers=8) as pool:
+            def _run_cta_and_revisions():
+                try:
+                    from app.quant_engine.cta_trend_carry_engine import CTATrendCarryEngine
+                    CTATrendCarryEngine.build_dashboard(force_refresh=True)
+                except Exception as e:
+                    logger.warning(f"CTATrendCarryEngine refresh notice: {e}")
+                try:
+                    from app.quant_engine.revisions_breadth_engine import RevisionsBreadthEngine
+                    RevisionsBreadthEngine.sync_daily_consensus_snapshots(force_today=False)
+                    RevisionsBreadthEngine.compute_revisions_breadth(force_refresh=True)
+                except Exception as e:
+                    logger.warning(f"RevisionsBreadthEngine sync notice: {e}")
+                try:
+                    from app.quant_engine.risk_budget_engine import RiskBudgetEngine
+                    RiskBudgetEngine.settle_open_outcomes()
+                except Exception as e:
+                    logger.warning(f"RiskBudgetEngine outcome settlement notice: {e}")
+
+            with ThreadPoolExecutor(max_workers=10) as pool:
                 gi_fut = pool.submit(_run_growth_inflation)
                 liq_fut = pool.submit(LiquidityEngine.build_complete_liquidity_payload, True)
                 ftm_fut = pool.submit(_run_42macro)
                 cftc_fut = pool.submit(_run_cftc)
+                ibkr_fut = pool.submit(_run_ibkr_borrow)
                 opt_fut = pool.submit(_run_options)
                 grid_fut = pool.submit(_run_global_grid)
                 scen_fut = pool.submit(_run_scenarios)
                 lp_fut = pool.submit(_run_labor_pmi)
+                cta_rev_fut = pool.submit(_run_cta_and_revisions)
 
                 growth, inflation, quads = gi_fut.result()
                 liq_suite = liq_fut.result()
                 live_42_raw = ftm_fut.result()
                 cftc_summary = cftc_fut.result()
+                ibkr_fut.result()
                 opt_fut.result()
                 grid_fut.result()
                 scenarios_data = scen_fut.result()
                 lp_fut.result()
+                cta_rev_fut.result()
 
             current_quad = quads.get("current_quad", "Quad 3")
             us_liq = liq_suite.get("us_net_liquidity", {})

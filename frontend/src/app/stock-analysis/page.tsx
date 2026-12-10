@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -38,6 +39,40 @@ export default function SingleStockAnalysisPage() {
   const [simShiftPct, setSimShiftPct] = useState<number>(0);
   const [dossierMode, setDossierMode] = useState<1 | 2>(1);
   const [vpOverlay, setVpOverlay] = useState<any>(null);
+  const [ledgerLogMsg, setLedgerLogMsg] = useState<string | null>(null);
+
+  const handleLogToRiskLedger = async () => {
+    if (!data || !activeTicker) return;
+    setLedgerLogMsg("Logging...");
+    try {
+      const vamsLbl = String(data?.vams_state || "NEUTRAL").toUpperCase();
+      const direction = vamsLbl.includes("BEAR") ? "SHORT" : "LONG";
+      const px = Number(data?.live_price || 0);
+      const stopPx = data?.vams_and_probable_range?.tail_risk_stop || (px > 0 ? Number((px * (direction === "SHORT" ? 1.07 : 0.93)).toFixed(2)) : null);
+      const res = await fetch(getApiUrl("/api/v1/risk-ledger/log-signal"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ticker: activeTicker,
+          engine_source: "STOCK_DESK",
+          direction,
+          entry_price: px,
+          stop_price: stopPx,
+          risk_budget_pct: 1.0,
+          ibkr_structure: data?.ibkr_payoff_suggestion?.structure || data?.ibkr_payoff_suggestion?.equity_vehicle || "Direct Shares",
+          regime_at_entry: data?.active_market_regime || data?.macro_regime || "UNKNOWN",
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.text();
+        setLedgerLogMsg(`Error (${res.status}): ${err}`);
+      } else {
+        setLedgerLogMsg(`Logged ${activeTicker} (${direction}) to /risk-ledger`);
+      }
+    } catch (e: any) {
+      setLedgerLogMsg(e?.message || "Failed to log signal");
+    }
+  };
 
   useEffect(() => {
     fetch(getApiUrl("/api/v1/executive-summary"), { cache: "no-store" })
@@ -603,6 +638,232 @@ export default function SingleStockAnalysisPage() {
         {/* SECTIONS 1 TO 6: RENDERED ONLY WHEN DATA IS LOADED */}
         {data && (
           <>
+            {/* MODULE 4: SINGLE-STOCK CONVICTION & SUPPLY-CHAIN SCORECARD (6 LIVE PILLARS) */}
+            {(data.insider_clusters || data.filing_bottleneck_diff || data.ibkr_short_borrow || data.eps_revisions_breadth || data.sector_capital_cycle || data.ibkr_payoff_suggestion) && (() => {
+              const ins = data.insider_clusters || {};
+              const diff10q = data.filing_bottleneck_diff || {};
+              const borrow = data.ibkr_short_borrow || {};
+              const rev = data.eps_revisions_breadth || {};
+              const cap = data.sector_capital_cycle || {};
+              const payoff = data.ibkr_payoff_suggestion || {};
+
+              return (
+                <section className="rounded-xl border border-cyan-500/35 bg-[#111827] p-5 space-y-4 shadow-xl">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                    <div>
+                      <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold">
+                        Module 4 &bull; Single-Stock Conviction &amp; Supply-Chain Desk (6 Live Pillars)
+                      </span>
+                      <h2 className="text-base font-bold text-white mt-0.5">
+                        {data.company_name || activeTicker} (${activeTicker}) Institutional Conviction Scorecard
+                      </h2>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                      <button
+                        type="button"
+                        onClick={handleLogToRiskLedger}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/60 text-emerald-300 font-bold transition cursor-pointer"
+                      >
+                        + Log to Risk Ledger
+                      </button>
+                      {ledgerLogMsg && (
+                        <span className="text-[11px] text-cyan-300">{ledgerLogMsg}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 font-mono text-xs">
+                    {/* 1. SEC EDGAR Form 4 Code-P Insider Clusters */}
+                    <div className="p-3.5 rounded-lg bg-[#090e18] border border-slate-800 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 text-[11px]">
+                          <MetricTip term="FORM 4 CLUSTER">1. Form 4 Insiders (90D Code P/S)</MetricTip>
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+                            ins.cluster_buy_signal
+                              ? "bg-emerald-950/80 border-emerald-500 text-emerald-300"
+                              : ins.heavy_insider_selling_flag
+                                ? "bg-rose-950/80 border-rose-500 text-rose-300"
+                                : "bg-slate-900 border-slate-700 text-slate-300"
+                          }`}
+                        >
+                          {ins.status === "ok" ? (ins.net_signal || "NEUTRAL") : (ins.status || "DATA_UNAVAILABLE")}
+                        </span>
+                      </div>
+                      {ins.status === "ok" ? (
+                        <>
+                          <div className="text-sm font-black text-white">
+                            Buys: <span className="text-emerald-400">{ins.unique_buyers_90d}</span> (${Number(ins.total_buy_usd_90d || 0).toLocaleString()})
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            Sells: {ins.unique_sellers_90d} insiders (${Number(ins.total_sell_usd_90d || 0).toLocaleString()}) &bull; {ins.filings_scanned} filings
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-xs text-slate-400">{ins.error || "DATA_UNAVAILABLE"}</div>
+                      )}
+                    </div>
+
+                    {/* 2. SEC EDGAR 10-Q / 10-K Bottleneck Diff */}
+                    <div className="p-3.5 rounded-lg bg-[#090e18] border border-slate-800 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 text-[11px]">
+                          <MetricTip term="10-Q BOTTLENECK DIFF">2. 10-Q/10-K Bottleneck Diff</MetricTip>
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+                            diff10q.bottleneck_intensity_delta === "ACCELERATING"
+                              ? "bg-amber-950/80 border-amber-500 text-amber-300"
+                              : "bg-slate-900 border-slate-700 text-cyan-300"
+                          }`}
+                        >
+                          {diff10q.status === "ok" ? (diff10q.bottleneck_intensity_delta || "STABLE") : (diff10q.status || "DATA_UNAVAILABLE")}
+                        </span>
+                      </div>
+                      {diff10q.status === "ok" ? (
+                        <>
+                          <div className="text-sm font-black text-white">
+                            {String(diff10q.supply_chain_role || "NEUTRAL").replace(/_/g, " ")}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {diff10q.latest_filing?.form} ({diff10q.latest_filing?.filing_date}) &bull; Keyword Δ {diff10q.net_keyword_delta >= 0 ? "+" : ""}{diff10q.net_keyword_delta}
+                          </div>
+                          {(diff10q.verbatim_evidence_quotes || []).length > 0 && (
+                            <p className="text-[10px] font-sans italic text-slate-300 border-t border-slate-800 pt-1 line-clamp-2">
+                              &ldquo;{diff10q.verbatim_evidence_quotes[0]}&rdquo;
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <div className="text-xs text-slate-400">{diff10q.error || "DATA_UNAVAILABLE"}</div>
+                      )}
+                    </div>
+
+                    {/* 3. IBKR Short Borrow & Availability */}
+                    <div className="p-3.5 rounded-lg bg-[#090e18] border border-slate-800 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 text-[11px]">
+                          <MetricTip term="IBKR BORROW FEE">3. IBKR Short Borrow &amp; Float</MetricTip>
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+                            borrow.squeeze_borrow_alert
+                              ? "bg-rose-950/80 border-rose-500 text-rose-300"
+                              : borrow.status === "ok"
+                                ? "bg-emerald-950/70 border-emerald-600 text-emerald-300"
+                                : "bg-slate-900 border-slate-700 text-slate-400"
+                          }`}
+                        >
+                          {borrow.squeeze_borrow_alert ? "SQUEEZE_ALERT" : borrow.hard_to_borrow ? "HTB" : (borrow.status === "ok" ? "EASY_BORROW" : "DATA_UNAVAILABLE")}
+                        </span>
+                      </div>
+                      {borrow.status === "ok" ? (
+                        <>
+                          <div className="text-sm font-black text-cyan-300">
+                            Fee: {borrow.fee_rate_pct != null ? `${borrow.fee_rate_pct}%` : "N/A"} / yr
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            Available: {borrow.available_shares != null ? `${Number(borrow.available_shares).toLocaleString()} shares` : "N/A"}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-xs text-slate-400">{borrow.error || "DATA_UNAVAILABLE"}</div>
+                      )}
+                    </div>
+
+                    {/* 4. Point-in-Time EPS Revisions Breadth */}
+                    <div className="p-3.5 rounded-lg bg-[#090e18] border border-slate-800 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 text-[11px]">
+                          <MetricTip term="REVISIONS BREADTH">4. Point-in-Time EPS Revisions</MetricTip>
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-amber-300 font-bold">
+                          {rev.status || "DATA_UNAVAILABLE"}
+                        </span>
+                      </div>
+                      {rev.ticker_snapshot ? (
+                        <>
+                          <div className="text-sm font-black text-white">
+                            FY1 EPS: ${rev.ticker_snapshot.fy1_eps ?? "N/A"}{" "}
+                            {rev.ticker_snapshot.eps_5d_chg_pct != null && (
+                              <span className={Number(rev.ticker_snapshot.eps_5d_chg_pct) >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                                ({Number(rev.ticker_snapshot.eps_5d_chg_pct) >= 0 ? "+" : ""}{rev.ticker_snapshot.eps_5d_chg_pct}% 5D)
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            Analysts: {rev.ticker_snapshot.analyst_count ?? "—"} &bull; Sector 5D Breadth:{" "}
+                            {rev.sector_breadth?.net_eps_breadth_5d_pct != null ? `${rev.sector_breadth.net_eps_breadth_5d_pct}%` : rev.status}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-xs text-slate-400">
+                          {rev.sector_breadth
+                            ? `Sector 5D Breadth: ${rev.sector_breadth.net_eps_breadth_5d_pct ?? rev.status}`
+                            : rev.status || "DATA_UNAVAILABLE"}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 5. Sector Capital Cycle 3.0 */}
+                    <div className="p-3.5 rounded-lg bg-[#090e18] border border-slate-800 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 text-[11px]">
+                          <MetricTip term="CAPITAL CYCLE 3.0">5. Capital Cycle 3.0 Sector</MetricTip>
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-cyan-300 font-bold">
+                          {cap.regime || cap.capcycle_state || (vpOverlay?.capital_cycle_regime || "DATA_UNAVAILABLE")}
+                        </span>
+                      </div>
+                      <div className="text-sm font-black text-white">
+                        {data?.gics_sector || "Sector"} Capital Discipline
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {vpOverlay
+                          ? `Stock Marginal ROIC: ${vpOverlay.marginal_roic_pct}% • (Capex+R&D)/Assets ${vpOverlay.capex_rd_to_assets_pct}%`
+                          : cap.summary || (cap.status === "ok" ? `Score: ${cap.score ?? cap.capex_scarcity_score ?? "Live"}` : "DATA_UNAVAILABLE")}
+                      </div>
+                    </div>
+
+                    {/* 6. IBKR Payoff / Equity Structure */}
+                    <div className="p-3.5 rounded-lg bg-emerald-950/20 border border-emerald-500/40 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-emerald-300 text-[11px] font-bold">
+                          <MetricTip term="IBKR PAYOFF">6. IBKR Structuring Desk</MetricTip>
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-slate-300">
+                          CB: {payoff.circuit_breaker_status || "UNKNOWN"}
+                        </span>
+                      </div>
+                      <div className="text-xs font-black text-white leading-snug">
+                        {payoff.equity_vehicle || "DATA_UNAVAILABLE"}
+                      </div>
+                      <div className="text-[11px] text-cyan-300 leading-snug">
+                        Options Alt: {payoff.structure || "DATA_UNAVAILABLE"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bottom Actionable Verdict & Next Trade Advisor */}
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/75 p-3 text-xs space-y-1">
+                    <div className="text-cyan-300 font-mono">
+                      <strong>Actionable Verdict:</strong>{" "}
+                      <span className="text-slate-200 font-sans">
+                        {payoff.rationale || `Evaluate ${activeTicker} across ROIC (${solvencyMatrix?.roic_pct ?? "—"}%), Form 4 (${ins.net_signal || "N/A"}), and ${diff10q.supply_chain_role || "neutral"} 10-Q cycle dynamics.`}
+                      </span>
+                    </div>
+                    <div className="text-emerald-300 font-mono">
+                      <strong>Next Trade Advisor:</strong>{" "}
+                      <span className="text-slate-300 font-sans">
+                        Log validated setups to <Link href="/risk-ledger" className="text-cyan-300 underline">/risk-ledger</Link> enforcing 1.0% NAV max stop loss and IBKR Margin Guardrail checks.
+                      </span>
+                    </div>
+                  </div>
+                </section>
+              );
+            })()}
+
             {/* HOT NEWS INTELLIGENCE (2-WEEK WORKING DAYS) */}
             {hotNews && (hotNews?.columns || (hotNews?.days && hotNews.days.length > 0)) && (
               <section className="bg-slate-900/60 border border-slate-800 rounded-lg p-4 space-y-4">

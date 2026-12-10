@@ -25,13 +25,15 @@ type SectionTab =
   | "short_horizon"
   | "long_horizon"
   | "spinoff_watchlist"
-  | "supply_chain_bottlenecks";
+  | "supply_chain_bottlenecks"
+  | "cta_revisions";
 
 const TAB_LABELS: Record<SectionTab, string> = {
   short_horizon: "Short Horizon (1–3M)",
   long_horizon: "Long Horizon (6–12M)",
   spinoff_watchlist: "Spin-Off Watchlist (Alarms)",
   supply_chain_bottlenecks: "Supply-Chain Bottlenecks",
+  cta_revisions: "CTA Trend+Carry & Revisions",
 };
 
 function extractFirstTicker(displayTicker: string): string {
@@ -62,6 +64,40 @@ function TradeIdeas2Content() {
   const [algoFilter, setAlgoFilter] = useState<string>("ALL");
   const [clusterFilter, setClusterFilter] = useState<string>("ALL");
   const [playFilter, setPlayFilter] = useState<string>("ALL");
+  const [loggedMap, setLoggedMap] = useState<Record<string, string>>({});
+
+  const handleLogIdea = async (idea: any) => {
+    const key = `${idea.algorithm}-${idea.ticker}`;
+    setLoggedMap((prev) => ({ ...prev, [key]: "..." }));
+    try {
+      const tk = String(idea.raw_ticker || extractFirstTicker(idea.ticker)).replace("$", "");
+      const dir = idea.is_short ? "SHORT" : "LONG";
+      const alg = String(idea.algorithm || "").toUpperCase();
+      const engMap: Record<string, string> = {
+        S2: "COT_UNWIND",
+        S5: "GAP_RADAR",
+        S6: "CTA_TREND_CARRY",
+        S7: "REVISIONS",
+      };
+      const res = await fetch(getApiUrl("/api/v1/risk-ledger/log-signal"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ticker: tk,
+          engine_source: engMap[alg] || alg || "TRADE_IDEAS_2",
+          direction: dir,
+          entry_price: Number(idea.live_price || 100.0),
+          stop_price: idea.risk_levels?.stop_loss != null ? Number(idea.risk_levels.stop_loss) : null,
+          risk_budget_pct: 1.0,
+          ibkr_structure: idea.ibkr_payoff_structure?.structure || idea.actionable_direction || "Shares",
+          regime_at_entry: macroContext?.active_regime || "UNKNOWN",
+        }),
+      });
+      setLoggedMap((prev) => ({ ...prev, [key]: res.ok ? "Logged" : `Err ${res.status}` }));
+    } catch {
+      setLoggedMap((prev) => ({ ...prev, [key]: "Err" }));
+    }
+  };
 
   useEffect(() => {
     const t = searchParams.get("tab") as SectionTab | null;
@@ -69,7 +105,8 @@ function TradeIdeas2Content() {
       t === "short_horizon" ||
       t === "long_horizon" ||
       t === "spinoff_watchlist" ||
-      t === "supply_chain_bottlenecks"
+      t === "supply_chain_bottlenecks" ||
+      t === "cta_revisions"
     ) {
       setActiveTab(t);
     }
@@ -162,6 +199,12 @@ function TradeIdeas2Content() {
     if (activeTab === "short_horizon") return data.scanners.short_horizon?.all || [];
     if (activeTab === "long_horizon") return data.scanners.long_horizon?.all || [];
     if (activeTab === "spinoff_watchlist") return data.scanners.spinoff_watchlist || [];
+    if (activeTab === "cta_revisions") {
+      return [
+        ...(data.scanners.short_horizon?.s6_cta_trend_carry || []),
+        ...(data.scanners.short_horizon?.s7_revisions_breadth || []),
+      ];
+    }
     return data.supply_chain_bottlenecks?.candidate_suppliers || [];
   }, [data, activeTab]);
 
@@ -382,6 +425,39 @@ function TradeIdeas2Content() {
               </div>
             )}
 
+          {/* Phase 3 Module 3: IBKR Payoff Structure & IBKR Borrow / Short-Squeeze Guard */}
+          {(idea.ibkr_payoff_structure || idea.ibkr_borrow || idea.short_blocked_squeeze_risk) && (
+            <div className="space-y-1.5 pt-0.5 font-mono text-[10px]">
+              {idea.short_blocked_squeeze_risk && (
+                <div className="p-2 rounded bg-rose-950/90 border border-rose-500 text-rose-200 font-bold flex items-center gap-1.5">
+                  <ShieldAlert className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  <span>
+                    CROWDED_SHORT_SQUEEZE_RISK &bull; Borrow Fee {idea.ibkr_borrow?.fee_rate_pct}% (&ge;15% Short Blocked)
+                  </span>
+                </div>
+              )}
+              {idea.ibkr_payoff_structure && (
+                <div className="p-1.5 rounded bg-emerald-950/30 border border-emerald-700/50 text-emerald-200">
+                  <MetricTip term="IBKR PAYOFF">Payoff</MetricTip>:{" "}
+                  <strong className="text-white">{idea.ibkr_payoff_structure.structure}</strong>
+                  <span className="text-slate-400"> (CB: {idea.ibkr_payoff_structure.circuit_breaker_status})</span>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300">
+                  <MetricTip term="IBKR BORROW FEE">IBKR Borrow</MetricTip>:{" "}
+                  {idea.ibkr_borrow?.fee_rate_pct != null ? (
+                    <strong className={Number(idea.ibkr_borrow.fee_rate_pct) >= 15 ? "text-rose-400" : "text-cyan-300"}>
+                      {idea.ibkr_borrow.fee_rate_pct}% ({Number(idea.ibkr_borrow.available_shares || 0).toLocaleString()} sh)
+                    </strong>
+                  ) : (
+                    <span className="text-slate-400">DATA_UNAVAILABLE</span>
+                  )}
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Short Plain-English Summary */}
           <p className="text-xs text-slate-300 leading-relaxed font-sans">
             {idea.plain_english_summary || idea.why_this_trade}
@@ -394,9 +470,18 @@ function TradeIdeas2Content() {
             <span>► </span>
             <span className="text-slate-200">{idea.actionable_direction}</span>
           </div>
-          <div className="text-xs font-mono text-rose-300/90 flex items-start gap-1">
-            <span>■ </span>
-            <span className="text-slate-300">{idea.invalidation_stop}</span>
+          <div className="flex items-center justify-between gap-2 text-xs font-mono text-rose-300/90">
+            <div className="flex items-start gap-1">
+              <span>■ </span>
+              <span className="text-slate-300">{idea.invalidation_stop}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleLogIdea(idea)}
+              className="shrink-0 px-2 py-0.5 rounded bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-600/60 text-emerald-300 text-[10px] font-bold transition cursor-pointer"
+            >
+              {loggedMap[`${idea.algorithm}-${idea.ticker}`] || "+ Log"}
+            </button>
           </div>
         </div>
       </div>
@@ -404,7 +489,8 @@ function TradeIdeas2Content() {
   };
 
   const renderSectionAdvisor = (tabKey: SectionTab) => {
-    const adv = data?.section_advisors?.[tabKey];
+    const advKey = tabKey === "cta_revisions" ? "cta_and_revisions" : tabKey;
+    const adv = data?.section_advisors?.[advKey];
     if (!adv) return null;
     return (
       <section className="rounded-xl border border-cyan-500/35 bg-gradient-to-br from-[#0e172a] via-[#111827] to-[#0b1322] p-5 shadow-lg space-y-3 font-mono text-xs">
@@ -472,6 +558,7 @@ function TradeIdeas2Content() {
                   "long_horizon",
                   "spinoff_watchlist",
                   "supply_chain_bottlenecks",
+                  "cta_revisions",
                 ] as SectionTab[]
               ).map((tKey) => (
                 <button
@@ -1081,6 +1168,173 @@ function TradeIdeas2Content() {
                 </div>
               )}
           </section>
+        )}
+
+        {/* TAB 5 EXTRA: CTA TREND+CARRY (12 IBKR MICRO FUTURES) & FACTORWATCH REVISIONS BREADTH */}
+        {activeTab === "cta_revisions" && (
+          <div className="space-y-5">
+            {data?.cta_trend_carry?.markets && (
+              <section className="rounded-xl border border-emerald-500/40 bg-[#111827] p-5 space-y-4 shadow-lg">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                  <div>
+                    <span className="text-xs font-mono uppercase px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">
+                      S6 &bull; 12 IBKR CME Micro Futures &bull; Trend + Roll Carry Engine
+                    </span>
+                    <h2 className="text-base font-bold text-white mt-1.5">
+                      <MetricTip term="CTA TREND">Vol-Normalized Trend</MetricTip>,{" "}
+                      <MetricTip term="ROLL CARRY">Annualized Roll Carry</MetricTip> &amp;{" "}
+                      <MetricTip term="CHANDELIER STOP">1% Risk Chandelier Sizing ($100k NAV)</MetricTip>
+                    </h2>
+                  </div>
+                </div>
+                <div className="overflow-x-auto rounded-lg border border-slate-800">
+                  <table className="w-full text-left text-xs font-mono">
+                    <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
+                      <tr>
+                        <th className="py-2 px-3">Micro</th>
+                        <th className="py-2 px-3">Proxy</th>
+                        <th className="py-2 px-3">Asset Class</th>
+                        <th className="py-2 px-3">Trend [-1,+1]</th>
+                        <th className="py-2 px-3">Carry Ann %</th>
+                        <th className="py-2 px-3">CTA Signal</th>
+                        <th className="py-2 px-3">3x ATR Stop</th>
+                        <th className="py-2 px-3">Contracts / $100k</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {data.cta_trend_carry.markets.map((m: any) => (
+                        <tr key={m.micro_symbol} className="hover:bg-slate-900/50">
+                          <td className="py-2 px-3 font-bold text-white">${m.micro_symbol}</td>
+                          <td className="py-2 px-3 text-cyan-300">${m.etf_proxy}</td>
+                          <td className="py-2 px-3 text-slate-300">{m.asset_class}</td>
+                          <td className={`py-2 px-3 font-bold ${Number(m.trend_score ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                            {m.trend_score != null ? `${Number(m.trend_score) >= 0 ? "+" : ""}${m.trend_score}` : "DATA_UNAVAILABLE"}
+                          </td>
+                          <td className="py-2 px-3">
+                            {m.carry_status === "UNAVAILABLE" || m.carry_ann_pct == null ? (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300 text-[10px]">
+                                UNAVAILABLE
+                              </span>
+                            ) : (
+                              <span className={Number(m.carry_ann_pct) >= 0 ? "text-emerald-300" : "text-rose-300"}>
+                                {Number(m.carry_ann_pct) >= 0 ? "+" : ""}{m.carry_ann_pct}%
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3">
+                            <span
+                              className={`px-2 py-0.5 rounded border text-[10px] font-bold ${
+                                String(m.cta_signal).includes("LONG")
+                                  ? "bg-emerald-950/70 border-emerald-600/60 text-emerald-300"
+                                  : String(m.cta_signal).includes("SHORT")
+                                    ? "bg-rose-950/70 border-rose-600/60 text-rose-300"
+                                    : "bg-slate-900 border-slate-700 text-slate-400"
+                              }`}
+                            >
+                              {m.cta_signal}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 text-slate-200">${m.chandelier_stop_3atr ?? "—"}</td>
+                          <td className="py-2 px-3 font-bold text-cyan-300">{m.ibkr_micro_contracts_per_100k ?? "—"}x</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
+            {data?.revisions_breadth && (
+              <section className="rounded-xl border border-cyan-500/35 bg-[#111827] p-5 space-y-4 shadow-lg">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                  <div>
+                    <span className="text-xs font-mono uppercase px-2.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold">
+                      S7 &bull; FactorWatch Point-in-Time Consensus Snapshots (Append-Only DB)
+                    </span>
+                    <h2 className="text-base font-bold text-white mt-1.5">
+                      <MetricTip term="REVISIONS BREADTH">FY1 EPS &amp; Revenue Revisions Breadth</MetricTip>
+                    </h2>
+                  </div>
+                  <span
+                    className={`px-3 py-1 rounded-full border text-xs font-mono font-bold ${
+                      String(data.revisions_breadth.status || "").startsWith("WARMING_UP")
+                        ? "bg-amber-950/80 border-amber-500/60 text-amber-300"
+                        : "bg-emerald-950/80 border-emerald-500/60 text-emerald-300"
+                    }`}
+                  >
+                    {data.revisions_breadth.status} ({data.revisions_breadth.tracked_tickers || 0} leaders)
+                  </span>
+                </div>
+
+                {String(data.revisions_breadth.status || "").startsWith("WARMING_UP") ? (
+                  <div className="space-y-3 text-xs font-mono">
+                    <div className="p-3 rounded-lg bg-amber-950/25 border border-amber-600/40 text-amber-200">
+                      {data.revisions_breadth.note} &mdash; Point-in-time consensus history accumulates automatically via daily Global Refresh (no synthetic backfill).
+                    </div>
+                    {(data.revisions_breadth.current_day_consensus || []).length > 0 && (
+                      <div className="overflow-x-auto rounded-lg border border-slate-800">
+                        <table className="w-full text-left text-xs font-mono">
+                          <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
+                            <tr>
+                              <th className="py-2 px-3">Ticker</th>
+                              <th className="py-2 px-3">Sector</th>
+                              <th className="py-2 px-3">FY1 EPS</th>
+                              <th className="py-2 px-3">FY2 EPS</th>
+                              <th className="py-2 px-3">FY1 Rev ($B)</th>
+                              <th className="py-2 px-3">Analysts</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800/70">
+                            {data.revisions_breadth.current_day_consensus.slice(0, 12).map((c: any) => (
+                              <tr key={c.ticker} className="hover:bg-slate-900/50">
+                                <td className="py-2 px-3 font-bold text-white">${c.ticker}</td>
+                                <td className="py-2 px-3 text-slate-300">{c.sector}</td>
+                                <td className="py-2 px-3 text-cyan-300">${c.fy1_eps ?? "—"}</td>
+                                <td className="py-2 px-3 text-emerald-300">${c.fy2_eps ?? "—"}</td>
+                                <td className="py-2 px-3 text-slate-300">{c.fy1_rev_bn != null ? `$${c.fy1_rev_bn}B` : "—"}</td>
+                                <td className="py-2 px-3 text-slate-400">{c.analyst_count}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-lg border border-slate-800">
+                    <table className="w-full text-left text-xs font-mono">
+                      <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
+                        <tr>
+                          <th className="py-2 px-3">GICS Sector</th>
+                          <th className="py-2 px-3">Tickers</th>
+                          <th className="py-2 px-3">5D Net EPS Breadth</th>
+                          <th className="py-2 px-3">5D Net Rev Breadth</th>
+                          <th className="py-2 px-3">20D Net EPS Breadth</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {(data.revisions_breadth.sector_breadth || []).map((sb: any) => (
+                          <tr key={sb.sector} className="hover:bg-slate-900/50">
+                            <td className="py-2 px-3 font-bold text-white">{sb.sector}</td>
+                            <td className="py-2 px-3 text-slate-300">{sb.tickers_count}</td>
+                            <td className={`py-2 px-3 font-bold ${Number(sb.net_eps_breadth_5d_pct ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                              {sb.net_eps_breadth_5d_pct != null ? `${Number(sb.net_eps_breadth_5d_pct) >= 0 ? "+" : ""}${sb.net_eps_breadth_5d_pct}%` : "—"}
+                            </td>
+                            <td className="py-2 px-3 text-cyan-300">
+                              {sb.net_rev_breadth_5d_pct != null ? `${Number(sb.net_rev_breadth_5d_pct) >= 0 ? "+" : ""}${sb.net_rev_breadth_5d_pct}%` : "—"}
+                            </td>
+                            <td className="py-2 px-3 text-slate-300">
+                              {sb.net_eps_breadth_20d_pct != null ? `${Number(sb.net_eps_breadth_20d_pct) >= 0 ? "+" : ""}${sb.net_eps_breadth_20d_pct}%` : "WARMING_UP"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
         )}
 
         {/* DISCOVERED SCORECARDS GRID (EXACT /trade-ideas CARD LAYOUT) */}

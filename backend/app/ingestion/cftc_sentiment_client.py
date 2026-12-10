@@ -38,8 +38,37 @@ CFTC_CONTRACT_CODES = {
 }
 
 SOCRATA_URL = "https://publicreporting.cftc.gov/resource/6dca-aqww.json"
+DISAGG_FUTURES_ONLY_URL = "https://publicreporting.cftc.gov/resource/72hh-3qpy.json"
 DISAGG_SOCRATA_URL = "https://publicreporting.cftc.gov/resource/kh3c-gbw2.json"
 TFF_SOCRATA_URL = "https://publicreporting.cftc.gov/resource/gpe5-46if.json"
+
+_CFTC_156W_CACHE_KEY = "cftc_cot_156w_master_v1"
+
+# Canonical 20-Contract 156-Week Disaggregated (8) + TFF (12) Master Map
+CFTC_20_CONTRACT_156W_MAP: Dict[str, Dict[str, str]] = {
+    # Disaggregated Futures Only (72hh-3qpy.json): Commercial (Prod/Merc) vs Managed Money
+    "CL":  {"code": "067651", "report": "disagg", "name": "WTI Crude Oil", "ticker": "USO", "group": "Energy"},
+    "NG":  {"code": "023651", "report": "disagg", "name": "Henry Hub Natural Gas", "ticker": "UNG", "group": "Energy"},
+    "GC":  {"code": "088691", "report": "disagg", "name": "COMEX Gold", "ticker": "GLD", "group": "Metals"},
+    "SI":  {"code": "084691", "report": "disagg", "name": "COMEX Silver", "ticker": "SLV", "group": "Metals"},
+    "HG":  {"code": "085692", "report": "disagg", "name": "COMEX Copper", "ticker": "CPER", "group": "Metals"},
+    "ZC":  {"code": "002602", "report": "disagg", "name": "CBOT Corn", "ticker": "CORN", "group": "Ag"},
+    "ZS":  {"code": "005602", "report": "disagg", "name": "CBOT Soybeans", "ticker": "SOYB", "group": "Ag"},
+    "ZW":  {"code": "001602", "report": "disagg", "name": "CBOT SRW Wheat", "ticker": "WEAT", "group": "Ag"},
+    # Traders in Financial Futures (gpe5-46if.json): Asset Manager vs Leveraged Funds
+    "ES":  {"code": "13874A", "report": "tff", "name": "E-Mini S&P 500", "ticker": "SPY", "group": "Equities"},
+    "NQ":  {"code": "209742", "report": "tff", "name": "E-Mini Nasdaq-100", "ticker": "QQQ", "group": "Equities"},
+    "RTY": {"code": "239742", "report": "tff", "name": "E-Mini Russell 2000", "ticker": "IWM", "group": "Equities"},
+    "ZN":  {"code": "043602", "report": "tff", "name": "10-Year US Treasury Note", "ticker": "IEF", "group": "Rates"},
+    "ZT":  {"code": "042601", "report": "tff", "name": "2-Year US Treasury Note", "ticker": "SHY", "group": "Rates"},
+    "ZB":  {"code": "020601", "report": "tff", "name": "30-Year US Treasury Bond", "ticker": "TLT", "group": "Rates"},
+    "6E":  {"code": "099741", "report": "tff", "name": "CME Euro FX", "ticker": "FXE", "group": "FX"},
+    "6J":  {"code": "097741", "report": "tff", "name": "CME Japanese Yen", "ticker": "FXY", "group": "FX"},
+    "6B":  {"code": "096742", "report": "tff", "name": "CME British Pound", "ticker": "FXB", "group": "FX"},
+    "6A":  {"code": "232741", "report": "tff", "name": "CME Australian Dollar", "ticker": "FXA", "group": "FX"},
+    "DX":  {"code": "098662", "report": "tff", "name": "ICE US Dollar Index", "ticker": "UUP", "group": "FX"},
+    "VX":  {"code": "1170E1", "report": "tff", "name": "CBOE VIX Futures", "ticker": "VIXY", "group": "Vol"},
+}
 
 # Full 26 Commodities & FX universe mapped to CFTC Disaggregated (kh3c-gbw2) & TFF (gpe5-46if) contract codes
 COMMODITIES_FX_26_CFTC_MAP: Dict[str, Dict[str, str]] = {
@@ -93,7 +122,7 @@ class CftcSentimentClient:
                 params = {
                     "$where": f"cftc_contract_market_code in({code_str})",
                     "$order": "report_date_as_yyyy_mm_dd DESC",
-                    "$limit": 156 * len(CFTC_CONTRACT_CODES),  # True 156-week (3Y) lookback across all 6 contracts
+                    "$limit": 200 * len(CFTC_CONTRACT_CODES),  # True 156-week (3Y) lookback across all contracts with buffer
                 }
                 r = client.get(SOCRATA_URL, params=params)
                 if r.status_code == 200:
@@ -157,16 +186,6 @@ class CftcSentimentClient:
         except Exception as e:
             logger.warning(f"Error fetching live CFTC Socrata COT: {e}")
 
-        # Fallback only if live Socrata query fails
-        if not benchmarks:
-            benchmarks = [
-                {"contract": "E-MINI S&P 500", "contract_name": "E-MINI S&P 500", "name": "E-MINI S&P 500", "ticker": "SPY", "net_position": -129414, "net_position_contracts": -129414, "net_pct_of_oi": -6.51, "net_noncommercial_pct_oi": -6.51, "percentile_3y": 34.8, "percentile_52w": 34.8, "sentiment": "MODERATELY_SHORT"},
-                {"contract": "10-YEAR US TREASURY NOTES", "contract_name": "10-YEAR US TREASURY NOTES", "name": "10-YEAR US TREASURY NOTES", "ticker": "TLT", "net_position": -962359, "net_position_contracts": -962359, "net_pct_of_oi": -16.18, "net_noncommercial_pct_oi": -16.18, "percentile_3y": 28.3, "percentile_52w": 28.3, "sentiment": "MODERATELY_SHORT"},
-                {"contract": "US DOLLAR INDEX", "contract_name": "US DOLLAR INDEX", "name": "US DOLLAR INDEX", "ticker": "UUP", "net_position": 14190, "net_position_contracts": 14190, "net_pct_of_oi": 28.91, "net_noncommercial_pct_oi": 28.91, "percentile_3y": 82.2, "percentile_52w": 82.2, "sentiment": "EXTREME_LONG_CROWDED"},
-                {"contract": "GOLD", "contract_name": "GOLD", "name": "GOLD", "ticker": "GLD", "net_position": 179548, "net_position_contracts": 179548, "net_pct_of_oi": 44.98, "net_noncommercial_pct_oi": 44.98, "percentile_3y": 37.4, "percentile_52w": 37.4, "sentiment": "MODERATELY_SHORT"},
-                {"contract": "WTI CRUDE OIL", "contract_name": "WTI CRUDE OIL", "name": "WTI CRUDE OIL", "ticker": "USO", "net_position": 80289, "net_position_contracts": 80289, "net_pct_of_oi": 4.21, "net_noncommercial_pct_oi": 4.21, "percentile_3y": 17.2, "percentile_52w": 17.2, "sentiment": "CROWDED_SHORT"},
-                {"contract": "CME BITCOIN FUTURES", "contract_name": "CME BITCOIN FUTURES", "name": "CME BITCOIN FUTURES", "ticker": "IBIT", "net_position": 2230, "net_position_contracts": 2230, "net_pct_of_oi": 12.72, "net_noncommercial_pct_oi": 12.72, "percentile_3y": 67.2, "percentile_52w": 67.2, "sentiment": "OVERWEIGHT_LONG"},
-            ]
         return benchmarks
 
     @classmethod
@@ -404,3 +423,188 @@ class CftcSentimentClient:
                 logger.debug(f"[CftcSentimentClient] Disagg/TFF DB save notice: {e}")
 
         return items
+
+    @classmethod
+    def get_cached_156w_summary(cls) -> Dict[str, Any]:
+        """Fast DB read for cached 20-contract 156-week Disaggregated + TFF summary."""
+        try:
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+            except ImportError:
+                from backend.app.db.stock_compressed_store import StockCompressedStore
+            cached = StockCompressedStore.get_macro_liquidity_payload(_CFTC_156W_CACHE_KEY, max_age_seconds=7 * 86400)
+            if cached and isinstance(cached.get("items"), list):
+                return cached
+        except Exception as e:
+            logger.debug(f"[CftcSentimentClient] 156w cache read notice: {e}")
+        return {"status": "DATA_UNAVAILABLE", "contracts_count": 0, "extremes_count": 0, "items": []}
+
+    def fetch_156w_master_summary(
+        self,
+        force_refresh: bool = False,
+        force_network: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Fetches true 156-week (3-year, limit=200/contract) CFTC Disaggregated Futures Only (`72hh-3qpy.json`)
+        and Traders in Financial Futures (`gpe5-46if.json`) across 20 macro/commodity contracts.
+        Computes:
+          - `comm_net_pct_oi`, `spec_net_pct_oi`
+          - `comm_pctile_3y`, `spec_pctile_3y` (0-100 over 156w)
+          - `unwind_velocity_4w` (4-week delta in `spec_net_pct_oi`)
+          - `signal` (`BULLISH_UNWIND`, `BEARISH_UNWIND`, `CROWDED_LONG`, `CROWDED_SHORT`, `NEUTRAL`)
+        Persisted weekly in `macro_liquidity_cache` under `cftc_cot_156w_master_v1`.
+        """
+        if (not force_refresh) or (not force_network):
+            cached = self.get_cached_156w_summary()
+            if cached.get("status") == "ok" and cached.get("items"):
+                return cached
+        if not force_network:
+            return {"status": "DATA_UNAVAILABLE", "contracts_count": 0, "extremes_count": 0, "items": []}
+
+        disagg_codes = sorted({v["code"] for v in CFTC_20_CONTRACT_156W_MAP.values() if v["report"] == "disagg"})
+        tff_codes = sorted({v["code"] for v in CFTC_20_CONTRACT_156W_MAP.values() if v["report"] == "tff"})
+        disagg_by_code: Dict[str, List[Dict[str, Any]]] = {}
+        tff_by_code: Dict[str, List[Dict[str, Any]]] = {}
+        fetch_errors: List[str] = []
+
+        try:
+            with httpx.Client(headers=self.headers, timeout=15.0) as client:
+                if disagg_codes:
+                    d_str = ",".join(f"'{c}'" for c in disagg_codes)
+                    r_d = client.get(
+                        DISAGG_FUTURES_ONLY_URL,
+                        params={
+                            "$where": f"cftc_contract_market_code in({d_str})",
+                            "$order": "report_date_as_yyyy_mm_dd DESC",
+                            "$limit": 200 * len(disagg_codes),
+                        },
+                    )
+                    if r_d.status_code == 200:
+                        for row in r_d.json() or []:
+                            disagg_by_code.setdefault(str(row.get("cftc_contract_market_code", "")), []).append(row)
+                    else:
+                        fetch_errors.append(f"Disagg HTTP {r_d.status_code}")
+
+                if tff_codes:
+                    t_str = ",".join(f"'{c}'" for c in tff_codes)
+                    r_t = client.get(
+                        TFF_SOCRATA_URL,
+                        params={
+                            "$where": f"cftc_contract_market_code in({t_str})",
+                            "$order": "report_date_as_yyyy_mm_dd DESC",
+                            "$limit": 200 * len(tff_codes),
+                        },
+                    )
+                    if r_t.status_code == 200:
+                        for row in r_t.json() or []:
+                            tff_by_code.setdefault(str(row.get("cftc_contract_market_code", "")), []).append(row)
+                    else:
+                        fetch_errors.append(f"TFF HTTP {r_t.status_code}")
+        except Exception as exc:
+            err_msg = f"{type(exc).__name__}: {exc}"
+            logger.warning(f"[CftcSentimentClient] 156w master Socrata error: {err_msg}")
+            return {
+                "status": "UPSTREAM_UNAVAILABLE",
+                "error": err_msg,
+                "contracts_count": 0,
+                "extremes_count": 0,
+                "items": [],
+            }
+
+        items: List[Dict[str, Any]] = []
+        for sym, meta in CFTC_20_CONTRACT_156W_MAP.items():
+            code = meta["code"]
+            rep_type = meta["report"]
+            c_rows = (disagg_by_code if rep_type == "disagg" else tff_by_code).get(code, [])
+            if not c_rows:
+                continue
+
+            comm_series: List[float] = []
+            spec_series: List[float] = []
+            for row in c_rows[:156]:
+                oi_raw = row.get("open_interest_all")
+                if oi_raw is None or float(oi_raw) <= 0:
+                    continue
+                oi = float(oi_raw)
+                if rep_type == "disagg":
+                    c_long = float(row.get("prod_merc_positions_long") or 0.0)
+                    c_short = float(row.get("prod_merc_positions_short") or 0.0)
+                    s_long = float(row.get("m_money_positions_long_all") or 0.0)
+                    s_short = float(row.get("m_money_positions_short_all") or 0.0)
+                else:
+                    # TFF: Asset Manager (Institutional) vs Leveraged Funds (Fast Spec Money)
+                    c_long = float(row.get("asset_mgr_positions_long") or 0.0)
+                    c_short = float(row.get("asset_mgr_positions_short") or 0.0)
+                    s_long = float(row.get("lev_money_positions_long") or 0.0)
+                    s_short = float(row.get("lev_money_positions_short") or 0.0)
+                comm_series.append(((c_long - c_short) / oi) * 100.0)
+                spec_series.append(((s_long - s_short) / oi) * 100.0)
+
+            if not spec_series:
+                continue
+
+            curr_comm = round(comm_series[0], 2)
+            curr_spec = round(spec_series[0], 2)
+            c_min, c_max = min(comm_series), max(comm_series)
+            s_min, s_max = min(spec_series), max(spec_series)
+
+            comm_pctile_3y = round(((curr_comm - c_min) / max(1e-6, c_max - c_min)) * 100.0, 1)
+            spec_pctile_3y = round(((curr_spec - s_min) / max(1e-6, s_max - s_min)) * 100.0, 1)
+            idx_4w = min(4, len(spec_series) - 1)
+            unwind_velocity_4w = round(curr_spec - spec_series[idx_4w], 2)
+
+            if spec_pctile_3y <= 15.0 and unwind_velocity_4w > 0.0:
+                signal = "BULLISH_UNWIND"
+            elif spec_pctile_3y >= 85.0 and unwind_velocity_4w < 0.0:
+                signal = "BEARISH_UNWIND"
+            elif spec_pctile_3y >= 85.0:
+                signal = "CROWDED_LONG"
+            elif spec_pctile_3y <= 15.0:
+                signal = "CROWDED_SHORT"
+            else:
+                signal = "NEUTRAL"
+
+            items.append({
+                "symbol": sym,
+                "ticker": meta["ticker"],
+                "contract": meta["name"],
+                "group": meta["group"],
+                "report_source": "DISAGGREGATED" if rep_type == "disagg" else "TFF",
+                "cftc_code": code,
+                "comm_net_pct_oi": curr_comm,
+                "spec_net_pct_oi": curr_spec,
+                "comm_pctile_3y": comm_pctile_3y,
+                "spec_pctile_3y": spec_pctile_3y,
+                "unwind_velocity_4w": unwind_velocity_4w,
+                "signal": signal,
+                "weeks_sampled": len(spec_series),
+                "report_date": str(c_rows[0].get("report_date_as_yyyy_mm_dd") or "")[:10],
+            })
+
+        if not items:
+            return {
+                "status": "UPSTREAM_UNAVAILABLE",
+                "error": "; ".join(fetch_errors) if fetch_errors else "Zero rows returned from CFTC Socrata 156w feeds",
+                "contracts_count": 0,
+                "extremes_count": 0,
+                "items": [],
+            }
+
+        extremes_count = sum(1 for x in items if x["signal"] in ("BULLISH_UNWIND", "BEARISH_UNWIND"))
+        payload = {
+            "status": "ok",
+            "as_of_utc": datetime.now(timezone.utc).isoformat(),
+            "contracts_count": len(items),
+            "extremes_count": extremes_count,
+            "items": items,
+        }
+        try:
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+            except ImportError:
+                from backend.app.db.stock_compressed_store import StockCompressedStore
+            StockCompressedStore.save_macro_liquidity_payload(_CFTC_156W_CACHE_KEY, payload)
+        except Exception as e:
+            logger.debug(f"[CftcSentimentClient] 156w DB save notice: {e}")
+
+        return payload

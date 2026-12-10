@@ -103,7 +103,13 @@ class GlobalMacroStateManager:
                 db_payload = StockCompressedStore.get_macro_liquidity_payload(
                     _GLOBAL_STATE_CACHE_KEY, max_age_seconds=86400
                 )
-                if db_payload and "regime" in db_payload and "liquidity" in db_payload:
+                if (
+                    db_payload
+                    and "regime" in db_payload
+                    and "liquidity" in db_payload
+                    and "funding_plumbing" in db_payload
+                    and "early_risk_off_circuit_breaker" in db_payload
+                ):
                     _IN_MEMORY_STATE_CACHE["payload"] = db_payload
                     _IN_MEMORY_STATE_CACHE["timestamp"] = now
                     res = dict(db_payload)
@@ -162,6 +168,12 @@ class GlobalMacroStateManager:
             us_liq = liq_suite.get("us_net_liquidity", {})
             glob_liq = liq_suite.get("global_liquidity", {})
             bond_stress = liq_suite.get("bond_stress_and_accord", {})
+            funding_plumbing = (liq_suite or {}).get("funding_plumbing") or LiquidityEngine.compute_funding_plumbing_and_credit_impulse()
+            circuit_breaker = (liq_suite or {}).get("early_risk_off_circuit_breaker") or (funding_plumbing or {}).get("early_risk_off_circuit_breaker") or {
+                "status": "DATA_UNAVAILABLE",
+                "trigger_reasons": [],
+            }
+            cb_red = circuit_breaker.get("status") == "RED"
 
             net_liq_val = float(us_liq.get("net_liquidity_usd_bn", 5800.0))
             monthly_roc = float(us_liq.get("roc_4w_bn", 0.0))
@@ -191,7 +203,19 @@ class GlobalMacroStateManager:
             try:
                 if live_42 is None:
                     from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
-                    live_42 = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=force_refresh)
+                    live_42 = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(
+                        force=force_refresh,
+                        circuit_breaker_red=cb_red,
+                    )
+                elif cb_red and not (
+                    (live_42 or {}).get("early_risk_off_override")
+                    or (((live_42 or {}).get("kiss_and_drmo") or {}).get("kiss_lite_portfolio") or {}).get("early_risk_off_override")
+                ):
+                    from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
+                    live_42 = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(
+                        force=True,
+                        circuit_breaker_red=True,
+                    )
                 grid_matrix = (live_42 or {}).get("global_macro_risk_matrix", {})
                 grid_regime = grid_matrix.get("active_regime_label", grid_regime)
                 kiss_lite_raw = ((live_42 or {}).get("kiss_and_drmo") or {}).get("kiss_lite_portfolio") or {}
@@ -314,6 +338,9 @@ class GlobalMacroStateManager:
                 "cross_asset_alpha": _cross_asset_alpha_summary_safe(),
                 "prometheus_signals": _prometheus_signals_summary_safe(),
                 "kiss_lite_summary": kiss_lite_summary,
+                "funding_plumbing": funding_plumbing,
+                "early_risk_off_circuit_breaker": circuit_breaker,
+                "cftc_extremes_count": _cftc_extremes_count_safe(),
                 "_cache_tier": "live_computed",
                 "_cache_age_sec": 0.0,
             }
@@ -424,6 +451,18 @@ def _cross_asset_alpha_summary_safe() -> Dict[str, Any]:
         return CrossAssetAlphaEngine.get_summary_for_global_state()
     except Exception:
         return {}
+
+
+def _cftc_extremes_count_safe() -> Optional[int]:
+    try:
+        from app.ingestion.cftc_sentiment_client import CftcSentimentClient
+        cached = CftcSentimentClient.get_cached_156w_summary()
+        if isinstance(cached, dict) and "extremes_count" in cached:
+            val = cached.get("extremes_count")
+            return int(val) if val is not None else None
+    except Exception:
+        pass
+    return None
 
 
 def _prometheus_signals_summary_safe() -> Dict[str, Any]:

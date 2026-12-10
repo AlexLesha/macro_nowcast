@@ -775,7 +775,7 @@ class TradeIdeas2Engine:
             if _MEM_CACHE["payload"] and (allow_stale or (now - _MEM_CACHE["timestamp"]) < _MEM_CACHE["ttl_sec"]):
                 mem_hit = _MEM_CACHE["payload"]
                 total_cnt = int(((mem_hit.get("counts") or {}).get("total")) or 0)
-                if allow_stale or (total_cnt > 0 and not cls._has_feed_errors(mem_hit)):
+                if allow_stale or (total_cnt > 0 and "cta_trend_carry" in mem_hit and not cls._has_feed_errors(mem_hit)):
                     hit = dict(mem_hit)
                     live_mc = cls._load_fast_macro_context()
                     if live_mc is not None:
@@ -790,7 +790,7 @@ class TradeIdeas2Engine:
             )
             if db_cached and db_cached.get("scanners"):
                 total_cnt = int(((db_cached.get("counts") or {}).get("total")) or 0)
-                if allow_stale or (total_cnt > 0 and not cls._has_feed_errors(db_cached)):
+                if allow_stale or (total_cnt > 0 and "cta_trend_carry" in db_cached and not cls._has_feed_errors(db_cached)):
                     if not allow_stale:
                         with _MEM_LOCK:
                             _MEM_CACHE["payload"] = db_cached
@@ -994,6 +994,7 @@ class TradeIdeas2Engine:
             feed_diag["global_macro_state"] = {"status": "error", "error": str(e)}
         macro_ctx, macro_throttle = cls._build_macro_context(gms)
         active_regime = macro_ctx["active_regime"]
+        cb_status = str(((gms or {}).get("early_risk_off_circuit_breaker") or {}).get("status") or "UNKNOWN").upper()
 
         # 2. Sub-feeds with independent per-feed isolation & cold-cache auto-hydration
         universe: Dict[str, Any] = {}
@@ -1068,15 +1069,56 @@ class TradeIdeas2Engine:
 
         net_cftc = _need_net("cftc_cot_disagg_tff_v1", "items")
         cot_26: List[Dict[str, Any]] = []
+        cot_156w: Dict[str, Any] = {}
         try:
             cftc_client = CftcSentimentClient()
             cot_26 = cftc_client.fetch_disaggregated_and_tff_summary(
                 force_refresh=net_cftc, force_network=net_cftc
             )
-            feed_diag["cftc_26"] = {"status": "ok", "hydrated_network": net_cftc, "count": len(cot_26)}
+            cot_156w = CftcSentimentClient.get_cached_156w_summary() or {}
+            if not cot_156w and net_cftc:
+                cot_156w = cftc_client.fetch_156w_master_summary(force_refresh=True, force_network=True) or {}
+            feed_diag["cftc_26"] = {
+                "status": "ok",
+                "hydrated_network": net_cftc,
+                "count": len(cot_26),
+                "extremes_156w": cot_156w.get("extremes_count", 0),
+            }
         except Exception as e:
             feed_diag["cftc_26"] = {"status": "error", "error": str(e)}
         cot_by_tk = {c["ticker"]: c for c in cot_26}
+
+        # CTA Trend + Carry (12 IBKR Micro Futures) & Revisions Breadth (Point-in-Time FactorWatch)
+        cta_payload: Dict[str, Any] = {}
+        try:
+            try:
+                from app.quant_engine.cta_trend_carry_engine import CTATrendCarryEngine
+            except ImportError:
+                from backend.app.quant_engine.cta_trend_carry_engine import CTATrendCarryEngine
+            cta_payload = CTATrendCarryEngine.get_cached_payload() or (
+                CTATrendCarryEngine.build_dashboard(force_refresh=False) if force_network is not False else {}
+            )
+            feed_diag["cta_trend_carry"] = {
+                "status": cta_payload.get("status", "empty"),
+                "markets": len(cta_payload.get("markets") or []),
+            }
+        except Exception as e:
+            feed_diag["cta_trend_carry"] = {"status": "error", "error": str(e)}
+
+        rev_payload: Dict[str, Any] = {}
+        try:
+            try:
+                from app.quant_engine.revisions_breadth_engine import RevisionsBreadthEngine
+            except ImportError:
+                from backend.app.quant_engine.revisions_breadth_engine import RevisionsBreadthEngine
+            rev_payload = RevisionsBreadthEngine.compute_revisions_breadth(force_refresh=False) or {}
+            feed_diag["revisions_breadth"] = {
+                "status": rev_payload.get("status", "empty"),
+                "tracked_tickers": rev_payload.get("tracked_tickers", 0),
+                "history_days": rev_payload.get("history_days_available", 0),
+            }
+        except Exception as e:
+            feed_diag["revisions_breadth"] = {"status": "error", "error": str(e)}
 
         # OECD G10 CLI from VPEngine (independent macro for L2 — NEVER compute_live_15_country_quads)
         oecd_by_iso: Dict[str, Any] = {}
@@ -1146,7 +1188,11 @@ class TradeIdeas2Engine:
                 if ce:
                     cluster_etfs.append(str(ce).upper())
 
-        priority_tickers = ["SPY", "UUP"] + cluster_etfs + country_tickers + comm_tickers + supplier_tickers + form4_tickers + spinoff_tickers
+        priority_tickers = ["SPY", "UUP"] + cluster_etfs + country_tickers + comm_tickers + supplier_tickers + form4_tickers + spinoff_tickers + [
+            str(m.get("etf_proxy", "")).upper() for m in (cta_payload.get("markets") or []) if m.get("etf_proxy")
+        ] + [
+            str(r.get("ticker", "")).upper() for r in ((rev_payload.get("top_upward_revisions") or []) + (rev_payload.get("top_downward_revisions") or [])) if r.get("ticker")
+        ]
         all_scan_tickers = priority_tickers + list(eq_meta.keys())
 
         closes_df, volumes_df, ohlcv_diag = _load_ohlcv_incremental(
@@ -1311,6 +1357,39 @@ class TradeIdeas2Engine:
                         invalidation_stop=f"Close beyond ${round(float(s.tail(20).max() if is_sh else s.tail(20).min()), 2)} 20d pivot",
                         options_info=opt_info,
                         metric_tags=["COT", "OPEX", "VGEX"],
+                        is_short=is_sh,
+                    )
+                )
+            # Also promote 156w unwind signals from Phase 2 master COT summary if not already present
+            seen_s2 = {x["raw_ticker"] for x in out}
+            for row156 in (cot_156w.get("extremes") or cot_156w.get("contracts") or []):
+                tk = str(row156.get("ticker") or "").upper()
+                sig156 = str(row156.get("signal") or "")
+                if not tk or tk in seen_s2 or sig156 not in ("BULLISH_UNWIND", "BEARISH_UNWIND"):
+                    continue
+                if tk not in closes_df.columns or len(closes_df[tk].dropna()) < 40:
+                    continue
+                s = closes_df[tk].dropna().astype(float)
+                is_sh = (sig156 == "BEARISH_UNWIND")
+                seen_s2.add(tk)
+                out.append(
+                    _build_scorecard(
+                        ticker=tk,
+                        name=str(row156.get("name") or row156.get("contract") or tk),
+                        asset_class="Futures ETF Proxy (156w COT)",
+                        algo_code="S2",
+                        algo_label=f"S2 • 156w COT {sig156.replace('_', ' ').title()}",
+                        theme="CFTC 156w Unwind",
+                        order_tier="1st Order",
+                        close_s=s,
+                        spy_s=spy_s,
+                        raw_score=66.0,
+                        macro_boost=_macro_boost(is_commodity=True, is_short_idea=is_sh),
+                        macro_throttle=macro_throttle,
+                        plain_english_summary=f"{tk} flashed {sig156} on 156-week Disaggregated/TFF COT (comm pct {_safe_float(row156.get('comm_pctile_156w'), 50.0):.0f}th, 4W vel {_safe_float(row156.get('unwind_4w_pct'), 0.0):+.1f}%).",
+                        actionable_direction="Short via Defined-Risk Put Spread" if is_sh else "Long / Debit Call Spread on Commercial Unwind",
+                        invalidation_stop=f"Close beyond ${round(float(s.tail(20).max() if is_sh else s.tail(20).min()), 2)} 20d pivot",
+                        metric_tags=["COT-156W", "UNWIND"],
                         is_short=is_sh,
                     )
                 )
@@ -1760,6 +1839,105 @@ class TradeIdeas2Engine:
 
         s5_ideas = _isolate_scanner("S5", _scan_s5)
 
+        # S6: CTA Trend + Carry (12 IBKR Micro Futures)
+        def _scan_s6() -> List[Dict[str, Any]]:
+            out: List[Dict[str, Any]] = []
+            for mkt in (cta_payload.get("markets") or []):
+                sig = str(mkt.get("cta_signal") or "NEUTRAL")
+                if sig in ("NEUTRAL", "DATA_UNAVAILABLE"):
+                    continue
+                etf_tk = str(mkt.get("etf_proxy") or "").upper()
+                if etf_tk not in closes_df.columns or len(closes_df[etf_tk].dropna()) < 40:
+                    continue
+                s = closes_df[etf_tk].dropna().astype(float)
+                is_sh = bool(mkt.get("is_short"))
+                t_sc = _safe_float(mkt.get("trend_score"), 0.0)
+                c_ann = mkt.get("carry_ann_pct")
+                c_txt = f"{float(c_ann):+.2f}% ann ({mkt.get('carry_status')})" if c_ann is not None else "Carry UNAVAILABLE (Trend-only)"
+                summary = (
+                    f"IBKR Micro ${mkt['micro_symbol']} (proxy ${etf_tk}) signals {sig.replace('_', ' ')}: "
+                    f"Vol-normalized Trend {t_sc:+.2f}, {c_txt}. Risk-parity sizing: {mkt.get('ibkr_micro_contracts_per_100k')} contracts per $100k NAV (1% risk to 3x ATR stop ${mkt.get('chandelier_stop_3atr')})."
+                )
+                out.append(
+                    _build_scorecard(
+                        ticker=etf_tk,
+                        name=f"{mkt['micro_symbol']} • {mkt['name']}",
+                        asset_class=f"IBKR Micro Futures ({mkt['asset_class']})",
+                        algo_code="S6",
+                        algo_label=f"S6 • CTA {sig.replace('_', ' ').title()}",
+                        theme=f"CTA {mkt['asset_class']} Trend+Carry",
+                        order_tier="1st Order",
+                        close_s=s,
+                        spy_s=spy_s,
+                        raw_score=float(mkt.get("conviction_score") or 62.0),
+                        macro_boost=_macro_boost(is_bull_cyclical=(not is_sh), is_commodity=(mkt["asset_class"] in ("Metals", "Energy")), is_short_idea=is_sh),
+                        macro_throttle=macro_throttle,
+                        plain_english_summary=summary,
+                        actionable_direction=f"Trade {mkt.get('ibkr_micro_contracts_per_100k')}x ${mkt['micro_symbol']} {'Short' if is_sh else 'Long'} / ${etf_tk}",
+                        invalidation_stop=f"3x ATR Chandelier Stop at ${mkt.get('chandelier_stop_3atr')} ({mkt.get('futures_ticker')})",
+                        metric_tags=["CTA TREND", "CARRY", mkt["micro_symbol"]],
+                        is_short=is_sh,
+                        extra_fields={
+                            "micro_symbol": mkt["micro_symbol"],
+                            "cta_trend_score": t_sc,
+                            "cta_carry_ann_pct": c_ann,
+                            "cta_carry_status": mkt.get("carry_status"),
+                            "ibkr_micro_contracts_per_100k": mkt.get("ibkr_micro_contracts_per_100k"),
+                            "chandelier_stop_3atr": mkt.get("chandelier_stop_3atr"),
+                        },
+                    )
+                )
+            out.sort(key=lambda x: x["outlier_score"], reverse=True)
+            return out[:8]
+
+        s6_ideas = _isolate_scanner("S6", _scan_s6)
+
+        # S7: FactorWatch Point-in-Time Revisions Breadth
+        def _scan_s7() -> List[Dict[str, Any]]:
+            if str(rev_payload.get("status") or "").startswith("WARMING_UP"):
+                return []
+            out: List[Dict[str, Any]] = []
+            cands = [(r, False) for r in (rev_payload.get("top_upward_revisions") or [])[:5]] + [
+                (r, True) for r in (rev_payload.get("top_downward_revisions") or [])[:5]
+            ]
+            for r, is_sh in cands:
+                tk = str(r.get("ticker") or "").upper()
+                if tk not in closes_df.columns or len(closes_df[tk].dropna()) < 40:
+                    continue
+                s = closes_df[tk].dropna().astype(float)
+                eps_5 = _safe_float(r.get("eps_5d_chg_pct"), 0.0)
+                raw_sc = min(84.0, 56.0 + abs(eps_5) * 4.5)
+                summary = (
+                    f"${tk} ({r.get('sector')}, {r.get('analyst_count')} analysts) saw FY1 EPS estimate revise {eps_5:+.2f}% over 5 trading days "
+                    f"(FY1 ${r.get('fy1_eps')}, 20D {r.get('eps_20d_chg_pct') if r.get('eps_20d_chg_pct') is not None else 'N/A'}%)."
+                )
+                out.append(
+                    _build_scorecard(
+                        ticker=tk,
+                        name=f"{tk} Revisions Momentum",
+                        asset_class=f"US Equity ({r.get('sector')})",
+                        algo_code="S7",
+                        algo_label="S7 • Revisions Breadth",
+                        theme=str(r.get("sector") or "Consensus Revisions"),
+                        order_tier="1st Order",
+                        close_s=s,
+                        spy_s=spy_s,
+                        raw_score=raw_sc,
+                        macro_boost=_macro_boost(is_bull_cyclical=(not is_sh), is_short_idea=is_sh),
+                        macro_throttle=macro_throttle,
+                        plain_english_summary=summary,
+                        actionable_direction=f"{'Short / Put Spread on Estimate Cuts' if is_sh else 'Long on Upward FY1 Estimate Revisions'}",
+                        invalidation_stop=f"Close {'above' if is_sh else 'below'} 20d pivot",
+                        metric_tags=["EPS REV", "CONSENSUS"],
+                        is_short=is_sh,
+                        extra_fields={"eps_5d_chg_pct": eps_5, "analyst_count": r.get("analyst_count")},
+                    )
+                )
+            out.sort(key=lambda x: x["outlier_score"], reverse=True)
+            return out[:8]
+
+        s7_ideas = _isolate_scanner("S7", _scan_s7)
+
         # L1: Capital Cycle 3.0 + No-Dilution + Open-Market Form 4 Cluster
         contraction_secs = {
             str(sec_row.get("sector", "")).lower()
@@ -2107,8 +2285,62 @@ class TradeIdeas2Engine:
         # ======================================================================
         # Dynamic Bottom-of-Section Actionable Verdicts & Next Trade Advisors
         # ======================================================================
-        short_all = s1_ideas + s2_ideas + s3_ideas + s4_ideas + s5_ideas
+        short_all = s1_ideas + s2_ideas + s3_ideas + s4_ideas + s5_ideas + s6_ideas + s7_ideas
         long_all = l1_ideas + l2_ideas + l4_ideas
+
+        # Phase 3 Module 3 Post-Enrichment: Attach IBKR Payoff Structure + IBKR Borrow Fee & Short-Squeeze Guard
+        try:
+            try:
+                from app.ingestion.ibkr_borrow_client import IBKRBorrowClient
+                from app.quant_engine.options_dual_clock import recommend_ibkr_payoff_structure
+            except ImportError:
+                from backend.app.ingestion.ibkr_borrow_client import IBKRBorrowClient
+                from backend.app.quant_engine.options_dual_clock import recommend_ibkr_payoff_structure
+
+            spy_surf_cached = StockCompressedStore.get_macro_liquidity_payload("options_lab_v7_SPY", max_age_seconds=24 * 3600) or {}
+            base_obs_surface = spy_surf_cached.get("observable_surface") or {}
+
+            for card in short_all + long_all + l3_ideas:
+                raw_tk = str(card.get("raw_ticker") or "").upper()
+                is_short_card = bool(card.get("is_short"))
+                direction_str = "BEARISH" if is_short_card else "BULLISH"
+
+                # 1. IBKR Borrow Fee & Short-Squeeze Block (>= 15%)
+                borrow = IBKRBorrowClient.get_borrow_metrics(raw_tk) if raw_tk else None
+                card["ibkr_borrow"] = borrow
+                if is_short_card and isinstance(borrow, dict) and borrow.get("fee_rate_pct") is not None and float(borrow["fee_rate_pct"]) >= 15.0:
+                    fee_val = float(borrow["fee_rate_pct"])
+                    card["short_blocked_squeeze_risk"] = True
+                    card["short_guard_flag"] = "CROWDED_SHORT_SQUEEZE_RISK"
+                    card["actionable_direction"] = f"[BLOCKED: CROWDED_SHORT_SQUEEZE_RISK — IBKR Borrow Fee {fee_val:.2f}% >= 15%] Use Defined-Risk Put Spreads Only"
+                    card["plain_english_summary"] = (
+                        f"SHORT BLOCKED (CROWDED_SHORT_SQUEEZE_RISK): IBKR borrow fee is {fee_val:.2f}% annualized (>=15% threshold). "
+                        + str(card.get("plain_english_summary") or "")
+                    )
+                else:
+                    card["short_blocked_squeeze_risk"] = False
+                    card["short_guard_flag"] = (
+                        "HARD_TO_BORROW" if (isinstance(borrow, dict) and borrow.get("hard_to_borrow")) else (
+                            "EASY_TO_BORROW" if isinstance(borrow, dict) else "DATA_UNAVAILABLE"
+                        )
+                    )
+
+                # 2. Module 2 IBKR Payoff Structure Recommendation
+                tk_surf = base_obs_surface
+                if raw_tk in closes_df.columns and len(closes_df[raw_tk].dropna()) >= 60:
+                    s_tk = closes_df[raw_tk].dropna().astype(float)
+                    r_tk = np.log(s_tk / s_tk.shift(1)).dropna()
+                    rv20_roll = (np.sqrt(252.0 * (r_tk ** 2).rolling(20).mean()) * 100.0).dropna().tail(252)
+                    if not rv20_roll.empty:
+                        curr_rv20 = float(rv20_roll.iloc[-1])
+                        tk_surf = {
+                            **base_obs_surface,
+                            "rv_20d_pctile_1y": round(float((rv20_roll <= curr_rv20).mean() * 100.0), 1),
+                        }
+                card["ibkr_payoff_structure"] = recommend_ibkr_payoff_structure(tk_surf, direction_str, cb_status)
+        except Exception as enrich_err:
+            logger.debug(f"[TradeIdeas2] Phase 3 enrichment notice: {enrich_err}")
+
         top_short_tks = [x["ticker"] for x in sorted(short_all, key=lambda x: x["outlier_score"], reverse=True)[:3]]
         top_long_tks = [x["ticker"] for x in sorted(long_all, key=lambda x: x["outlier_score"], reverse=True)[:3]]
         top_s4_tks = [x["ticker"] for x in s4_candidates[:4]]
@@ -2168,6 +2400,18 @@ class TradeIdeas2Engine:
                     f"if ISM Orders−Inv falls below 0 while Inventory-to-Sales rises, rotate out of cyclical bottlenecks."
                 ),
             },
+            "cta_and_revisions": {
+                "plain_english_verdict": (
+                    f"{cta_payload.get('advisor_summary', 'CTA Trend+Carry evaluated 12 IBKR Micro Futures.')} "
+                    f"Revisions Breadth status: {rev_payload.get('status', 'WARMING_UP')}."
+                ),
+                "next_outcomes_and_positioning": (
+                    "Size CTA setups strictly at 1.0% NAV risk to 3x ATR Chandelier Stops (`ibkr_micro_contracts_per_100k`) and apply Module 2 IBKR Payoff Structures; block shorts with borrow fees >= 15%."
+                ),
+                "where_to_look_next": (
+                    "Cross-check High-Conviction Futures Trends (`MES`/`MGC`/`MCL`/`ZN`) against Module 1 Circuit Breaker (`SOFR-IORB`, `HY OAS`) before adding gross leverage."
+                ),
+            },
         }
 
         total_ideas = len(short_all) + len(long_all) + len(l3_ideas)
@@ -2185,6 +2429,8 @@ class TradeIdeas2Engine:
                     "s3_bubble_shorts": s3_ideas,
                     "s4_bottlenecks": s4_ideas,
                     "s5_cross_asset_gaps": s5_ideas,
+                    "s6_cta_trend_carry": s6_ideas,
+                    "s7_revisions_breadth": s7_ideas,
                     "all": short_all,
                 },
                 "long_horizon": {
@@ -2205,6 +2451,8 @@ class TradeIdeas2Engine:
                 "candidate_suppliers": s4_candidates,
             },
             "cftc_26_summary": cot_26,
+            "cta_trend_carry": cta_payload,
+            "revisions_breadth": rev_payload,
             "section_advisors": section_advisors,
             "counts": {
                 "s1": len(s1_ideas),
@@ -2212,6 +2460,8 @@ class TradeIdeas2Engine:
                 "s3": len(s3_ideas),
                 "s4": len(s4_ideas),
                 "s5": len(s5_ideas),
+                "s6": len(s6_ideas),
+                "s7": len(s7_ideas),
                 "l1": len(l1_ideas),
                 "l2": len(l2_ideas),
                 "l3": len(l3_ideas),

@@ -715,19 +715,37 @@ def _sanitize_floats(obj: Any) -> Any:
     return obj
 
 
+def _get_cached_cftc_extremes_count() -> Optional[int]:
+    try:
+        from app.ingestion.cftc_sentiment_client import CftcSentimentClient
+        cached = CftcSentimentClient.get_cached_156w_summary()
+        if isinstance(cached, dict) and "extremes_count" in cached:
+            val = cached.get("extremes_count")
+            return int(val) if val is not None else None
+    except Exception:
+        pass
+    return None
+
+
 def _compute_live_executive_summary_sync(force: bool = False):
     """Synchronous worker for executive summary dashboard."""
     if not force:
         try:
             from app.db.stock_compressed_store import StockCompressedStore
             cached_exec = StockCompressedStore.get_macro_liquidity_payload("executive_summary_dashboard", max_age_seconds=600)
-            if cached_exec:
+            if cached_exec and cached_exec.get("funding_plumbing"):
                 return _sanitize_floats(cached_exec)
         except Exception:
             pass
 
-    ftm = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard()
     liq = LiquidityEngine.build_complete_liquidity_payload(force_refresh=force)
+    funding_plumbing = (liq or {}).get("funding_plumbing") or LiquidityEngine.compute_funding_plumbing_and_credit_impulse()
+    early_cb = (liq or {}).get("early_risk_off_circuit_breaker") or (funding_plumbing or {}).get("early_risk_off_circuit_breaker") or {
+        "status": "DATA_UNAVAILABLE",
+        "trigger_reasons": [],
+    }
+    cb_red = early_cb.get("status") == "RED"
+    ftm = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=force, circuit_breaker_red=cb_red)
     opt_spy = OptionsAndVolatilitySurfaceEngine.build_options_lab_dashboard("SPY")
     m1 = opt_spy["module_1_gex_and_collar"]
     m3 = opt_spy["module_3_move_vix_cosigner"]
@@ -778,7 +796,11 @@ def _compute_live_executive_summary_sync(force: bool = False):
             "cosigner_state": m3["cosigner_state"],
         },
         "prometheus_signals": prom_signals,
+        "funding_plumbing": funding_plumbing,
+        "early_risk_off_circuit_breaker": early_cb,
+        "cftc_extremes_count": _get_cached_cftc_extremes_count(),
         "card_a_kiss_portfolio": ftm["kiss_and_drmo"]["kiss_portfolio"],
+        "card_a_kiss_lite_portfolio": ftm["kiss_and_drmo"].get("kiss_lite_portfolio"),
         "card_b_3fourteen_raa": {
             "equities_pct": eq_raa,
             "fixed_income_pct": fi_raa,
@@ -963,6 +985,38 @@ async def get_macro_real_rates_main():
         from backend.app.quant_engine.scenarios_engine import ScenariosEngine
 
     return _sanitize_floats(await asyncio.to_thread(ScenariosEngine.compute_real_interest_rates_and_debt_squeeze))
+
+
+@app.get("/api/v1/risk-ledger")
+@app.get("/api/risk-ledger")
+async def get_risk_ledger(nav_usd: float = 100000.0, settle: bool = False):
+    """Module 5: Returns IBKR T-Bill Barbell, 1% NAV risk caps, margin guard, and real SignalLedger stats."""
+    import asyncio
+    try:
+        from app.quant_engine.risk_budget_engine import RiskBudgetEngine
+    except ImportError:
+        from backend.app.quant_engine.risk_budget_engine import RiskBudgetEngine
+
+    return _sanitize_floats(await asyncio.to_thread(RiskBudgetEngine.build_risk_ledger_payload, nav_usd, settle))
+
+
+@app.post("/api/v1/risk-ledger/log-signal")
+@app.post("/api/risk-ledger/log-signal")
+async def log_signal_to_ledger(payload: dict):
+    """Logs a real signal entry into append-only `signal_ledger` table."""
+    import asyncio
+    try:
+        from app.quant_engine.risk_budget_engine import RiskBudgetEngine
+    except ImportError:
+        from backend.app.quant_engine.risk_budget_engine import RiskBudgetEngine
+
+    try:
+        created = await asyncio.to_thread(RiskBudgetEngine.log_signal, payload)
+        return {"status": "ok", "signal": _sanitize_floats(created)}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}")
 
 
 # ==============================================================================

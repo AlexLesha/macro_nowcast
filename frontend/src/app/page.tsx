@@ -458,6 +458,182 @@ export default function UnifiedNowcastDashboard() {
           </div>
         )}
 
+        {/* MODULE 1 • FUNDING PLUMBING & RISK-OFF CIRCUIT BREAKER */}
+        {execData && (() => {
+          const fp = execData.funding_plumbing;
+          const cb = execData.early_risk_off_circuit_breaker || fp?.early_risk_off_circuit_breaker;
+          const cbStatus = String(cb?.status || "DATA_UNAVAILABLE").toUpperCase();
+          const cbTone =
+            cbStatus === "RED"
+              ? "bg-rose-950/80 border-rose-600 text-rose-300"
+              : cbStatus === "AMBER"
+                ? "bg-amber-950/80 border-amber-600 text-amber-300"
+                : cbStatus === "GREEN"
+                  ? "bg-emerald-950/80 border-emerald-600 text-emerald-300"
+                  : "bg-slate-900 border-slate-700 text-slate-400";
+
+          const sofrIorb = fp?.repo_stress?.sofr_iorb_bps;
+          const sofrMa5 = fp?.repo_stress?.sofr_iorb_5d_ma_bps;
+          const resGdp = fp?.bank_reserves_lclor?.reserves_to_gdp_pct;
+          const lclorThresh = fp?.bank_reserves_lclor?.lclor_threshold_pct;
+          const hyChg20 = fp?.credit_spread_velocity?.hy_oas_chg_20d_bps;
+          const hyOas = fp?.credit_spread_velocity?.hy_oas_bps;
+          const igOas = fp?.credit_spread_velocity?.ig_oas_bps;
+          const imp13 = fp?.private_credit_impulse?.credit_impulse_13w;
+          const imp26 = fp?.private_credit_impulse?.credit_impulse_26w;
+          const totYoy = fp?.private_credit_impulse?.totbkcr_yoy_pct;
+          const vixRatio = fp?.vol_term_structure?.vix9d_vix_ratio;
+          const cftcExtremes = execData.cftc_extremes_count;
+
+          return (
+            <div className="relative z-10 mt-4 pt-3 border-t border-slate-800/80 space-y-3 font-mono">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-slate-300">
+                  <ShieldAlert className="h-3.5 w-3.5 text-cyan-400" />
+                  <span className="font-bold text-cyan-300 tracking-wide">
+                    MODULE 1 &bull; FUNDING PLUMBING &amp; RISK-OFF CIRCUIT BREAKER
+                  </span>
+                  <MetricTip term="CIRCUIT BREAKER">
+                    <span className={`px-2 py-0.5 rounded border font-bold ${cbTone}`}>
+                      {cb?.label || cbStatus}
+                    </span>
+                  </MetricTip>
+                  <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                    CFTC 156w Extremes:{" "}
+                    <strong className="text-cyan-300">
+                      {cftcExtremes !== null && cftcExtremes !== undefined ? cftcExtremes : "DATA_UNAVAILABLE"}
+                    </strong>
+                  </span>
+                  {vixRatio !== null && vixRatio !== undefined && (
+                    <span className="text-slate-400">
+                      VIX9D/VIX: <strong className={Number(vixRatio) >= 1.0 ? "text-amber-300" : "text-slate-200"}>{Number(vixRatio).toFixed(3)}x</strong>
+                    </span>
+                  )}
+                </div>
+                <Link href="/liquidity-allocation" className="text-cyan-400 hover:text-cyan-300 font-semibold flex items-center gap-1">
+                  <span>Inspect Plumbing</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
+                  <div className="text-[10px] text-slate-400">
+                    <MetricTip term="SOFR-IORB">1. SOFR &minus; IORB Spread</MetricTip>
+                  </div>
+                  <div
+                    className={`text-sm font-bold ${
+                      sofrIorb === null || sofrIorb === undefined
+                        ? "text-slate-400"
+                        : Number(sofrIorb) >= 15
+                          ? "text-rose-400"
+                          : Number(sofrIorb) >= 5
+                            ? "text-amber-300"
+                            : "text-emerald-400"
+                    }`}
+                  >
+                    {sofrIorb !== null && sofrIorb !== undefined
+                      ? `${Number(sofrIorb) > 0 ? "+" : ""}${Number(sofrIorb).toFixed(1)} bps`
+                      : "DATA_UNAVAILABLE"}
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    5D MA: {sofrMa5 !== null && sofrMa5 !== undefined ? `${Number(sofrMa5) > 0 ? "+" : ""}${Number(sofrMa5).toFixed(1)} bps` : "DATA_UNAVAILABLE"} &bull; {fp?.repo_stress?.status || "DATA_UNAVAILABLE"}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
+                  <div className="text-[10px] text-slate-400">
+                    <MetricTip term="RESERVES / GDP">2. Bank Reserves / GDP</MetricTip>
+                  </div>
+                  <div
+                    className={`text-sm font-bold ${
+                      resGdp === null || resGdp === undefined
+                        ? "text-slate-400"
+                        : Number(resGdp) < 9.0
+                          ? "text-rose-400"
+                          : Number(resGdp) < 10.5
+                            ? "text-amber-300"
+                            : "text-emerald-400"
+                    }`}
+                  >
+                    {resGdp !== null && resGdp !== undefined ? `${Number(resGdp).toFixed(2)}%` : "DATA_UNAVAILABLE"}
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    <MetricTip term="LCLOR">LCLoR</MetricTip>: {lclorThresh !== null && lclorThresh !== undefined ? `${Number(lclorThresh).toFixed(1)}%` : "DATA_UNAVAILABLE"} &bull; {fp?.bank_reserves_lclor?.status || "DATA_UNAVAILABLE"}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
+                  <div className="text-[10px] text-slate-400">
+                    <MetricTip term="HY OAS 20D">3. HY OAS 20D &Delta;</MetricTip>
+                  </div>
+                  <div
+                    className={`text-sm font-bold ${
+                      hyChg20 === null || hyChg20 === undefined
+                        ? "text-slate-400"
+                        : Number(hyChg20) >= 50
+                          ? "text-rose-400"
+                          : Number(hyChg20) >= 20
+                            ? "text-amber-300"
+                            : "text-emerald-400"
+                    }`}
+                  >
+                    {hyChg20 !== null && hyChg20 !== undefined
+                      ? `${Number(hyChg20) > 0 ? "+" : ""}${Number(hyChg20).toFixed(1)} bps`
+                      : "DATA_UNAVAILABLE"}
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    HY {hyOas !== null && hyOas !== undefined ? `${Number(hyOas).toFixed(0)}` : "DATA_UNAVAILABLE"} / IG {igOas !== null && igOas !== undefined ? `${Number(igOas).toFixed(0)} bps` : "DATA_UNAVAILABLE"} &bull; {fp?.credit_spread_velocity?.status || "DATA_UNAVAILABLE"}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
+                  <div className="text-[10px] text-slate-400">
+                    <MetricTip term="CREDIT IMPULSE">4. Private Credit Impulse (13W)</MetricTip>
+                  </div>
+                  <div
+                    className={`text-sm font-bold ${
+                      imp13 === null || imp13 === undefined
+                        ? "text-slate-400"
+                        : Number(imp13) < -0.5
+                          ? "text-rose-400"
+                          : Number(imp13) < 0
+                            ? "text-amber-300"
+                            : "text-emerald-400"
+                    }`}
+                  >
+                    {imp13 !== null && imp13 !== undefined
+                      ? `${Number(imp13) > 0 ? "+" : ""}${Number(imp13).toFixed(2)}%`
+                      : "DATA_UNAVAILABLE"}
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    26W {imp26 !== null && imp26 !== undefined ? `${Number(imp26) > 0 ? "+" : ""}${Number(imp26).toFixed(2)}%` : "DATA_UNAVAILABLE"} &bull; YoY {totYoy !== null && totYoy !== undefined ? `${Number(totYoy).toFixed(2)}%` : "DATA_UNAVAILABLE"}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800/90 text-xs space-y-1">
+                {cb?.triggers_fired && cb.triggers_fired.length > 0 && (
+                  <div className="text-amber-300 font-semibold">
+                    Active Triggers: {cb.triggers_fired.join(" | ")}
+                  </div>
+                )}
+                <div className="text-slate-300">
+                  {cb?.summary || "DATA_UNAVAILABLE"}
+                </div>
+                <div className="text-cyan-300">
+                  <strong>Actionable Verdict:</strong>{" "}
+                  <span className="text-slate-200 font-normal">{cb?.actionable_verdict || "DATA_UNAVAILABLE"}</span>
+                </div>
+                <div className="text-emerald-300">
+                  <strong>Next Trade Advisor:</strong>{" "}
+                  <span className="text-slate-200 font-normal">{cb?.next_trade_advisor || "DATA_UNAVAILABLE"}</span>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* PROMETHEUS DAILY FCTI & SYSTEMATIC SIGNALS STRIP */}
         {execData?.prometheus_signals && (() => {
           const ps = execData.prometheus_signals;

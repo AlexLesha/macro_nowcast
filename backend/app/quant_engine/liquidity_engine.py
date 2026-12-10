@@ -1179,29 +1179,351 @@ class LiquidityEngine:
         )
 
     @classmethod
+    def compute_funding_plumbing_and_credit_impulse(
+        cls,
+        prefetched_fred: Optional[Dict[str, pd.Series]] = None,
+        prefetched_ohlcv: Optional[pd.DataFrame] = None,
+    ) -> Dict[str, Any]:
+        """
+        Module 1 (Macro & Funding Regime):
+        Hydrates FRED funding/credit series from `prefetched_fred` -> `macro_series` DB -> live FRED only if missing.
+        Computes:
+          1. SOFR - IORB Repo & Collateral Spread (latest, 5D MA, 20D max)
+          2. Bank Reserves vs LCLoR Buffer (WRESBAL / Nominal GDP %)
+          3. Credit Spread Velocity (HY OAS 20D chg bps, HY/IG ratio)
+          4. US Private Credit Impulse (2nd derivative of TOTBKCR: 13W & 26W)
+          5. Early Risk-Off Circuit Breaker (GREEN / AMBER / RED)
+        """
+        req_specs = {
+            "SOFR": 35,
+            "IORB": 35,
+            "WRESBAL": 35,
+            "GDP": 16,
+            "BAMLH0A0HYM2": 45,
+            "BAMLC0A0CM": 45,
+            "TOTBKCR": 140,
+        }
+        min_needed = {
+            "SOFR": 5,
+            "IORB": 5,
+            "WRESBAL": 2,
+            "GDP": 1,
+            "BAMLH0A0HYM2": 21,
+            "BAMLC0A0CM": 5,
+            "TOTBKCR": 66,
+        }
+        series_map: Dict[str, pd.Series] = {}
+        pref = prefetched_fred or {}
+        missing_for_db: List[str] = []
+        for sid, lim in req_specs.items():
+            s = pref.get(sid)
+            if isinstance(s, pd.Series) and len(s.dropna()) >= min_needed[sid]:
+                series_map[sid] = s.dropna().astype(float).sort_index()
+            else:
+                missing_for_db.append(sid)
+
+        if missing_for_db:
+            try:
+                try:
+                    from app.db import SessionLocal
+                    from app.models.db_models import MacroSeries
+                except ImportError:
+                    from backend.app.db import SessionLocal
+                    from backend.app.models.db_models import MacroSeries
+
+                with SessionLocal() as db:
+                    rows = (
+                        db.query(MacroSeries.series_id, MacroSeries.date, MacroSeries.value)
+                        .filter(MacroSeries.series_id.in_(missing_for_db))
+                        .order_by(MacroSeries.date.asc())
+                        .all()
+                    )
+                grouped: Dict[str, List[Tuple[Any, float]]] = {}
+                for sid, rec_dt, val in rows:
+                    if val is not None:
+                        grouped.setdefault(str(sid), []).append((rec_dt, float(val)))
+                for sid in missing_for_db:
+                    pts = grouped.get(sid, [])
+                    if pts:
+                        idx = pd.to_datetime([p[0] for p in pts])
+                        ser = pd.Series([p[1] for p in pts], index=idx, dtype=float).sort_index()
+                        series_map[sid] = ser
+            except Exception as db_err:
+                logger.debug(f"[FundingPlumbing] DB hydration notice: {db_err}")
+
+        for sid, lim in req_specs.items():
+            cur = series_map.get(sid)
+            if cur is None or len(cur.dropna()) < min_needed[sid]:
+                try:
+                    live_s = fetch_fred_series_live(sid, limit=lim)
+                    if live_s is not None and not live_s.dropna().empty:
+                        series_map[sid] = live_s.dropna().astype(float).sort_index()
+                except Exception as live_err:
+                    logger.debug(f"[FundingPlumbing] Live FRED fallback notice ({sid}): {live_err}")
+
+        # 1. Repo & Collateral Stress (SOFR - IORB)
+        sofr_s = series_map.get("SOFR", pd.Series(dtype=float))
+        iorb_s = series_map.get("IORB", pd.Series(dtype=float))
+        sofr_iorb_bps: Optional[float] = None
+        sofr_iorb_5d_ma_bps: Optional[float] = None
+        sofr_iorb_20d_max_bps: Optional[float] = None
+        sofr_latest: Optional[float] = None
+        iorb_latest: Optional[float] = None
+        repo_status = "DATA_UNAVAILABLE"
+
+        if not sofr_s.empty and not iorb_s.empty:
+            aligned_repo = pd.concat([sofr_s.rename("sofr"), iorb_s.rename("iorb")], axis=1).ffill().dropna()
+            if not aligned_repo.empty:
+                spread_bps_s = (aligned_repo["sofr"] - aligned_repo["iorb"]) * 100.0
+                sofr_latest = round(float(aligned_repo["sofr"].iloc[-1]), 3)
+                iorb_latest = round(float(aligned_repo["iorb"].iloc[-1]), 3)
+                sofr_iorb_bps = round(float(spread_bps_s.iloc[-1]), 1)
+                sofr_iorb_5d_ma_bps = round(float(spread_bps_s.tail(5).mean()), 1)
+                sofr_iorb_20d_max_bps = round(float(spread_bps_s.tail(20).max()), 1)
+                if sofr_iorb_bps > 10.0:
+                    repo_status = "REPO_STRESS"
+                elif sofr_iorb_bps >= 5.0:
+                    repo_status = "ELEVATED"
+                else:
+                    repo_status = "NORMAL"
+
+        # 2. Bank Reserves vs LCLoR Buffer (WRESBAL / Nominal GDP)
+        wres_s = series_map.get("WRESBAL", pd.Series(dtype=float))
+        gdp_s = series_map.get("GDP", pd.Series(dtype=float))
+        wresbal_bn: Optional[float] = None
+        gdp_bn: Optional[float] = None
+        reserves_to_gdp_pct: Optional[float] = None
+        reserves_status = "DATA_UNAVAILABLE"
+
+        if not wres_s.empty and not gdp_s.empty:
+            w_raw = float(wres_s.iloc[-1])
+            g_raw = float(gdp_s.iloc[-1])
+            wresbal_bn = round(w_raw / 1000.0 if w_raw > 50000.0 else w_raw, 2)
+            gdp_bn = round(g_raw / 1000.0 if g_raw > 100000.0 else g_raw, 2)
+            if gdp_bn > 0:
+                reserves_to_gdp_pct = round((wresbal_bn / gdp_bn) * 100.0, 2)
+                if reserves_to_gdp_pct > 11.0:
+                    reserves_status = "ABUNDANT"
+                elif reserves_to_gdp_pct >= 9.5:
+                    reserves_status = "AMPLE_WATCH"
+                else:
+                    reserves_status = "SCARCE_LCLOR_RISK"
+
+        # 3. Credit Spread Velocity (HY OAS & IG OAS)
+        hy_s = series_map.get("BAMLH0A0HYM2", pd.Series(dtype=float))
+        ig_s = series_map.get("BAMLC0A0CM", pd.Series(dtype=float))
+        hy_oas_bps: Optional[float] = None
+        ig_oas_bps: Optional[float] = None
+        hy_oas_chg_20d_bps: Optional[float] = None
+        hy_ig_ratio: Optional[float] = None
+        credit_stress_active = False
+        credit_status = "DATA_UNAVAILABLE"
+
+        if not hy_s.empty:
+            hy_clean = hy_s.dropna()
+            hy_latest = float(hy_clean.iloc[-1])
+            hy_oas_bps = round(hy_latest * 100.0, 1)
+            if len(hy_clean) >= 21:
+                hy_oas_chg_20d_bps = round((hy_latest - float(hy_clean.iloc[-21])) * 100.0, 1)
+            elif len(hy_clean) >= 2:
+                hy_oas_chg_20d_bps = round((hy_latest - float(hy_clean.iloc[0])) * 100.0, 1)
+            if not ig_s.empty and float(ig_s.dropna().iloc[-1]) > 0:
+                ig_latest = float(ig_s.dropna().iloc[-1])
+                ig_oas_bps = round(ig_latest * 100.0, 1)
+                hy_ig_ratio = round(hy_latest / ig_latest, 2)
+            credit_stress_active = (
+                (hy_oas_chg_20d_bps is not None and hy_oas_chg_20d_bps > 50.0)
+                or hy_oas_bps > 450.0
+            )
+            credit_status = "STRESS" if credit_stress_active else ("WATCH" if (hy_oas_chg_20d_bps or 0.0) > 25.0 else "CONTAINED")
+
+        # 4. US Private Credit Impulse (2nd derivative of TOTBKCR)
+        tot_s = series_map.get("TOTBKCR", pd.Series(dtype=float))
+        totbkcr_latest_bn: Optional[float] = None
+        totbkcr_yoy_pct: Optional[float] = None
+        credit_impulse_13w: Optional[float] = None
+        credit_impulse_26w: Optional[float] = None
+        impulse_status = "DATA_UNAVAILABLE"
+
+        if not tot_s.empty:
+            tot_w = tot_s.resample("W-WED").last().ffill().dropna()
+            if not tot_w.empty:
+                totbkcr_latest_bn = round(float(tot_w.iloc[-1]), 1)
+            if len(tot_w) >= 66:
+                g_series = ((tot_w / tot_w.shift(52)) - 1.0) * 100.0
+                g_clean = g_series.dropna()
+                if not g_clean.empty:
+                    g_now = float(g_clean.iloc[-1])
+                    totbkcr_yoy_pct = round(g_now, 2)
+                    if len(g_clean) >= 14:
+                        credit_impulse_13w = round(g_now - float(g_clean.iloc[-14]), 2)
+                    if len(g_clean) >= 27:
+                        credit_impulse_26w = round(g_now - float(g_clean.iloc[-27]), 2)
+                    if credit_impulse_13w is not None:
+                        if credit_impulse_13w > 0.5:
+                            impulse_status = "TAILWIND"
+                        elif credit_impulse_13w < -0.5:
+                            impulse_status = "HEADWIND"
+                        else:
+                            impulse_status = "NEUTRAL"
+
+        # 5. VIX9D / VIX Term Structure
+        vix9d_vix_ratio: Optional[float] = None
+        vix9d_val: Optional[float] = None
+        vix_val: Optional[float] = None
+        ohlcv_df = prefetched_ohlcv
+        if ohlcv_df is None or "^VIX9D" not in getattr(ohlcv_df, "columns", []) or "^VIX" not in getattr(ohlcv_df, "columns", []):
+            try:
+                ohlcv_dl, _ = fetch_ohlcv_Slot_with_failover(["^VIX9D", "^VIX"], period="1mo")
+                ohlcv_df = ohlcv_dl
+            except Exception:
+                ohlcv_df = None
+        if ohlcv_df is not None and not ohlcv_df.empty and "^VIX9D" in ohlcv_df.columns and "^VIX" in ohlcv_df.columns:
+            v9_s = pd.to_numeric(ohlcv_df["^VIX9D"], errors="coerce").dropna()
+            v1_s = pd.to_numeric(ohlcv_df["^VIX"], errors="coerce").dropna()
+            if not v9_s.empty and not v1_s.empty and float(v1_s.iloc[-1]) > 0:
+                vix9d_val = round(float(v9_s.iloc[-1]), 2)
+                vix_val = round(float(v1_s.iloc[-1]), 2)
+                vix9d_vix_ratio = round(vix9d_val / vix_val, 3)
+
+        # 6. Early Risk-Off Circuit Breaker (GREEN / AMBER / RED)
+        triggers_fired: List[str] = []
+        if sofr_iorb_bps is not None and sofr_iorb_bps > 10.0:
+            triggers_fired.append(f"SOFR-IORB at {sofr_iorb_bps:+.1f} bps (> +10 bps REPO_STRESS)")
+        if hy_oas_chg_20d_bps is not None and hy_oas_chg_20d_bps > 50.0:
+            triggers_fired.append(f"HY OAS 20D widened {hy_oas_chg_20d_bps:+.1f} bps (> +50 bps)")
+        if reserves_to_gdp_pct is not None and reserves_to_gdp_pct < 9.5:
+            triggers_fired.append(f"Bank Reserves/GDP at {reserves_to_gdp_pct:.2f}% (< 9.5% LCLoR)")
+        if vix9d_vix_ratio is not None and vix9d_vix_ratio > 1.05:
+            triggers_fired.append(f"VIX9D/VIX backwardation at {vix9d_vix_ratio:.2f}x (> 1.05x)")
+
+        n_trig = len(triggers_fired)
+        if n_trig >= 2:
+            cb_status = "RED"
+            cb_code = "HALT_SHORT_VOL_AND_CUT_BETA"
+            cb_label = "RED: Halt Short-Vol & Cut Beta"
+            override_active = True
+            cb_verdict = (
+                "Dual plumbing/credit shock active — override slow RORO persistence, halt short-vol harvesting, "
+                "halve KISS-Lite $VT target exposure to 32.5%, and rotate excess capital into $SGOV/$USFR T-Bills and $GLDM."
+            )
+        elif n_trig == 1:
+            cb_status = "AMBER"
+            cb_code = "TIGHTEN_STOPS"
+            cb_label = "AMBER: Tighten Stops"
+            override_active = False
+            cb_verdict = (
+                f"Single warning trigger ({triggers_fired[0]}). Tighten stops across high-beta longs, keep core hedges intact, "
+                "and hold surplus liquidity in $SGOV/$USFR until pressure clears."
+            )
+        else:
+            cb_status = "GREEN"
+            cb_code = "PLUMBING_CLEAR"
+            cb_label = "GREEN: Plumbing Clear"
+            override_active = False
+            cb_verdict = (
+                "Repo funding, HY credit velocity, reserve buffers, and near-term VIX term structure are unremarkable. "
+                "Standard 42 Macro / KISS-Lite allocations remain governed by macro regime and 3-close VAMS."
+            )
+
+        summary_parts: List[str] = []
+        if sofr_iorb_bps is not None:
+            summary_parts.append(f"SOFR-IORB sits at {sofr_iorb_bps:+.1f} bps ({repo_status})")
+        if reserves_to_gdp_pct is not None:
+            summary_parts.append(f"Bank Reserves/GDP is {reserves_to_gdp_pct:.2f}% ({reserves_status})")
+        if hy_oas_chg_20d_bps is not None:
+            summary_parts.append(f"HY OAS 20D change is {hy_oas_chg_20d_bps:+.1f} bps")
+        if credit_impulse_13w is not None:
+            summary_parts.append(f"13W Bank Credit Impulse is {credit_impulse_13w:+.2f}%")
+        plain_summary = (
+            (". ".join(summary_parts) + ".")
+            if summary_parts
+            else "Funding plumbing telemetry awaiting FRED synchronization."
+        )
+
+        next_trade_advisor = (
+            "Confirm systemic stress vs. noise across HYG/LQD credit ratio, SOFR futures curve, ^MOVE bond volatility, "
+            "and $GLDM gold relative strength; stage defensive T-Bill collateral via $SGOV/$USFR on any second trigger."
+        )
+
+        circuit_breaker = {
+            "status": cb_status,
+            "code": cb_code,
+            "label": cb_label,
+            "override_active": override_active,
+            "triggers_count": n_trig,
+            "triggers_fired": triggers_fired,
+            "summary": plain_summary,
+            "actionable_verdict": cb_verdict,
+            "next_trade_advisor": next_trade_advisor,
+        }
+
+        return {
+            "status": "ok",
+            "as_of_utc": datetime.now(timezone.utc).isoformat(),
+            "repo_stress": {
+                "sofr_pct": sofr_latest,
+                "iorb_pct": iorb_latest,
+                "sofr_iorb_bps": sofr_iorb_bps,
+                "sofr_iorb_5d_ma_bps": sofr_iorb_5d_ma_bps,
+                "sofr_iorb_20d_max_bps": sofr_iorb_20d_max_bps,
+                "status": repo_status,
+            },
+            "bank_reserves_lclor": {
+                "wresbal_bn": wresbal_bn,
+                "nominal_gdp_bn": gdp_bn,
+                "reserves_to_gdp_pct": reserves_to_gdp_pct,
+                "lclor_threshold_pct": 9.5,
+                "status": reserves_status,
+            },
+            "credit_spread_velocity": {
+                "hy_oas_bps": hy_oas_bps,
+                "ig_oas_bps": ig_oas_bps,
+                "hy_oas_chg_20d_bps": hy_oas_chg_20d_bps,
+                "hy_ig_ratio": hy_ig_ratio,
+                "credit_stress_active": credit_stress_active,
+                "status": credit_status,
+            },
+            "private_credit_impulse": {
+                "totbkcr_bn": totbkcr_latest_bn,
+                "totbkcr_yoy_pct": totbkcr_yoy_pct,
+                "credit_impulse_13w": credit_impulse_13w,
+                "credit_impulse_26w": credit_impulse_26w,
+                "status": impulse_status,
+            },
+            "vol_term_structure": {
+                "vix9d": vix9d_val,
+                "vix": vix_val,
+                "vix9d_vix_ratio": vix9d_vix_ratio,
+            },
+            "early_risk_off_circuit_breaker": circuit_breaker,
+        }
+
+    @classmethod
     def build_complete_liquidity_payload(cls, force_refresh: bool = False) -> Dict[str, Any]:
         if not force_refresh:
             try:
                 from app.db.stock_compressed_store import StockCompressedStore
                 raw_cached = StockCompressedStore.get_macro_liquidity_payload("raw_liquidity_engine", max_age_seconds=900)
-                if raw_cached and raw_cached.get("global_liquidity_tap"):
+                if raw_cached and raw_cached.get("global_liquidity_tap") and raw_cached.get("funding_plumbing"):
                     return raw_cached
             except Exception:
                 try:
                     from backend.app.db.stock_compressed_store import StockCompressedStore
                     raw_cached = StockCompressedStore.get_macro_liquidity_payload("raw_liquidity_engine", max_age_seconds=900)
-                    if raw_cached and raw_cached.get("global_liquidity_tap"):
+                    if raw_cached and raw_cached.get("global_liquidity_tap") and raw_cached.get("funding_plumbing"):
                         return raw_cached
                 except Exception:
                     pass
 
-        # Concurrent prefetch of all 21 FRED series, Yahoo OHLCV batch, FiscalData MSPD, slow denominators & GDP nowcast
+        # Concurrent prefetch of FRED series, Yahoo OHLCV batch, FiscalData MSPD, slow denominators & GDP nowcast
         fred_specs = [
             ("WALCL", 120), ("WTREGEN", 120), ("RRPONTSYD", 260), ("WRESBAL", 120),
             ("M2SL", 24), ("GFDEBTN", 16), ("IIPUSNETIQ", 16), ("ECBASSETSW", 30),
             ("JPNASSETS", 30), ("DEXUSEU", 10), ("DEXJPUS", 10), ("DEXCHUS", 10), ("DEXUSAL", 10),
             ("DGS10", 180), ("DFII10", 180), ("T10YIE", 180), ("EFFR", 30), ("DFF", 60),
-            ("DGS2", 180), ("BAMLH0A0HYM2", 260), ("CPIAUCSL", 15),
+            ("DGS2", 180), ("BAMLH0A0HYM2", 260), ("BAMLC0A0CM", 60), ("SOFR", 40), ("IORB", 40),
+            ("TOTBKCR", 160), ("GDP", 20), ("CPIAUCSL", 15),
         ]
         prefetched_fred: Dict[str, pd.Series] = {}
         prefetched_ohlcv: Optional[pd.DataFrame] = None
@@ -1231,7 +1553,7 @@ class LiquidityEngine:
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             fred_futs = [pool.submit(_fetch_fred_one, sp) for sp in fred_specs]
-            ohlcv_fut = pool.submit(fetch_ohlcv_Slot_with_failover, ["SPY", "IBIT", "TLT", "^MOVE", "^VIX", "HYG", "JPY=X"], "1y")
+            ohlcv_fut = pool.submit(fetch_ohlcv_Slot_with_failover, ["SPY", "IBIT", "TLT", "^MOVE", "^VIX", "^VIX9D", "HYG", "JPY=X"], "1y")
             tbill_fut = pool.submit(cls._fetch_live_tbill_share_history)
             slow_fut = pool.submit(cls._fetch_slow_global_macro_denominators, False)
             gdp_fut = pool.submit(_fetch_gdp)
@@ -1273,6 +1595,10 @@ class LiquidityEngine:
             prefetched_fred=prefetched_fred,
             prefetched_ohlcv=prefetched_ohlcv,
         )
+        funding_plumbing = cls.compute_funding_plumbing_and_credit_impulse(
+            prefetched_fred=prefetched_fred,
+            prefetched_ohlcv=prefetched_ohlcv,
+        )
         us_nl["global_liquidity_tap"] = glob_tap
         res = {
             "status": "ok",
@@ -1281,6 +1607,8 @@ class LiquidityEngine:
             "global_liquidity": glob_liq,
             "bond_stress_and_accord": bond_stress,
             "global_liquidity_tap": glob_tap,
+            "funding_plumbing": funding_plumbing,
+            "early_risk_off_circuit_breaker": funding_plumbing.get("early_risk_off_circuit_breaker"),
         }
         res_clean = _sanitize_floats(res)
         try:

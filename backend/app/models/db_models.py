@@ -821,3 +821,45 @@ class OptionsDualClockCache(Base):
     source_status = Column(String(32), default="LIVE") # "LIVE" | "CACHED_STALE"
 
 
+class EarningsConsensusSnapshot(Base):
+    """Append-only daily point-in-time FY1/FY2 EPS & FY1 Revenue consensus snapshot (FactorWatch)."""
+    __tablename__ = "earnings_consensus_snapshots"
+
+    id = Column(String(64), primary_key=True)  # "{TICKER}:{YYYY-MM-DD}"
+    as_of_date = Column(Date, nullable=False, index=True)
+    ticker = Column(String(32), nullable=False, index=True)
+    sector = Column(String(64), nullable=False, index=True)
+    fy1_eps = Column(Float, nullable=True)
+    fy2_eps = Column(Float, nullable=True)
+    fy1_rev = Column(Float, nullable=True)
+    analyst_count = Column(Integer, nullable=True)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        Index("idx_earnings_consensus_date_tk", "as_of_date", "ticker"),
+    )
+
+
+class SignalLedger(Base):
+    """Append-only live Signal & Realized Outcome Ledger (Phase 4 Step B1)."""
+    __tablename__ = "signal_ledger"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    created_at_utc = Column(DateTime(timezone=True), index=True, nullable=False, default=utc_now)
+    signal_date = Column(String(10), index=True, nullable=False)  # YYYY-MM-DD
+    engine_source = Column(String(64), index=True, nullable=False)  # CTA_TREND_CARRY | GAP_RADAR | COT_UNWIND | REVISIONS | VRP
+    ticker = Column(String(24), index=True, nullable=False)
+    direction = Column(String(16), nullable=False)  # LONG | SHORT | SHORT_VOL
+    ibkr_structure = Column(String(128), nullable=True)
+    entry_price = Column(Float, nullable=False)
+    stop_price = Column(Float, nullable=True)
+    risk_budget_pct = Column(Float, default=1.0)
+    regime_at_entry = Column(String(64), nullable=True)
+    circuit_breaker_at_entry = Column(String(16), nullable=True)
+    # Append-only realized forward outcomes (filled once T+N trading days settle)
+    fwd_5d_pct = Column(Float, nullable=True)
+    fwd_20d_pct = Column(Float, nullable=True)
+    fwd_60d_pct = Column(Float, nullable=True)
+    outcome_status = Column(String(24), default="OPEN")  # OPEN | PARTIAL | CLOSED_60D
+
+

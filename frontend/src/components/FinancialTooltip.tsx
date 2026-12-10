@@ -643,6 +643,98 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "Top-Down Regime Expected Direction × Bottom-Up VAMS State",
     explanation: "42 Macro Discretionary Risk Management Overlay: takes Max/Half Long when regime + VAMS align, Max Short in bearish regimes, and strictly bans Equity/Crypto Half-Shorts on neutral VAMS.",
   },
+  "SOFR-IORB": {
+    formula: "Secured Overnight Financing Rate − Interest on Reserve Balances (bps)",
+    explanation: "Measures acute interbank repo funding stress. Above +5 bps signals dealer balance-sheet congestion or collateral scarcity; above +15 bps is an early-warning repo spike.",
+  },
+  "RESERVES / GDP": {
+    formula: "Fed Bank Reserves (WRESBAL) ÷ Nominal US GDP (%)",
+    explanation: "Lowest Comfortable Level of Reserves (LCLoR) buffer. Above 10.5% is Abundant; 9.0%–10.5% enters Tightening watch; below 9.0% enters Scarce reserve stress.",
+  },
+  "HY OAS 20D": {
+    formula: "ICE BofA US High Yield OAS 20-Trading-Day Change (bps)",
+    explanation: "Credit spread widening velocity. High-yield spreads widening more than +50 bps over 20 sessions historically front-runs equity drawdowns before VIX spikes.",
+  },
+  "CREDIT IMPULSE": {
+    formula: "Total Commercial Bank Credit (TOTBKCR) 13W & 26W Annualized Rate (%)",
+    explanation: "Measures private-sector commercial bank credit creation velocity. Negative 13W impulse warns that private credit contraction is draining risk-asset liquidity.",
+  },
+  "CIRCUIT BREAKER": {
+    formula: "Early Risk-Off Composite (SOFR-IORB, Reserves/GDP, HY OAS 20D, Credit Impulse, VIX9D/VIX)",
+    explanation: "Module 1 automated plumbing circuit breaker (GREEN / AMBER / RED). RED automatically overrides KISS-Lite into Defensive Risk-Off mode.",
+  },
+  "LCLOR": {
+    formula: "Lowest Comfortable Level of Reserves (~9.0%–10.0% of Nominal GDP)",
+    explanation: "Estimated threshold below which commercial banks hoard liquidity and stop lending cleanly into overnight repo markets.",
+  },
+  "RV CONE": {
+    formula: "Zero-Mean Realized Volatility = √(252 × mean(r²)) across 5D–252D windows",
+    explanation: "Plots current zero-mean realized volatility across tenors against its 1-year percentile distribution (p5–p95) plus RiskMetrics EWMA (λ=0.94).",
+  },
+  "ZERO-MEAN VRP": {
+    formula: "ATM 30D Implied Volatility − 20D Zero-Mean Realized Volatility (bps/pts)",
+    explanation: "True Volatility Risk Premium comparing options-implied volatility against zero-mean realized variance (and its 252-day Z-score).",
+  },
+  "SPOT-VOL CORR": {
+    formula: "Rolling 20-Day Pearson Corr(Daily Spot Log Return, Δ ATM 30D IV)",
+    explanation: "Detects Upside Call Squeezes (+0.30 with positive 20D return = dealers short upside gamma; do not fade Call Walls) vs Normal Put Skew (<-0.50).",
+  },
+  "25D RISK REVERSAL": {
+    formula: "IV(25-Delta OTM Put) − IV(25-Delta OTM Call) & 1Y Empirical Percentile",
+    explanation: "Measures relative demand for downside crash puts vs upside calls. Negative values flag CALL_SKEW_INVERTED (call-chasing convexity regime).",
+  },
+  "SINGLE-STOCK GEX GUARDRAIL": {
+    formula: "OI-Assumed GEX restricted to Index/ETF benchmarks (SPY, SPX, QQQ, IWM)",
+    explanation: "Retail call buying often puts dealers short upside gamma on single stocks, invalidating positive-OI Call Walls. Single stocks use observable surface metrics instead.",
+  },
+  "IBKR PAYOFF": {
+    formula: "Vol Surface + Direction + Module 1 Circuit Breaker Payoff Router",
+    explanation: "Maps VRP Z-score, RV/IV percentile, Spot-Vol regime, and Circuit Breaker status into concrete defined-risk IBKR structures (bans short vol on CB RED).",
+  },
+  "CTA TREND": {
+    formula: "tanh((0.25×R21 + 0.35×R63 + 0.40×R252) / RV63_scaled)",
+    explanation: "Multi-horizon volatility-normalized trend score in [-1, +1] across 12 IBKR CME Micro Futures markets.",
+  },
+  "ROLL CARRY": {
+    formula: "Annualized F1/F2 Futures Roll Yield or Policy Rate / Curve Differential (%)",
+    explanation: "Measures positive carry (commodity backwardation, higher FX short rate, steeper curve roll-down) vs negative contango/funding drag.",
+  },
+  "CHANDELIER STOP": {
+    formula: "Entry ± (3.0 × 20-Day ATR) & 1.0% NAV Micro Contract Sizing",
+    explanation: "Calculates exact IBKR Micro Futures contract count per $100k NAV risking strictly 1.0% NAV ($1,000) to a 3x ATR Chandelier stop.",
+  },
+  "REVISIONS BREADTH": {
+    formula: "(% Raised − % Lowered) across FY1 EPS & Revenue Consensus vs t−5/t−20/t−60",
+    explanation: "FactorWatch point-in-time consensus revision breadth built from immutable append-only daily analyst snapshots (analyst_count ≥ 3).",
+  },
+  "IBKR BORROW FEE": {
+    formula: "Annualized Hard-to-Borrow Fee % & Available Short Shares (IBKR FTP)",
+    explanation: "Live short-borrow scarcity check. Short setups with borrow fee ≥ 15% are automatically blocked as CROWDED_SHORT_SQUEEZE_RISK.",
+  },
+  "FORM 4 CLUSTER": {
+    formula: "90-Day SEC EDGAR Form 4 Open-Market Purchases (Code P ≥ 3 Insiders & ≥ $250k)",
+    explanation: "Tracks genuine open-market C-suite/director buying (excluding option grants/exercises A/M and tax withholdings F) from official SEC XML filings.",
+  },
+  "10-Q BOTTLENECK DIFF": {
+    formula: "Quarter-over-Quarter Supply-Chain & Pricing-Power Keyword Delta in 10-Q/10-K",
+    explanation: "Deterministically diffs the latest two SEC filings for backlog, lead time, allocation, capacity constraint, bottleneck, pricing power, capex, and supply shortage.",
+  },
+  "T-BILL BARBELL": {
+    formula: "Dynamic Collateral Split: KISS-Lite Idle Core (VT/GLDM) + T-Bill Collateral (SGOV/USFR)",
+    explanation: "Adapts liquid capital allocation to Module 1 Circuit Breaker (GREEN 55/45, AMBER 35/65, RED 10/90) so idle cash earns T-Bill yield while funding IBKR margin.",
+  },
+  "CLUSTER RISK CAP": {
+    formula: "Max 25% of Portfolio Risk Budget per Correlated Macro Cluster",
+    explanation: "Prevents hidden concentration across Equities, Precious Metals, Energy, Duration/Rates, and FX so correlated assets cannot breach 25% of risk budget.",
+  },
+  "IBKR MARGIN GUARD": {
+    formula: "Estimated Initial Margin ≤ 35% of T-Bill Collateral Value",
+    explanation: "Triggers a hard warning if active futures/options initial margin exceeds 35% of SGOV/USFR collateral, protecting against forced margin calls in volatility spikes.",
+  },
+  "SIGNAL EXPECTANCY": {
+    formula: "(Win Rate × Avg Win %) − ((1 − Win Rate) × Avg Loss %) on Realized T+5/20/60 Outcomes",
+    explanation: "Empirical expectancy computed strictly from settled append-only SignalLedger trades (no synthetic backtests); ML calibration stays disabled below 300 real trades.",
+  },
   "SLOAN ACCRUAL RATIO": {
     formula: "[Net Income - (Operating Cash Flow - Capex)] / Total Assets",
     explanation: "Measures earnings quality. Ratios below 0% mean reported earnings are backed by hard cash flow; high positive ratios indicate accounting paper profits.",

@@ -54,9 +54,10 @@ VP_AND_MACRO_EXTRA_FRED_SERIES: List[str] = [
     "DCOILWTICO", "RRPONTSYD", "T10Y2Y", "DGS3MO", "DFF", "FEDFUNDS",
     "ECBDFR", "ECBASSETSW", "JPNASSETS", "DEXUSEU", "DEXJPUS", "DTWEXBGS",
     "NCBEILQ027S", "CE16OV", "CIVPART", "CP", "Y001RC1Q027SBEA",
-    "AMTMUO", "PPICRM", "PPIITM", "TLMFGCONS", "TLPWRCONS",
+    "AMTMUO", "NEWORDER", "PPICRM", "PPIITM", "TLMFGCONS", "TLPWRCONS",
     "CAPUTLG335S", "MNFCTRIRSA", "PCU4831114831115", "PCU484121484121", "ADXDNO", "IPG3344S",
     "WEI", "STLFSI4", "DGS30",
+    "SOFR", "IORB", "GDP", "BAMLC0A0CM",
 ]
 
 
@@ -285,6 +286,10 @@ class EconomyHistoricalResyncOrchestrator:
                     benchmarks=cftc_items,
                     full_historical_resync=True,
                 )
+        try:
+            cftc_client.fetch_156w_master_summary(force_refresh=True, force_network=True)
+        except Exception as cftc_156_err:
+            logger.debug(f"[EconomyResync] CFTC 156w master sync notice: {cftc_156_err}")
         try:
             cftc_client.fetch_disaggregated_and_tff_summary(force_refresh=True, force_network=True)
         except Exception as cftc_ext_err:
