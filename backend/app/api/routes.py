@@ -314,7 +314,6 @@ from app.quant_engine.macro_nowcast import (
     compute_growth_nowcast,
     compute_inflation_nowcast,
     compute_quads_and_base_effects,
-    compute_prometheus_1965_similarity,
 )
 
 
@@ -365,62 +364,6 @@ def get_quads_and_base_effects(db: Session = Depends(get_db)):
     )
 
 
-@api_router.get("/quant/similarity-1965")
-def get_1965_similarity(db: Session = Depends(get_db)):
-    """Computes Mahalanobis distance similarity to 1965-present macro regimes and expected returns."""
-    growth = get_growth_nowcast(db)
-    inflation = get_inflation_nowcast(db)
-
-    try:
-        from app.config import fetch_fred_series_live
-    except ImportError:
-        from backend.app.config import fetch_fred_series_live
-
-    # 10Y and 2Y yields (DB first, then live FRED)
-    dgs10 = db.query(MacroSeries).filter_by(series_id="DGS10").order_by(desc(MacroSeries.date)).first()
-    dgs2 = db.query(MacroSeries).filter_by(series_id="DGS2").order_by(desc(MacroSeries.date)).first()
-    dfii10 = db.query(MacroSeries).filter_by(series_id="DFII10").order_by(desc(MacroSeries.date)).first()
-    hy_spread = db.query(MacroSeries).filter_by(series_id="BAMLH0A0HYM2").order_by(desc(MacroSeries.date)).first()
-    oil = db.query(MacroSeries).filter_by(series_id="DCOILBRENTEU").order_by(desc(MacroSeries.date)).first()
-
-    dgs10_v = float(dgs10.value) if (dgs10 and dgs10.value is not None) else None
-    if dgs10_v is None:
-        s10 = fetch_fred_series_live("DGS10", limit=5)
-        dgs10_v = float(s10.iloc[-1]) if not s10.empty else 4.42
-
-    dgs2_v = float(dgs2.value) if (dgs2 and dgs2.value is not None) else None
-    if dgs2_v is None:
-        s2 = fetch_fred_series_live("DGS2", limit=5)
-        dgs2_v = float(s2.iloc[-1]) if not s2.empty else 3.78
-
-    real_y = float(dfii10.value) if (dfii10 and dfii10.value is not None) else None
-    if real_y is None:
-        s_real = fetch_fred_series_live("DFII10", limit=5)
-        real_y = float(s_real.iloc[-1]) if not s_real.empty else 2.08
-
-    hy_oas = float(hy_spread.value) if (hy_spread and hy_spread.value is not None) else None
-    if hy_oas is None:
-        s_hy = fetch_fred_series_live("BAMLH0A0HYM2", limit=5)
-        hy_oas = float(s_hy.iloc[-1]) if not s_hy.empty else 3.15
-
-    oil_roc = float(oil.yoy_roc) if (oil and oil.yoy_roc is not None) else None
-    if oil_roc is None:
-        oil_roc = float(inflation.get("three_fourteen_vectors", {}).get("energy_vector", {}).get("roc_yoy", 3.8))
-
-    spread_bps = round((dgs10_v - dgs2_v) * 100.0, 1)
-
-    state_vec = {
-        "growth_yoy": growth["real_gdp_yoy"],
-        "inflation_yoy": inflation["headline_cpi_nowcast_yoy"],
-        "yield_curve_spread": spread_bps,
-        "real_yield_10y": real_y,
-        "credit_spread_oas": hy_oas,
-        "oil_commodity_yoy": oil_roc,
-    }
-
-    return compute_prometheus_1965_similarity(state_vec)
-
-
 @api_router.get("/quant/full-nowcast")
 def get_full_nowcast(db: Session = Depends(get_db)):
     """Executes the full quantitative nowcasting suite and refreshes RegimeSnapshot."""
@@ -430,7 +373,6 @@ def get_full_nowcast(db: Session = Depends(get_db)):
         growth_series=growth["real_gdp_yoy"],
         inflation_series=inflation["headline_cpi_nowcast_yoy"],
     )
-    similarity = get_1965_similarity(db)
 
     # Sync back to RegimeSnapshot
     today = date.today()
@@ -446,14 +388,13 @@ def get_full_nowcast(db: Session = Depends(get_db)):
     snapshot.quad_3_prob = quads["quad_probabilities"]["quad_3_prob"]
     snapshot.quad_4_prob = quads["quad_probabilities"]["quad_4_prob"]
     snapshot.grid_regime = quads["monthly_quad"]["theme"].split(" ")[0].upper()
-    snapshot.prometheus_similarity_json = json.dumps(similarity["primary_analog"])
+    snapshot.prometheus_similarity_json = None
     db.commit()
 
     return {
         "growth": growth,
         "inflation": inflation,
         "quads": quads,
-        "similarity_1965": similarity,
     }
 
 
@@ -619,7 +560,7 @@ def get_current_regime(db: Session = Depends(get_db)):
             quad_4_prob=live_fields["quad_4_prob"],
             grid_regime=live_fields["grid_regime"],
             grid_scores_json=live_fields["grid_scores_json"],
-            prometheus_similarity_json=json.dumps({"analog_period": "2024-Q4 / 2019-Q3", "similarity_score": 0.84}),
+            prometheus_similarity_json=None,
             net_liquidity_usd_bn=6150.4,
             global_liquidity_usd_tn=106.2,
             debt_to_liquidity_pct=560.2,
@@ -1610,7 +1551,7 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
         {
             "id": "contradiction-1",
             "title": "Contradiction 1: Secular Bond Bear vs. Cyclical Duration Hedge",
-            "dispute": f"Hedgeye ({current_quad}) and 42 Macro ({regime_42}) are structurally short duration ($TLT) while Prometheus analog and 3Fourteen Fair Value ({fair_val_10y:.2f}%) signal that 10Y yields at {rate_10y:.2f}% offer cyclical value.",
+            "dispute": f"Hedgeye ({current_quad}) and 42 Macro ({regime_42}) are structurally short duration ($TLT) while 3Fourteen Fair Value ({fair_val_10y:.2f}%) signals that 10Y yields at {rate_10y:.2f}% offer cyclical value.",
             "unifiedResolution": "Unified Barbell: Underweight long-duration nominal Treasuries ($TLT) to avoid auction supply indigestion and Accord watch, while overweighting floating-rate cash ($USFR) and real TIPS ($TIP) to collect positive real yield without duration volatility.",
             "status": "RESOLVED & SYSTEMATIZED",
             "statusColor": "text-emerald-400 bg-emerald-950/60 border-emerald-800"

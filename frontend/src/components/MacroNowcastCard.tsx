@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from "react";
 import {
-  Compass,
   TrendingUp,
   TrendingDown,
   Activity,
@@ -47,7 +46,7 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
     return (
       <div className="bg-[#0e1626] border border-slate-800 rounded-xl p-8 text-center text-slate-400 font-mono text-sm flex items-center justify-center gap-3">
         <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-cyan-400" />
-        <span>Calculating Prometheus Growth, Inflation Vectors &amp; 1965 Similarity...</span>
+        <span>Calculating Prometheus Growth &amp; Inflation Vectors...</span>
       </div>
     );
   }
@@ -57,7 +56,6 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
   const growth = data.growth;
   const inflation = data.inflation;
   const quads = data.quads;
-  const sim = data.similarity_1965;
 
   const housingAlert = growth?.housing_recession_alert;
   const profitImpulse = growth?.kalecki_profit_impulse || growth?.kalecki_levy_profit_impulse;
@@ -65,8 +63,6 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
   const forwardLaborLead = growth?.forward_pmi_labor_lead;
   const forwardPricesLead = inflation?.forward_prices_paid_lead;
   const promDecomp = inflation?.prometheus_decomposition;
-  const primaryAnalog = sim?.primary_analog;
-  const expectedReturns = sim?.similarity_weighted_expected_returns;
 
   return (
     <div className="space-y-6">
@@ -420,111 +416,6 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
                 </div>
               );
             })}
-          </div>
-        </div>
-      </div>
-
-      {/* SECTION C: Prometheus 1965 Mahalanobis Similarity & Expected Returns */}
-      <div className="bg-[#0e1626] border border-slate-800 rounded-xl p-5 shadow-xl">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-800 pb-3 mb-4">
-          <div className="flex items-center gap-2">
-            <Compass className="h-4 w-4 text-cyan-400" />
-            <h3 className="font-mono text-base font-bold uppercase tracking-wider text-slate-100">
-              PROMETHEUS 1965 MAHALANOBIS HISTORICAL SIMILARITY &amp; EXPECTED RETURNS
-            </h3>
-          </div>
-          {primaryAnalog && (
-            <span className="text-xs font-mono px-3 py-1 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
-              PRIMARY MATCH: {primaryAnalog.regime_name} ({primaryAnalog.similarity_score}% Match)
-            </span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Top 5 Historical Analogs */}
-          <div className="lg:col-span-6 space-y-2.5 font-mono text-sm">
-            <span className="text-xs uppercase text-slate-500 font-semibold block">
-              TOP 5 1965-PRESENT HISTORICAL ANALOG PERIODS
-            </span>
-            {sim.top_analogs.map((a: any) => (
-              <div
-                key={a.date}
-                className="bg-[#121c2e] p-2.5 rounded border border-slate-800 flex items-center justify-between"
-              >
-                <div>
-                  <span className="font-bold text-slate-100 mr-2">#{a.rank}</span>
-                  <span className="text-cyan-300 font-semibold">{a.regime_name}</span>
-                  <span className="text-xs text-slate-500 block">Date: {a.date}</span>
-                </div>
-                <div className="text-right">
-                  <span className="text-sm font-bold text-emerald-400">{a.similarity_score}% Match</span>
-                  <span className="text-xs text-slate-500 block">D_M: {a.mahalanobis_distance}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Similarity-Weighted Forward Expected Returns */}
-          <div className="lg:col-span-6">
-            <span className="text-xs uppercase text-slate-500 font-semibold font-mono block mb-2.5">
-              REGIME-SIMILARITY-WEIGHTED FORWARD EXPECTED RETURNS
-            </span>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 font-mono">
-              {/* SPY */}
-              <div className="bg-[#121c2e] p-3 rounded-lg border border-slate-800">
-                <span className="text-xs text-slate-400 block mb-1">EQUITIES (SPY)</span>
-                <div className="text-base font-bold text-emerald-400">
-                  +{expectedReturns.equities_spy.expected_63d_pct}% (63d)
-                </div>
-                <span className="text-xs text-slate-400 block mt-1">
-                  21d: +{expectedReturns.equities_spy.expected_21d_pct}%
-                </span>
-              </div>
-
-              {/* IEF */}
-              <div className="bg-[#121c2e] p-3 rounded-lg border border-slate-800">
-                <span className="text-xs text-slate-400 block mb-1">TREASURIES (IEF)</span>
-                <div className="text-base font-bold text-cyan-400">
-                  +{expectedReturns.treasuries_ief.expected_63d_pct}% (63d)
-                </div>
-                <span className="text-xs text-slate-400 block mt-1">
-                  {expectedReturns.treasuries_ief.conviction}
-                </span>
-              </div>
-
-              {/* PDBC */}
-              <div className="bg-[#121c2e] p-3 rounded-lg border border-slate-800">
-                <span className="text-xs text-slate-400 block mb-1">COMMODITIES (PDBC)</span>
-                <div className="text-base font-bold text-amber-400">
-                  +{expectedReturns.commodities_pdbc.expected_63d_pct}% (63d)
-                </div>
-                <span className="text-xs text-slate-400 block mt-1">
-                  {expectedReturns.commodities_pdbc.conviction}
-                </span>
-              </div>
-
-              {/* GLD */}
-              <div className="bg-[#121c2e] p-3 rounded-lg border border-slate-800">
-                <span className="text-xs text-slate-400 block mb-1">GOLD (GLD)</span>
-                <div className="text-base font-bold text-yellow-400">
-                  +{expectedReturns.gold_gld.expected_63d_pct}% (63d)
-                </div>
-                <span className="text-xs text-slate-400 block mt-1">
-                  {expectedReturns.gold_gld.conviction}
-                </span>
-              </div>
-
-              {/* TIP */}
-              <div className="bg-[#121c2e] p-3 rounded-lg border border-slate-800">
-                <span className="text-xs text-slate-400 block mb-1">TIPS (TIP)</span>
-                <div className="text-base font-bold text-indigo-400">
-                  +{expectedReturns.tips_tip.expected_63d_pct}% (63d)
-                </div>
-                <span className="text-xs text-slate-400 block mt-1">
-                  {expectedReturns.tips_tip.conviction}
-                </span>
-              </div>
-            </div>
           </div>
         </div>
       </div>

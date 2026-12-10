@@ -68,7 +68,6 @@ _LAST_VP_PERSIST_HASH: Optional[str] = None
 _LAST_VP_PERSIST_DATE: Optional[date] = None
 
 # Cache Keys & Cadences (5-Tier DB Persistence)
-_KEY_SPY_ARCHIVE = "vp_spy_immutable_archive_2000_2025"  # Tier 0: Permanent (10-year TTL)
 _KEY_CAPCYCLE = "vp_sector_capcycle_v1"                  # Tier 1: 30d off-season / 14d earnings season
 _KEY_FRED_MONTHLY = "vp_fred_monthly_bundle_v1"          # Tier 2: 7 days
 _KEY_OECD_CLI = "global_oecd_cli_g10_v1"                 # Tier 2: 14 days
@@ -189,21 +188,6 @@ def _latest_z(s: pd.Series, window: int = 60) -> float:
         return 0.0
     val = float(np.clip(z.iloc[-1], -3.5, 3.5))
     return 0.0 if math.isnan(val) else round(val, 3)
-
-
-def _dtw_distance_banded(a: np.ndarray, b: np.ndarray, band: int = 6) -> float:
-    """Pure-NumPy Sakoe-Chiba banded DTW distance over normalized 1D paths."""
-    n, m = len(a), len(b)
-    cost = np.full((n + 1, m + 1), np.inf, dtype=np.float64)
-    cost[0, 0] = 0.0
-    for i in range(1, n + 1):
-        j_start = max(1, i - band)
-        j_end = min(m, i + band)
-        ai = a[i - 1]
-        for j in range(j_start, j_end + 1):
-            d = (ai - b[j - 1]) ** 2
-            cost[i, j] = d + min(cost[i - 1, j], cost[i, j - 1], cost[i - 1, j - 1])
-    return float(np.sqrt(max(0.0, cost[n, m])))
 
 
 class VPEngine:
@@ -1251,162 +1235,6 @@ class VPEngine:
         }
 
     # ==========================================================================
-    # 6. VP ANALOG: PERMANENT 2000-2025 ARCHIVE + LIVE SPY STITCHED DTW
-    # ==========================================================================
-    @staticmethod
-    def _compute_dtw_analogs(
-        recent_spy: Optional[pd.Series] = None,
-        prefetched_db: Optional[Dict[str, Dict[str, Any]]] = None,
-    ) -> Tuple[Dict[str, Any], str]:
-        archive_s: Optional[pd.Series] = None
-        tier_stat = "live_fetched"
-        try:
-            # Tier 0: Immutable 2000-2025 archive never changes — keep permanently in Postgres/SQLite
-            cached = (
-                prefetched_db.get(_KEY_SPY_ARCHIVE)
-                if prefetched_db is not None
-                else StockCompressedStore.get_macro_liquidity_payload(_KEY_SPY_ARCHIVE, max_age_seconds=10 * 365 * 86400)
-            )
-            if cached and cached.get("dates") and cached.get("closes"):
-                archive_s = pd.Series(cached["closes"], index=pd.to_datetime(cached["dates"]), name="SPY")
-                tier_stat = "db_permanent"
-        except Exception:
-            pass
-
-        if archive_s is None or len(archive_s) < 5000:
-            df = yf.download("SPY", start="2000-01-01", end="2026-01-01", interval="1d", progress=False, auto_adjust=True)
-            if isinstance(df.columns, pd.MultiIndex):
-                s = df["Close"].iloc[:, 0].dropna()
-            elif "Close" in df:
-                s = df["Close"].dropna()
-            else:
-                s = pd.Series(dtype=float)
-            if len(s) >= 2000:
-                archive_s = s
-                tier_stat = "seeded_permanent"
-                try:
-                    StockCompressedStore.save_macro_liquidity_payload(
-                        _KEY_SPY_ARCHIVE,
-                        {
-                            "immutable": True,
-                            "range": "2000-01-01 to 2025-12-31",
-                            "dates": [idx.strftime("%Y-%m-%d") for idx in archive_s.index],
-                            "closes": [round(float(v), 4) for v in archive_s.values],
-                        },
-                    )
-                except Exception:
-                    pass
-
-        if recent_spy is None or recent_spy.empty:
-            df_rec = yf.download("SPY", start="2025-10-01", interval="1d", progress=False, auto_adjust=True)
-            if isinstance(df_rec.columns, pd.MultiIndex):
-                recent_spy = df_rec["Close"].iloc[:, 0].dropna()
-            elif "Close" in df_rec:
-                recent_spy = df_rec["Close"].dropna()
-            else:
-                recent_spy = pd.Series(dtype=float)
-
-        parts = [p for p in (archive_s, recent_spy) if p is not None and not p.empty]
-        if not parts:
-            return {"today_path": [], "analogs": [], "base_rate_summary": {}}, tier_stat
-
-        spy_series = pd.concat(parts).sort_index()
-        spy_series = spy_series[~spy_series.index.duplicated(keep="last")].dropna()
-        if len(spy_series) < 250:
-            return {"today_path": [], "analogs": [], "base_rate_summary": {}}, tier_stat
-
-        closes = spy_series.values.astype(np.float64)
-        dates = spy_series.index
-        w = 30
-        n = len(closes)
-
-        def _norm_cum(seg: np.ndarray) -> np.ndarray:
-            rel = (seg / seg[0] - 1.0) * 100.0
-            std = float(np.std(rel)) or 1.0
-            return (rel - np.mean(rel)) / std
-
-        today_seg = closes[-w:]
-        today_norm = _norm_cum(today_seg)
-        today_rel = ((today_seg / today_seg[0]) - 1.0) * 100.0
-
-        max_start = n - w - 65
-        if max_start <= 10:
-            return {"today_path": [], "analogs": [], "base_rate_summary": {}}, tier_stat
-
-        idx_grid = np.arange(max_start)[:, None] + np.arange(w)[None, :]
-        segs = closes[idx_grid]
-        rels = (segs / segs[:, :1] - 1.0) * 100.0
-        stds = np.std(rels, axis=1, keepdims=True)
-        stds[stds < 1e-6] = 1.0
-        norms = (rels - np.mean(rels, axis=1, keepdims=True)) / stds
-        euclid = np.sqrt(np.sum((norms - today_norm[None, :]) ** 2, axis=1))
-
-        order = np.argsort(euclid)
-        candidates: List[int] = []
-        for idx_s in order:
-            idx_i = int(idx_s)
-            if all(abs(idx_i - picked) >= 60 for picked in candidates):
-                candidates.append(idx_i)
-                if len(candidates) >= 45:
-                    break
-
-        scored: List[Tuple[float, int]] = []
-        for idx_i in candidates:
-            d_val = _dtw_distance_banded(today_norm, norms[idx_i], band=5)
-            scored.append((d_val, idx_i))
-        scored.sort(key=lambda x: x[0])
-
-        top3: List[Dict[str, Any]] = []
-        for rank_i, (d_val, start_i) in enumerate(scored[:3], start=1):
-            end_i = start_i + w - 1
-            base_px = closes[end_i]
-            f_2w = round(((closes[end_i + 10] / base_px) - 1.0) * 100.0, 2)
-            f_1m = round(((closes[end_i + 21] / base_px) - 1.0) * 100.0, 2)
-            f_3m = round(((closes[end_i + 63] / base_px) - 1.0) * 100.0, 2)
-            sim_pct = round(max(10.0, min(99.5, 100.0 * math.exp(-d_val / 10.0))), 1)
-            seg_rel = ((closes[start_i : start_i + w] / closes[start_i]) - 1.0) * 100.0
-            top3.append({
-                "rank": rank_i,
-                "label": f"{dates[start_i].strftime('%Y-%m-%d')} to {dates[end_i].strftime('%Y-%m-%d')}",
-                "start_date": dates[start_i].strftime("%Y-%m-%d"),
-                "end_date": dates[end_i].strftime("%Y-%m-%d"),
-                "dtw_distance": round(d_val, 3),
-                "similarity_pct": sim_pct,
-                "fwd_2w_pct": f_2w,
-                "fwd_1m_pct": f_1m,
-                "fwd_3m_pct": f_3m,
-                "path_rel_pct": [round(float(x), 2) for x in seg_rel],
-            })
-
-        base_2w = round(float(np.median([a["fwd_2w_pct"] for a in top3])), 2) if top3 else 0.0
-        base_1m = round(float(np.median([a["fwd_1m_pct"] for a in top3])), 2) if top3 else 0.0
-        base_3m = round(float(np.median([a["fwd_3m_pct"] for a in top3])), 2) if top3 else 0.0
-
-        overlay_chart = []
-        for day_i in range(w):
-            row: Dict[str, Any] = {
-                "day": f"D-{w - 1 - day_i}" if day_i < w - 1 else "Today",
-                "today_pct": round(float(today_rel[day_i]), 2),
-            }
-            for a in top3:
-                row[f"analog_{a['rank']}_pct"] = a["path_rel_pct"][day_i]
-            overlay_chart.append(row)
-
-        return {
-            "window_days": w,
-            "today_start_date": dates[-w].strftime("%Y-%m-%d"),
-            "today_end_date": dates[-1].strftime("%Y-%m-%d"),
-            "overlay_chart": overlay_chart,
-            "analogs": top3,
-            "base_rate_summary": {
-                "median_fwd_2w_pct": base_2w,
-                "median_fwd_1m_pct": base_1m,
-                "median_fwd_3m_pct": base_3m,
-                "bias": "BULLISH_DRIFT" if base_1m > 0.5 else ("BEARISH_RISK" if base_1m < -0.5 else "RANGE_BOUND"),
-            },
-        }, tier_stat
-
-    # ==========================================================================
     # 7. CAPITAL CYCLE 3.0 (SEC EDGAR XBRL + YFINANCE FALLBACK) & CROWDING SCORE
     # ==========================================================================
     @staticmethod
@@ -1820,7 +1648,6 @@ class VPEngine:
         macro_and_liq: Dict[str, Any],
         lppl_alerts: List[Dict[str, Any]],
         breadth_squeeze: Dict[str, Any],
-        dtw_analogs: Dict[str, Any],
         sector_matrix: List[Dict[str, Any]],
         precomputed_gms: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Dict[str, Any], Dict[str, str]]:
@@ -1894,7 +1721,6 @@ class VPEngine:
             else "No index or sector is currently in an extreme parabolic bubble or crash selloff."
         )
         sweet_sectors = [s["sector"] for s in sector_matrix if s.get("sweet_spot")]
-        dtw_b = dtw_analogs.get("base_rate_summary") or {}
 
         guides = {
             "macro_risk": (
@@ -1925,10 +1751,6 @@ class VPEngine:
             "breadth_squeeze": (
                 f"{breadth_squeeze.get('pct_above_50d_sma', 50):.1f}% of leaders above 50D average; VP Thrust {breadth_squeeze.get('vp_thrust_z', 0):+.2f}σ. "
                 "Thrust dropping below -2.0σ or Autocorrelation above 0.45 during selloffs spots panic forced-liquidation buying bottoms."
-            ),
-            "dtw_analogs": (
-                f"Past 30-day market shape matches historical regimes with median {dtw_b.get('median_fwd_1m_pct', 0):+.1f}% (+1M) return. "
-                "High similarity gives statistical odds for the next 2–12 weeks based on how comparable tape resolved."
             ),
             "capital_cycle": (
                 f"{len(sweet_sectors)} sector(s) currently sit in the Capital Scarce + Middle Way zone"
@@ -1991,7 +1813,6 @@ class VPEngine:
         prefetched_db: Dict[str, Dict[str, Any]] = {}
         if not force_slow_refresh:
             prefetched_db = StockCompressedStore.get_macro_liquidity_payloads_batch({
-                _KEY_SPY_ARCHIVE: 10 * 365 * 86400,
                 _KEY_CAPCYCLE: cap_ttl,
                 _KEY_FRED_MONTHLY: 7 * 86400,
                 _KEY_OECD_CLI: 14 * 86400,
@@ -2000,11 +1821,6 @@ class VPEngine:
                 _KEY_EQUITY_SUPPLY: 86400,
                 _KEY_FRED_DAILY: 6 * 3600,
                 _KEY_OHLCV_BATCH: 4 * 3600,
-            })
-        else:
-            # Even during force_slow_refresh, keep immutable 2000-2025 SPY archive from DB
-            prefetched_db = StockCompressedStore.get_macro_liquidity_payloads_batch({
-                _KEY_SPY_ARCHIVE: 10 * 365 * 86400,
             })
 
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -2030,28 +1846,24 @@ class VPEngine:
         )
         macro_risk_score = float(macro_and_liq["macro_risk"]["score"])
 
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             lppl_fut = pool.submit(cls._run_lppl_scanner, closes, macro_risk_score)
             struct_fut = pool.submit(cls._compute_market_structure, closes, volumes, force_slow_refresh, prefetched_db)
-            dtw_fut = pool.submit(cls._compute_dtw_analogs, spy_s, prefetched_db)
             sec_fut = pool.submit(cls._compute_sector_capcycle_and_crowding, closes, volumes, force_slow_refresh, prefetched_db)
 
             lppl_alerts = lppl_fut.result()
             breadth_squeeze = struct_fut.result()
-            dtw_analogs, spy_archive_tier = dtw_fut.result()
             sector_matrix, capcycle_tier = sec_fut.result()
 
         global_context, plain_guides = cls._build_global_context_and_guides(
             macro_and_liq=macro_and_liq,
             lppl_alerts=lppl_alerts,
             breadth_squeeze=breadth_squeeze,
-            dtw_analogs=dtw_analogs,
             sector_matrix=sector_matrix,
             precomputed_gms=precomputed_gms,
         )
 
         db_cache_tiers = {
-            "tier_0_spy_2000_archive": f"{spy_archive_tier} (permanent)",
             "tier_1_edgar_capcycle": f"{capcycle_tier} ({14 if is_active_earnings_season() else 30}d seasonal)",
             "tier_2_oecd_g10_cli": oecd_cli.get("_cache_tier", "db_14d"),
             "tier_2_bis_cb_bcfi": bcfi.get("_cache_tier", "db_7d"),
@@ -2096,7 +1908,6 @@ class VPEngine:
             "liquidity": macro_and_liq["liquidity"],
             "lppl_alerts": lppl_alerts,
             "breadth_squeeze": breadth_squeeze,
-            "dtw_analogs": dtw_analogs,
             "capital_cycle_vs_crowding": sector_matrix,
             "zulauf_cycle_momentum": zulauf_strip,
         })

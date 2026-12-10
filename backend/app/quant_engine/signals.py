@@ -1,4 +1,5 @@
 import logging
+import math
 from datetime import datetime, date, timedelta
 from typing import Dict, Any, List, Optional, Tuple, Union
 import numpy as np
@@ -151,31 +152,39 @@ def compute_vams(
 # ==============================================================================
 
 def compute_hurst_exponent(series: pd.Series, max_lag: int = 20) -> float:
-    """Computes the Hurst Exponent H via rescaled range (R/S) analysis.
-    
-    H > 0.55: Persistent / Trending
-    H < 0.45: Anti-persistent / Mean-reverting
-    0.45 <= H <= 0.55: Random Walk / Brownian Motion
+    """Computes an unbiased persistence indicator in [0.25, 0.75] via log-price Lo-MacKinlay Variance-Ratio VR(q).
+
+    H > 0.55: Persistent / Trending (VR > 1)
+    H < 0.45: Anti-persistent / Mean-reverting (VR < 1)
+    0.45 <= H <= 0.55: Random Walk / Brownian Motion (VR ~ 1)
     """
-    if len(series) < 30:
-        return 0.52
+    vals = series.dropna().values.astype(float)
+    vals = vals[np.isfinite(vals) & (vals > 0)]
+    if len(vals) < 30:
+        return 0.50
 
-    vals = series.values.astype(float)
-    lags = range(4, min(max_lag, len(vals) // 4))
-    tau = []
-    
-    for lag in lags:
-        # Price differences over lag
-        diffs = vals[lag:] - vals[:-lag]
-        tau.append(np.std(diffs))
-        
-    if len(tau) < 3 or np.std(np.log(list(lags))) == 0:
-        return 0.52
+    log_p = np.log(vals)
+    r1 = np.diff(log_p)
+    n = len(r1)
+    mu = float(np.mean(r1))
+    var1 = float(np.var(r1, ddof=1))
+    if var1 <= 1e-12:
+        return 0.50
 
-    # Linear regression on log(tau) vs log(lags)
-    poly = np.polyfit(np.log(list(lags)), np.log(tau), 1)
-    hurst = float(poly[0])
-    return round(float(np.clip(hurst, 0.15, 0.88)), 2)
+    qs = [q for q in (2, 4, 8, 16) if q <= min(max_lag, n // 3)]
+    if not qs:
+        qs = [2]
+
+    h_vals: List[float] = []
+    for q in qs:
+        rq = log_p[q:] - log_p[:-q]
+        m = q * (n - q + 1) * (1.0 - q / float(n))
+        var_q = float(np.sum((rq - q * mu) ** 2)) / m if m > 0 else var1 * q
+        vr_q = max(var_q / var1, 1e-6)
+        h_q = 0.5 + math.log(vr_q) / (2.0 * math.log(q))
+        h_vals.append(h_q)
+
+    return round(float(np.clip(np.mean(h_vals), 0.25, 0.75)), 2)
 
 
 def compute_hedgeye_risk_ranges(

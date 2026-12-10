@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   ResponsiveContainer,
   ComposedChart,
-  LineChart,
   Line,
   Bar,
   ScatterChart,
@@ -26,7 +25,6 @@ import {
   AlertTriangle,
   Activity,
   Layers,
-  GitCompare,
   Compass,
   ShieldAlert,
   Database,
@@ -134,7 +132,6 @@ export default function VPRadarPage() {
   const bcfi = liq?.bcfi || {};
   const lpplAlerts: any[] = data?.lppl_alerts || [];
   const ms = data?.breadth_squeeze || {};
-  const dtw = data?.dtw_analogs || {};
   const sectors: any[] = data?.capital_cycle_vs_crowding || [];
   const globalCtx = data?.global_macro_context || {};
   const zulaufCycleStrip: any[] = data?.zulauf_cycle_momentum?.tickers || [];
@@ -773,88 +770,6 @@ export default function VPRadarPage() {
                   </ComposedChart>
                 </ResponsiveContainer>
               </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* 4. VP ANALOG (DYNAMIC TIME WARPING) */}
-      {data && (
-        <section className="p-5 rounded-2xl bg-[#0c121e] border border-slate-800 shadow-xl space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
-            <div>
-              <h2 className="text-base font-mono font-bold text-slate-100 flex items-center gap-2">
-                <GitCompare className="h-4 w-4 text-indigo-400" />
-                <span>4. VP ANALOG: <MetricTip term="DTW">DYNAMIC TIME WARPING (DTW)</MetricTip> (2000–PRESENT)</span>
-              </h2>
-              <p className="text-xs text-slate-300 font-sans mt-1 flex items-center gap-1.5">
-                <Info className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
-                <span>{guides.dtw_analogs}</span>
-              </p>
-            </div>
-            <span className="text-xs font-mono px-2.5 py-1 rounded bg-indigo-950/70 border border-indigo-700 text-indigo-300 shrink-0">
-              <MetricTip term="BASE RATE RETURN">Median +1M Return</MetricTip>: <strong>{fmtSigned(dtw.base_rate_summary?.median_fwd_1m_pct, 2, "%")}</strong> ({dtw.base_rate_summary?.bias})
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-7 p-3 rounded-xl bg-slate-950/70 border border-slate-800 h-[270px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={dtw.overlay_chart || []}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="day" stroke="#64748b" tick={{ fontSize: 10 }} />
-                  <YAxis stroke="#64748b" tick={{ fontSize: 10 }} tickFormatter={(v) => `${v}%`} width={44} />
-                  <Tooltip contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", fontSize: 11 }} />
-                  <Legend wrapperStyle={{ fontSize: 11 }} />
-                  <ReferenceLine y={0} stroke="#334155" />
-                  <Line type="monotone" dataKey="today_pct" name={`Today (${dtw.today_start_date}..)`} stroke="#22d3ee" dot={false} strokeWidth={3} />
-                  <Line type="monotone" dataKey="analog_1_pct" name="Analog #1" stroke="#10b981" dot={false} strokeDasharray="4 4" strokeWidth={1.8} />
-                  <Line type="monotone" dataKey="analog_2_pct" name="Analog #2" stroke="#f59e0b" dot={false} strokeDasharray="4 4" strokeWidth={1.8} />
-                  <Line type="monotone" dataKey="analog_3_pct" name="Analog #3" stroke="#a855f7" dot={false} strokeDasharray="4 4" strokeWidth={1.8} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-
-            <div className="lg:col-span-5 overflow-x-auto rounded-xl border border-slate-800">
-              <table className="w-full text-left font-mono text-xs">
-                <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
-                  <tr>
-                    <th className="py-2 px-3">Rank / Window</th>
-                    <th className="py-2 px-3">Sim %</th>
-                    <th className="py-2 px-3">+2W</th>
-                    <th className="py-2 px-3">+1M</th>
-                    <th className="py-2 px-3">+3M</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70 bg-slate-950/60">
-                  {(dtw.analogs || []).map((a: any) => (
-                    <tr key={a.rank} className="hover:bg-slate-900/50">
-                      <td className="py-2.5 px-3">
-                        <div className="font-bold text-white">#{a.rank} Analog</div>
-                        <div className="text-[11px] text-slate-400">{a.label}</div>
-                      </td>
-                      <td className="py-2.5 px-3 font-bold text-cyan-300">{a.similarity_pct}%</td>
-                      <td className={`py-2.5 px-3 ${a.fwd_2w_pct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                        {fmtSigned(a.fwd_2w_pct, 1, "%")}
-                      </td>
-                      <td className={`py-2.5 px-3 ${a.fwd_1m_pct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                        {fmtSigned(a.fwd_1m_pct, 1, "%")}
-                      </td>
-                      <td className={`py-2.5 px-3 ${a.fwd_3m_pct >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                        {fmtSigned(a.fwd_3m_pct, 1, "%")}
-                      </td>
-                    </tr>
-                  ))}
-                  {dtw.base_rate_summary && (
-                    <tr className="bg-slate-900/80 font-bold">
-                      <td className="py-2.5 px-3 text-indigo-300" colSpan={2}>Base-Rate Median</td>
-                      <td className="py-2.5 px-3 text-slate-200">{fmtSigned(dtw.base_rate_summary.median_fwd_2w_pct, 1, "%")}</td>
-                      <td className="py-2.5 px-3 text-slate-200">{fmtSigned(dtw.base_rate_summary.median_fwd_1m_pct, 1, "%")}</td>
-                      <td className="py-2.5 px-3 text-slate-200">{fmtSigned(dtw.base_rate_summary.median_fwd_3m_pct, 1, "%")}</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
             </div>
           </div>
         </section>

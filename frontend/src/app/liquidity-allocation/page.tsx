@@ -8,7 +8,6 @@ import {
   TrendingUp,
   TrendingDown,
   Clock,
-  PieChart,
   ShieldCheck,
   Filter,
   BarChart2,
@@ -247,7 +246,7 @@ export default function LiquidityAllocationPage() {
             onClick={() => fetchAllocation(true)}
             disabled={refreshing}
             className="flex items-center gap-1.5 px-3 py-1 bg-cyan-950/80 border border-cyan-800 hover:border-cyan-600 text-cyan-300 rounded text-xs font-mono font-medium transition shadow-sm hover:shadow-cyan-950/50 disabled:opacity-50"
-            title="Force refresh liquidity, Riskfolio optimizer, CFTC COT, and multi-horizon allocation live"
+            title="Force refresh liquidity, CFTC COT, and multi-horizon allocation live"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin text-cyan-400" : ""}`} />
             <span>{refreshing ? "Recalculating..." : "Force Refresh"}</span>
@@ -519,164 +518,6 @@ export default function LiquidityAllocationPage() {
           )}
         </div>
       </div>
-
-      {/* 2.5 RISKFOLIO-LIB DYNAMIC PORTFOLIO OPTIMIZATION (HRP & REGIME CVaR) */}
-      {liveAllocationData?.portfolio_optimizer?.assets?.length > 0 ? (
-        <div className="p-5 rounded-2xl bg-[#0b1320] border border-cyan-800/60 shadow-xl space-y-4 font-mono text-xs">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-cyan-900/40 pb-3">
-            <div>
-              <div className="flex items-center gap-2 text-xs uppercase text-cyan-400 font-bold">
-                <PieChart className="h-4 w-4 text-cyan-400" />
-                <span>Riskfolio-Lib Machine-Learning Asset Optimization</span>
-                {liveAllocationData.portfolio_optimizer.solver_engine && (
-                  <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 text-[10px] font-medium normal-case">
-                    {liveAllocationData.portfolio_optimizer.solver_engine}
-                  </span>
-                )}
-              </div>
-              <h2 className="text-base font-bold text-slate-100 mt-0.5">
-                Dynamic Hierarchical Risk Parity (HRP) &amp; Regime-Conditioned CVaR
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5 max-w-3xl font-sans">
-                Replaces static weights with mathematical <MetricTip term="RISKFOLIO HRP" explanation="Hierarchical Risk Parity (Lopez de Prado): clusters assets into a correlation tree dendrogram, allocating risk inverse to cluster variance to prevent Markowitz matrix instability.">HRP tree clustering</MetricTip> and regime-conditioned <MetricTip term="CVAR" explanation="Conditional Value at Risk (Expected Shortfall beyond 95% quantile): minimizes tail risk during liquidity contractions.">CVaR minimization</MetricTip>.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-3 py-1 rounded bg-cyan-950/80 border border-cyan-700 text-cyan-300 text-xs font-semibold">
-                Objective: {liveAllocationData.portfolio_optimizer.active_model}
-              </span>
-              {liveAllocationData.portfolio_optimizer.risk_free_rate_pct !== undefined && (
-                <span className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 text-xs">
-                  Rf (EFFR): {liveAllocationData.portfolio_optimizer.risk_free_rate_pct}%
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Regime Conditioned Banner */}
-          <div className="p-3 rounded-xl bg-slate-950/80 border border-cyan-900/50 space-y-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-cyan-300 font-bold">
-                <Zap className="h-3.5 w-3.5 text-cyan-400" />
-                <span>{liveAllocationData.portfolio_optimizer.regime_verdict}</span>
-              </div>
-              {liveAllocationData.portfolio_optimizer.portfolio_metrics?.lookback_trading_days && (
-                <span className="text-[11px] text-slate-400">
-                  Trailing {liveAllocationData.portfolio_optimizer.portfolio_metrics.lookback_trading_days}D Real Returns
-                </span>
-              )}
-            </div>
-            <p className="text-slate-300 text-[11px] leading-relaxed font-sans">
-              {liveAllocationData.portfolio_optimizer.regime_explanation}
-            </p>
-          </div>
-
-          {/* Portfolio Metrics Strip */}
-          {liveAllocationData.portfolio_optimizer.portfolio_metrics?.active && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {[
-                { label: "Active Regime Optimal", key: "active", accent: "text-cyan-300 border-cyan-800/60" },
-                { label: "Hierarchical Risk Parity (HRP)", key: "hrp", accent: "text-purple-300 border-purple-800/60" },
-                { label: "Classic 60/40 Benchmark", key: "benchmark_60_40", accent: "text-slate-300 border-slate-800" },
-              ].map((m) => {
-                const st = liveAllocationData.portfolio_optimizer.portfolio_metrics[m.key];
-                if (!st) return null;
-                return (
-                  <div key={m.key} className={`p-2.5 rounded-xl bg-slate-950/70 border ${m.accent} space-y-1`}>
-                    <div className="font-bold text-[11px] uppercase">{m.label}</div>
-                    <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-300 gap-x-2">
-                      <span>Ret: <strong className={st.expected_return_pct >= 0 ? "text-emerald-400" : "text-rose-400"}>{st.expected_return_pct >= 0 ? "+" : ""}{st.expected_return_pct}%</strong></span>
-                      <span>Vol: <strong>{st.annualized_volatility_pct}%</strong></span>
-                      <span>Sharpe: <strong>{st.sharpe_ratio}</strong></span>
-                      <span>95% CVaR: <strong className="text-amber-300">-{st.daily_cvar_95_pct}%</strong></span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Asset Allocations Comparison Table & Progress Bars */}
-          <div className="overflow-x-auto rounded-xl border border-slate-800">
-            <table className="w-full text-left">
-              <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th className="py-2.5 px-3">Asset</th>
-                  <th className="py-2.5 px-3">Role &amp; Asset Class</th>
-                  <th className="py-2.5 px-3 text-cyan-300">Regime Optimal %</th>
-                  <th className="py-2.5 px-3 text-purple-300">HRP %</th>
-                  <th className="py-2.5 px-3 text-emerald-300">Max Sharpe %</th>
-                  <th className="py-2.5 px-3 text-amber-300">Min CVaR %</th>
-                  <th className="py-2.5 px-3 text-slate-400">60/40</th>
-                  <th className="py-2.5 px-3 text-slate-400">Live KISS</th>
-                  <th className="py-2.5 px-3 min-w-[120px]">Active Weight</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 bg-slate-950/60">
-                {liveAllocationData.portfolio_optimizer.assets.map((asset: any) => {
-                  const optWeight = Number(asset.active_weight_pct ?? 0);
-                  const hrpWeight = Number(asset.hrp_weight_pct ?? 0);
-                  const sharpeWeight = Number(asset.max_sharpe_weight_pct ?? 0);
-                  const cvarWeight = Number(asset.min_cvar_weight_pct ?? 0);
-                  const kissWeight = Number(asset.live_kiss_pct ?? asset.static_kiss_pct ?? 0);
-                  return (
-                    <tr key={asset.ticker} className="hover:bg-slate-900/40 transition">
-                      <td className="py-2.5 px-3 font-bold text-white">${asset.ticker}</td>
-                      <td className="py-2.5 px-3 text-slate-300">
-                        <span className="font-semibold text-slate-200">{asset.name}</span>
-                        <span className="text-[10px] text-slate-400 block">
-                          {asset.role} &bull; {asset.annualized_return_pct >= 0 ? "+" : ""}{asset.annualized_return_pct}% ann ({asset.annualized_volatility_pct}% vol)
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span className="px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-800 text-cyan-300 font-bold">
-                          {optWeight.toFixed(1)}%
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span className="px-2 py-0.5 rounded bg-purple-950/80 border border-purple-800 text-purple-300 font-semibold">
-                          {hrpWeight.toFixed(1)}%
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-emerald-300 font-medium">
-                        {sharpeWeight.toFixed(1)}%
-                      </td>
-                      <td className="py-2.5 px-3 text-amber-300 font-medium">
-                        {cvarWeight.toFixed(1)}%
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-400 font-medium">
-                        {Number(asset.benchmark_60_40_pct ?? 0).toFixed(1)}%
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-300 font-medium">
-                        {kissWeight.toFixed(1)}%
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="w-full bg-slate-800 rounded-full h-2.5 overflow-hidden flex">
-                          <div
-                            className="bg-cyan-500 h-2.5 transition-all duration-500"
-                            style={{ width: `${Math.min(100, optWeight)}%` }}
-                            title={`Active Optimal: ${optWeight}%`}
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : !loading ? (
-        <div className="p-5 rounded-2xl bg-[#0b1320] border border-slate-800 flex items-center justify-between font-mono text-xs text-slate-400">
-          <span>Riskfolio-Lib Portfolio Optimizer awaiting calculation. Click Force Refresh to compute HRP &amp; CVaR weights.</span>
-          <button
-            onClick={() => fetchAllocation(true)}
-            className="px-3 py-1 rounded bg-cyan-950 border border-cyan-700 text-cyan-300 hover:border-cyan-500 transition"
-          >
-            Compute Now
-          </button>
-        </div>
-      ) : null}
 
       {/* 2.6 PROMETHEUS SYSTEMATIC MONETIZATION ENGINE */}
       {liveAllocationData?.prometheus_systematic?.core_4_etf_portfolio && (() => {

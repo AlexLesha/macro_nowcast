@@ -1259,60 +1259,11 @@ class OptionsAndVolatilitySurfaceEngine:
                 "sample_n": int(min(b["sample_n"] for b in b_list)),
             }
 
-        # DTW 2W / 1M / 3M Analogs from VPEngine DB cache
-        dtw_br = ((vp_snapshot or {}).get("dtw_analogs") or {}).get("base_rate_summary") or {}
-
-        # 3. Options-Weighted Component Scores (0-100, 50 = neutral)
-        opt_score = 50.0
-        opt_score += 10.0 if net_gex_bn >= 0 else -14.0
-        if mod3.get("signal_status") == "ACTIONABLE_BULLISH":
-            opt_score += 14.0
-        elif mod3.get("signal_status") == "ACTIONABLE_BEARISH":
-            opt_score -= 14.0
-        opt_score += 8.0 if vix_ts < 1.0 else -12.0
-        if mod5.get("signal_status") == "ACTIONABLE_BULLISH":
-            opt_score += 10.0
-        elif mod5.get("signal_status") == "ACTIONABLE_BEARISH":
-            opt_score -= 10.0
-        if float(mod4.get("skew_to_vix_ratio", 7.0)) >= 8.5:
-            opt_score -= 8.0
-        opt_score = round(max(10.0, min(92.0, opt_score)), 1)
-
-        liq_score = 50.0 + max(-22.0, min(22.0, (nl_4w / 150.0) * 15.0)) + (-8.0 if is_wow else 6.0)
-        liq_score = round(max(10.0, min(92.0, 0.55 * liq_score + 0.45 * vc_score)), 1)
-
-        macro_score = 50.0
-        if active_grid in ("GOLDILOCKS", "REFLATION"):
-            macro_score += 12.0
-        elif active_grid in ("DEFLATION", "STAGFLATION", "INFLATION"):
-            macro_score -= 10.0
-        if "QUAD_1" in fwd_quad or "QUAD_2" in fwd_quad:
-            macro_score += 8.0
-        else:
-            macro_score -= 8.0
-        macro_score += (comp_pmi - 50.0) * 2.5
-        macro_score += (labor_lead - 55.0) * 0.35
-        macro_score += max(-8.0, min(8.0, orders_inv * 0.6))
-        if svc_pp >= 60.0:
-            macro_score -= 6.0  # Hawkish Fed constraint
-        macro_score = round(max(10.0, min(92.0, 0.70 * macro_score + 0.30 * vp_risk_score)), 1)
-
-        def _score_to_label(sc: float) -> str:
-            if sc >= 62.0:
-                return "BULLISH_DRIFT"
-            if sc >= 52.0:
-                return "CONSTRUCTIVE_PIN"
-            if sc >= 45.0:
-                return "RANGEBOUND_CHOP"
-            if sc >= 35.0:
-                return "DEFENSIVE_CAUTION"
-            return "BEARISH_TAIL_RISK"
-
         # Skewed 1-Sigma Options Expected Cones for 2W (10D), 4W (21D), 13W (63D)
         iv_map = {
-            "2W": (10, float(mod1.get("atm_iv_9d_pct", mod1["atm_iv_30d_pct"] * 0.96)), dtw_br.get("median_2w_pct")),
-            "4W": (21, float(mod1["atm_iv_30d_pct"]), dtw_br.get("median_1m_pct")),
-            "13W": (63, float(mod1.get("atm_iv_60d_pct", mod1["atm_iv_30d_pct"] * 1.04)), dtw_br.get("median_3m_pct")),
+            "2W": (10, float(mod1.get("atm_iv_9d_pct", mod1["atm_iv_30d_pct"] * 0.96))),
+            "4W": (21, float(mod1["atm_iv_30d_pct"])),
+            "13W": (63, float(mod1.get("atm_iv_60d_pct", mod1["atm_iv_30d_pct"] * 1.04))),
         }
         skew_tilt = max(-0.20, min(0.20, float(mod1.get("skew_25d_pct", 4.0)) * 0.02))
 
@@ -1327,7 +1278,7 @@ class OptionsAndVolatilitySurfaceEngine:
         ]
 
         for h_key, h_title, primary_driver, h_score in specs:
-            tdays, h_iv, dtw_med = iv_map[h_key]
+            tdays, h_iv = iv_map[h_key]
             base_rate = _blend_priors(h_key)
             em_pct = round((h_iv / 100.0) * math.sqrt(tdays / 252.0) * 100.0, 2)
             # Negative skew widens downside tail slightly & caps upside slightly
@@ -1353,8 +1304,7 @@ class OptionsAndVolatilitySurfaceEngine:
                     f"and Post-OpEx liquidity digestion (1σ cone ${dn_px:,.2f}–${up_px:,.2f})."
                 )
                 macro_txt = (
-                    f"Net Liquidity 4W impulse is ${nl_4w:+.1f}B while 15Y conditional 4W median is {base_rate['median_ret_pct']:+.2f}% ({base_rate['win_rate_pct']}% win rate"
-                    f"{f', VP DTW 1M {float(dtw_med):+.2f}%' if dtw_med is not None else ''})."
+                    f"Net Liquidity 4W impulse is ${nl_4w:+.1f}B while 15Y conditional 4W median is {base_rate['median_ret_pct']:+.2f}% ({base_rate['win_rate_pct']}% win rate)."
                 )
                 catalyst = f"Post-OpEx Window of Weakness liquidity test + CBOE SKEW/VIX ({mod4['skew_to_vix_ratio']}x)."
             else:
@@ -1364,8 +1314,7 @@ class OptionsAndVolatilitySurfaceEngine:
                 )
                 macro_txt = (
                     f"Composite 75/25 PMI ({comp_pmi:.1f}), Labor Lead ({labor_lead:.0f}/100), and Net Liquidity (${nl_4w:+.1f}B 4W) steer trend; "
-                    f"15Y 13W conditional median is {base_rate['median_ret_pct']:+.2f}% ({base_rate['win_rate_pct']}% win rate"
-                    f"{f', VP DTW 3M {float(dtw_med):+.2f}%' if dtw_med is not None else ''})."
+                    f"15Y 13W conditional median is {base_rate['median_ret_pct']:+.2f}% ({base_rate['win_rate_pct']}% win rate)."
                 )
                 catalyst = f"Services Prices Paid ({svc_pp:.1f} diff) Fed ceiling & Mfg Orders−Inv ({orders_inv:+.1f}) earnings revision cycle."
 
@@ -1382,7 +1331,6 @@ class OptionsAndVolatilitySurfaceEngine:
                 "downside_1sigma_pct": dn_pct,
                 "upside_1sigma_pct": up_pct,
                 "historical_15y_base_rate": base_rate,
-                "dtw_analog_median_pct": round(float(dtw_med), 2) if dtw_med is not None else None,
                 "asset_outlook_summary": asset_txt,
                 "macro_regime_summary": macro_txt,
                 "key_catalyst_and_risk": catalyst,

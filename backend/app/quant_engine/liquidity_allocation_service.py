@@ -7,7 +7,6 @@ Unifies:
 - Canonical project-global macro regime state (`GlobalMacroStateManager`)
 - US Net Liquidity, Global Liquidity & Sovereign Debt/NIIP Ratios, Bond Stress & Accord 2.0 (`LiquidityEngine`)
 - Hydraulic Plumbing & OpEx 3-Regime Signal Matrix (`MacroPlumbingAndOptionsStateEngine`)
-- Riskfolio-Lib / SciPy Dynamic HRP & Regime-Conditioned CVaR Optimizer (`PortfolioOptimizerEngine`)
 - 42 Macro GRID, KISS & Dr. Mo 70-Factor Matrix (`FortyTwoMacroLiveBuilder`)
 - 15-Country Quad Matrix (`compute_live_15_country_quads`)
 - Forward 4Q Scenarios & Central Bank Balance Telemetry (`ScenariosEngine`)
@@ -30,7 +29,6 @@ try:
     from app.quant_engine.global_macro_state import GlobalMacroStateManager
     from app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
     from app.quant_engine.macro_nowcast import compute_live_15_country_quads
-    from app.quant_engine.portfolio_optimizer import PortfolioOptimizerEngine
     from app.ingestion.cftc_sentiment_client import CftcSentimentClient
 except ImportError:
     from backend.app.db.stock_compressed_store import StockCompressedStore
@@ -39,7 +37,6 @@ except ImportError:
     from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
     from backend.app.quant_engine.forty_two_macro_engine import FortyTwoMacroLiveBuilder
     from backend.app.quant_engine.macro_nowcast import compute_live_15_country_quads
-    from backend.app.quant_engine.portfolio_optimizer import PortfolioOptimizerEngine
     from backend.app.ingestion.cftc_sentiment_client import CftcSentimentClient
 
 logger = logging.getLogger("macropulse.liquidity_allocation_service")
@@ -117,7 +114,6 @@ class LiquidityAllocationService:
         ftm: Dict[str, Any],
         liq: Dict[str, Any],
         countries: List[Dict[str, Any]],
-        portfolio_optimizer: Dict[str, Any],
         cftc_summary: List[Dict[str, Any]],
         scenarios_data: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
@@ -179,9 +175,6 @@ class LiquidityAllocationService:
         gld_w = float(kiss_exp.get("GLDM", 20.0))
         btc_w = float(kiss_exp.get("FBTC", 5.0))
 
-        opt_active = portfolio_optimizer.get("active_weights") or {}
-        opt_hrp = portfolio_optimizer.get("hrp_weights") or {}
-        opt_model = portfolio_optimizer.get("active_model", "MIN_CVAR_TAIL_HEDGE")
         spy_gap = (us_nl.get("cross_asset_spreads") or {}).get("spy", {})
         spy_fair = spy_gap.get("liquidity_implied_fair_value", 590.0)
         spy_gap_pct = float(spy_gap.get("valuation_gap_pct", 0.0))
@@ -203,11 +196,11 @@ class LiquidityAllocationService:
 
         # ---------------- HORIZON 1: NOW (0-6M) ----------------
         if is_deflation:
-            tlt_w = max(12.0, float(opt_active.get("TLT", 25.0)) * 0.6)
+            tlt_w = 18.0 if accord_prob >= 55.0 else 15.0
             eq_lead_w = max(12.0, vt_w * 0.65)
             cash_w = max(25.0, usfr_w * 0.7)
             gold_w = max(14.0, gld_w)
-            cmd_or_btc_w = max(8.0, float(opt_active.get("GLD", 5.0)) + btc_w * 0.5)
+            cmd_or_btc_w = max(8.0, 5.0 + btc_w * 0.5)
             qual_w = max(10.0, 100.0 - (cash_w + tlt_w + eq_lead_w + gold_w + cmd_or_btc_w))
             now_allocs = _normalize_allocation_weights([
                 {
@@ -219,8 +212,8 @@ class LiquidityAllocationService:
                 {
                     "_w": tlt_w,
                     "asset": "Sovereign Duration & Intermediate Treasuries ($TLT / $IEF)",
-                    "stance": "OVERWEIGHT HEDGE" if opt_active.get("TLT", 0) >= 20 else "SELECTIVE LONG",
-                    "rationale": f"Optimizer ({opt_model}) assigns {opt_active.get('TLT', 0):.1f}% to $TLT for {regime_label} tail-risk convexity (10Y Real TIPS: {bond.get('real_10y_tips_yield_pct', 2.0):.2f}%).",
+                    "stance": "OVERWEIGHT HEDGE" if accord_prob >= 55.0 else "SELECTIVE LONG",
+                    "rationale": f"Allocates {tlt_w:.0f}% to $TLT for {regime_label} tail-risk convexity (10Y Real TIPS: {bond.get('real_10y_tips_yield_pct', 2.0):.2f}%, Accord 2.0: {accord_prob:.1f}%).",
                 },
                 {
                     "_w": eq_lead_w,
@@ -256,10 +249,10 @@ class LiquidityAllocationService:
                     "rationale": f"10Y Breakeven at {bond.get('breakeven_10y_inflation_pct', 2.2):.2f}% & Debt/Liquidity {debt_liq:.1f}% drive hard-asset bid.",
                 },
                 {
-                    "_w": max(18.0, float(opt_active.get("USO", 12.0)) + 6.0),
+                    "_w": 18.0,
                     "asset": f"Commodities & Inflation Beta ({', '.join(s.split(' ')[0] for s in (long_commodities[:3] or long_sectors[:2] or ['$XLE', '$DBC']))})",
                     "stance": "OVERWEIGHT",
-                    "rationale": f"Upstream inflation acceleration (US ΔI={i_bps:+d}bps); optimizer {opt_model} holds {opt_active.get('USO', 0):.1f}% $USO.",
+                    "rationale": f"Upstream inflation acceleration (US ΔI={i_bps:+d}bps) supports positive-VAMS commodity & energy beta.",
                 },
                 {
                     "_w": max(15.0, vt_w),
@@ -275,12 +268,13 @@ class LiquidityAllocationService:
                 },
             ])
         else:  # GOLDILOCKS or REFLATION
+            eq_w = max(35.0, vt_w)
             now_allocs = _normalize_allocation_weights([
                 {
-                    "_w": max(30.0, float(opt_active.get("SPY", 40.0))),
+                    "_w": eq_w,
                     "asset": f"Pro-Risk VAMS Leaders ({', '.join(s.split(' ')[0] for s in (long_sectors[:3] or ['$SPY', '$XLK', '$XLI']))})",
                     "stance": "MAX OVERWEIGHT",
-                    "rationale": f"{regime_label} ({active_quad}) + Throttle {throttle_pct:.0f}%; Optimizer ({opt_model}) targets {opt_active.get('SPY', 40):.1f}% $SPY.",
+                    "rationale": f"{regime_label} ({active_quad}) + Throttle {throttle_pct:.0f}%; live KISS targets {vt_w:.0f}% broad equities led by positive-VAMS cyclicals.",
                 },
                 {
                     "_w": max(15.0, gld_w),
@@ -289,7 +283,7 @@ class LiquidityAllocationService:
                     "rationale": f"KISS holds {gld_w:.0f}% $GLDM supported by Global Liquidity (${glob.get('global_liquidity_usd_tn', 120):.1f}T).",
                 },
                 {
-                    "_w": max(10.0, float(opt_active.get("USO", 10.0)) + btc_w),
+                    "_w": max(10.0, 10.0 + btc_w),
                     "asset": "Reflationary Commodities & Shadow Liquidity ($USO / $IBIT)",
                     "stance": "TACTICAL LONG",
                     "rationale": f"High-beta Net Liquidity transmission (IBIT Liquidity Beta: {((us_nl.get('cross_asset_spreads') or {}).get('ibit_bitcoin') or {}).get('liquidity_beta', 3.5)}x).",
@@ -310,19 +304,19 @@ class LiquidityAllocationService:
         fv_2y = (bond.get("fair_value_model") or {}).get("fair_value_2y_pct", 3.8)
         inter_allocs = _normalize_allocation_weights([
             {
-                "_w": max(20.0, float(opt_hrp.get("SPY", 25.0))),
-                "asset": f"HRP Core Equity Cluster ($SPY / {', '.join(s.split(' ')[0] for s in (long_factors[:2] or ['$QUAL', '$FCTE']))})",
-                "stance": "CORE RISK-PARITY",
-                "rationale": f"Lopez de Prado HRP assigns {opt_hrp.get('SPY', 25):.1f}% to $SPY looking toward {fwd_quad}.",
+                "_w": max(20.0, vt_w),
+                "asset": f"Core Quality & Factor Leaders ($SPY / {', '.join(s.split(' ')[0] for s in (long_factors[:2] or ['$QUAL', '$FCTE']))})",
+                "stance": "CORE QUALITY",
+                "rationale": f"Anchors {max(20.0, vt_w):.0f}% in VAMS-positive equity leaders bridging toward {fwd_quad}.",
             },
             {
-                "_w": max(20.0, float(opt_hrp.get("TLT", 30.0)) * 0.75),
-                "asset": "HRP Duration & Policy Pivot Bridge ($TLT / $IEF)",
+                "_w": 22.0 if accord_prob >= 55.0 else 18.0,
+                "asset": "Duration & Policy Pivot Bridge ($TLT / $IEF)",
                 "stance": "OVERWEIGHT IF ACCORD > 55%" if accord_prob >= 55.0 else "BENCHMARK DURATION",
                 "rationale": f"Accord 2.0 gauge at {accord_prob:.1f}% (Real-rate share {bond.get('real_rate_share_of_yield_change_pct', 70):.0f}%); 2Y actual {bond.get('two_year_yield_pct', 4.5):.2f}% vs FV {fv_2y}%.",
             },
             {
-                "_w": max(15.0, float(opt_hrp.get("GLD", 15.0)) + 8.0),
+                "_w": max(15.0, gld_w),
                 "asset": "Sovereign Reserve & Gold Hedges ($GLDM / $WPM)",
                 "stance": "CORE HOLD",
                 "rationale": f"Central Bank Net Balance: {cb_net_label} | {cftc_note}",
@@ -380,14 +374,14 @@ class LiquidityAllocationService:
                 "title": f"NOW (0–6 Months) — {regime_label} & {active_quad} Tactical Positioning",
                 "regime_thesis": (
                     f"Unified Macro State: {regime_label} ({active_quad}, Throttle {throttle_pct:.0f}%) | "
-                    f"Optimizer: {opt_model} | US Net Liquidity: ${gms_liq.get('net_liquidity_usd_bn', 0):,.1f}B "
+                    f"US Net Liquidity: ${gms_liq.get('net_liquidity_usd_bn', 0):,.1f}B "
                     f"({gms_liq.get('monthly_roc_bn', 0):+.1f}B 4W) | 10Y Real TIPS: {bond.get('real_10y_tips_yield_pct', 2.0):.2f}%."
                 ),
                 "countries_long": q12_countries[:6] or ["None in Quad 1/2 (Global Slowdown)"],
                 "countries_avoid": q34_countries[:6] or [],
                 "sectors_long": long_sectors[:6] or ["None (Defensive Cash Preferred)"],
                 "sectors_avoid": avoid_sectors[:5] or [],
-                "factors_and_sleeves": (long_factors[:5] or avoid_factors[:2]) + [f"$USFR ({usfr_w:.0f}% KISS Cash)", f"Opt: {opt_model}"],
+                "factors_and_sleeves": (long_factors[:5] or avoid_factors[:2]) + [f"$USFR ({usfr_w:.0f}% KISS Cash)", f"Accord {accord_prob:.0f}%"],
                 "allocations": now_allocs,
             },
             "intermediate_6_12m": {
@@ -400,7 +394,7 @@ class LiquidityAllocationService:
                 "countries_avoid": (q34_countries[:4] or ["$EWG (Germany)"]),
                 "sectors_long": (long_sectors[:4] or ["$XLV (Health Care)", "$XLP (Consumer Staples)", "$XLU (Utilities)"]),
                 "sectors_avoid": (avoid_sectors[:4] or []),
-                "factors_and_sleeves": (long_factors[:4] or ["$QUAL (Quality)"]) + ["HRP Risk-Budget Bridge", f"$TLT ({opt_hrp.get('TLT', 30):.0f}% HRP)"],
+                "factors_and_sleeves": (long_factors[:4] or ["$QUAL (Quality)"]) + [f"Accord 2.0 ({accord_prob:.0f}%)", f"10Y TIPS {bond.get('real_10y_tips_yield_pct', 2.0):.2f}%"],
                 "allocations": inter_allocs,
             },
             "long_view_12_36m": {
@@ -426,18 +420,17 @@ class LiquidityAllocationService:
         precomputed_ftm: Optional[Dict[str, Any]] = None,
         precomputed_gms: Optional[Dict[str, Any]] = None,
         precomputed_plumbing: Optional[Dict[str, Any]] = None,
-        precomputed_opt: Optional[Dict[str, Any]] = None,
         precomputed_cftc: Optional[List[Dict[str, Any]]] = None,
         precomputed_scenarios: Optional[Dict[str, Any]] = None,
         precomputed_prometheus: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Builds (or serves cached) complete `/liquidity-allocation` payload combining:
-        GlobalMacroStateManager + LiquidityEngine + MacroPlumbing + PortfolioOptimizer +
+        GlobalMacroStateManager + LiquidityEngine + MacroPlumbing +
         PrometheusSystematicEngine + 42Macro + CFTC + Scenarios.
         """
         now = time.time()
-        all_precomputed = all(x is not None for x in (precomputed_liq, precomputed_ftm, precomputed_gms, precomputed_plumbing, precomputed_opt))
+        all_precomputed = all(x is not None for x in (precomputed_liq, precomputed_ftm, precomputed_gms, precomputed_plumbing))
         if not force_refresh and not all_precomputed:
             with _MEM_LOCK:
                 if _MEM_CACHE["payload"] and (now - _MEM_CACHE["timestamp"]) < _MEM_CACHE["ttl_sec"]:
@@ -446,7 +439,7 @@ class LiquidityAllocationService:
                     return _sanitize_floats(cached_m)
             try:
                 db_cached = StockCompressedStore.get_macro_liquidity_payload(_ALLOC_CACHE_KEY, max_age_seconds=900)
-                if db_cached and (db_cached.get("portfolio_optimizer") or {}).get("assets") and db_cached.get("prometheus_systematic"):
+                if db_cached and db_cached.get("liquidity") and db_cached.get("prometheus_systematic"):
                     with _MEM_LOCK:
                         _MEM_CACHE["payload"] = db_cached
                         _MEM_CACHE["timestamp"] = now
@@ -490,18 +483,7 @@ class LiquidityAllocationService:
         kiss_portfolio = (ftm.get("kiss_and_drmo") or {}).get("kiss_portfolio", {})
         kiss_exp = kiss_portfolio.get("actual_exposures_pct", {})
 
-        # Stage B: Concurrent Plumbing & Riskfolio-Lib Portfolio Optimization reusing GMS/Liquidity/Bond state
-        def _run_optimizer():
-            try:
-                return PortfolioOptimizerEngine.optimize_portfolio(
-                    force_refresh=force_refresh,
-                    macro_state=gms,
-                    kiss_weights_live=kiss_exp,
-                )
-            except Exception as e:
-                logger.warning(f"[LiquidityAllocationService] Portfolio optimizer notice: {e}")
-                return {}
-
+        # Stage B: Concurrent Plumbing & Prometheus Systematic Matrix reusing GMS/Liquidity/Bond state
         def _run_prometheus():
             try:
                 try:
@@ -513,7 +495,7 @@ class LiquidityAllocationService:
                 logger.warning(f"[LiquidityAllocationService] Prometheus engine notice: {e}")
                 return {}
 
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             plumb_fut = (
                 None
                 if precomputed_plumbing is not None
@@ -524,11 +506,9 @@ class LiquidityAllocationService:
                     bond,
                 )
             )
-            opt_fut = None if precomputed_opt is not None else pool.submit(_run_optimizer)
             prom_fut = None if precomputed_prometheus is not None else pool.submit(_run_prometheus)
 
             plumbing_state = precomputed_plumbing if precomputed_plumbing is not None else plumb_fut.result()
-            portfolio_optimizer = precomputed_opt if precomputed_opt is not None else opt_fut.result()
             prometheus_systematic = precomputed_prometheus if precomputed_prometheus is not None else prom_fut.result()
 
         # Ensure LiquidityEngineCard receives complete synchronized plumbing + alias keys
@@ -584,7 +564,6 @@ class LiquidityAllocationService:
             ftm=ftm,
             liq=liq,
             countries=countries,
-            portfolio_optimizer=portfolio_optimizer,
             cftc_summary=cftc_summary,
             scenarios_data=scenarios_data,
         )
@@ -595,7 +574,6 @@ class LiquidityAllocationService:
             "macro_regime": macro_regime_summary,
             "global_macro_state": gms,
             "macro_plumbing_state": plumbing_state,
-            "portfolio_optimizer": portfolio_optimizer,
             "prometheus_systematic": prometheus_systematic,
             "cftc_positioning": cftc_summary,
             "kiss_portfolio": kiss_portfolio,

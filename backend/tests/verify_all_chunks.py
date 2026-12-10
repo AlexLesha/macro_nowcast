@@ -21,7 +21,6 @@ from app.quant_engine.macro_nowcast import (
     compute_inflation_nowcast,
     evaluate_hedgeye_quad,
     compute_42macro_grid_regime,
-    compute_prometheus_analog,
 )
 from app.quant_engine.liquidity_engine import (
     compute_us_net_liquidity,
@@ -69,7 +68,7 @@ class TestAllSevenChunks(unittest.TestCase):
         self.assertGreaterEqual(snapshot_count, 0)
 
     def test_chunk_2_macro_nowcasting(self):
-        """Chunk 2: Growth/Inflation nowcasting, Quads, GRID, Analog."""
+        """Chunk 2: Growth/Inflation nowcasting, Quads, GRID."""
         # Growth & Inflation
         g_nowcast = compute_growth_nowcast()
         self.assertIn("gdp_nowcast_qoq_saar", g_nowcast)
@@ -87,11 +86,6 @@ class TestAllSevenChunks(unittest.TestCase):
         grid_res = compute_42macro_grid_regime(growth_rate=0.024, inflation_rate=0.028)
         self.assertIn("regime", grid_res)
         self.assertIn("scores", grid_res)
-
-        # Prometheus 1965 Analog
-        analog_res = compute_prometheus_analog()
-        self.assertIn("top_historical_analogs", analog_res)
-        self.assertGreaterEqual(len(analog_res["top_historical_analogs"]), 1)
 
     def test_chunk_3_liquidity_and_allocation(self):
         """Chunk 3: US Net Liquidity, Accord 2.0, KISS 60/30/10, RAA, KSPY."""

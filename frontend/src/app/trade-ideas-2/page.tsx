@@ -234,7 +234,7 @@ function TradeIdeas2Content() {
         ? "border-emerald-500/35 hover:border-emerald-400/70"
         : "border-blue-500/30 hover:border-blue-400/60";
 
-    const tags: string[] = idea.metric_tags || ["RVOL", "ML4T"];
+    const tags: string[] = idea.metric_tags || ["RVOL"];
 
     return (
       <div
@@ -318,20 +318,13 @@ function TradeIdeas2Content() {
             </div>
           )}
 
-          {/* ML4T Triple-Barrier Badge */}
-          {idea.meta_labeling && (
+          {/* ATR Risk Levels */}
+          {idea.risk_levels && (
             <div className="flex flex-wrap items-center justify-between gap-1 p-2 rounded bg-black/50 border border-slate-800 text-[11px] font-mono">
-              <div className="flex items-center gap-1.5">
-                <span className={`px-1.5 py-0.2 rounded border font-bold text-[10px] ${idea.meta_badge || "text-emerald-300 bg-emerald-950 border-emerald-700"}`}>
-                  <MetricTip term="ML4T">ML4T</MetricTip>: {idea.probability_pct} PoP
-                </span>
-                <span className="text-slate-300 font-semibold text-[10px]">{idea.meta_verdict}</span>
-              </div>
-              {idea.triple_barrier && (
-                <span className="text-[10px] text-slate-400">
-                  Tgt: ${idea.triple_barrier.upper_profit_target} | Stop: ${idea.triple_barrier.lower_stop_loss}
-                </span>
-              )}
+              <span className="text-slate-300 font-semibold text-[10px]">ATR Risk Levels</span>
+              <span className="text-[10px] text-slate-400">
+                Tgt: ${idea.risk_levels.profit_target} | Stop: ${idea.risk_levels.stop_loss}
+              </span>
             </div>
           )}
 

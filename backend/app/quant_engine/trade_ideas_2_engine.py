@@ -18,8 +18,7 @@ Long-Horizon (6-12+ Months):
 Centralization & Historical Policy Compliance:
 - Hydrates macro context from `GlobalMacroStateManager`.
 - Reuses `SingleStockXRayEngine.fetch_sec_edgar_12q_financials`, `VPEngine.fit_lppl_window`,
-  `VPEngine.get_oecd_g10_cli`, `MetaLabelingEngine.evaluate_trade_idea`,
-  `iv_greeks_solver`, and `BenchmarkETFCacheManager`.
+  `VPEngine.get_oecd_g10_cli`, `iv_greeks_solver`, and `BenchmarkETFCacheManager`.
 - Uses append-only incremental OHLCV caching (`ti2_ohlcv_cache_v1`) and persists
   master output under `trade_ideas_2_master_v1` via ZLIB `StockCompressedStore`.
 """
@@ -51,7 +50,6 @@ try:
     from app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
     from app.quant_engine.global_macro_state import GlobalMacroStateManager
     from app.quant_engine.iv_greeks_solver import compute_bs_greeks_multi_t
-    from app.quant_engine.meta_labeling import MetaLabelingEngine
     from app.quant_engine.stock_analyzer import SingleStockXRayEngine
     from app.quant_engine.universe_provider import (
         COMMODITIES_FX_26_UNIVERSE,
@@ -74,7 +72,6 @@ except ImportError:
     from backend.app.quant_engine.benchmark_etf_cache import BenchmarkETFCacheManager
     from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
     from backend.app.quant_engine.iv_greeks_solver import compute_bs_greeks_multi_t
-    from backend.app.quant_engine.meta_labeling import MetaLabelingEngine
     from backend.app.quant_engine.stock_analyzer import SingleStockXRayEngine
     from backend.app.quant_engine.universe_provider import (
         COMMODITIES_FX_26_UNIVERSE,
@@ -662,28 +659,12 @@ def _build_scorecard(
         avg_50 = max(1.0, float(vs.tail(50).mean()))
         rvol_5d = round(avg_5 / avg_50, 2)
 
-    # VAMS / IBS proxy for ML4T Meta-Labeling
-    sma_50 = float(s.tail(50).mean()) if len(s) >= 20 else spot
-    vams_proxy = float(np.clip(((spot / max(1e-6, sma_50)) - 1.0) / max(0.02, vol_21 * math.sqrt(21.0)), -2.0, 2.0))
     if is_short:
-        vams_proxy = -vams_proxy
-    ibs_proxy = float(np.clip((spot - lo) / max(1e-6, hi - lo), 0.05, 0.95))
-
-    meta = MetaLabelingEngine.evaluate_trade_idea(
-        spot_price=spot,
-        vams_score=vams_proxy,
-        ibs=ibs_proxy,
-        rvol_20d=rvol_5d,
-        residual_z_60d=-0.8 if not is_short else 1.8,
-        macro_regime_throttle=macro_throttle,
-        rsi_14d=rsi_14d,
-        atr_14=atr_14,
-    )
-    if is_short and meta.get("triple_barrier"):
-        # Invert Triple-Barrier targets cleanly for short ideas
-        tb = meta["triple_barrier"]
-        tb["upper_profit_target"] = round(max(0.01, spot - (1.5 * atr_14)), 2)
-        tb["lower_stop_loss"] = round(spot + (1.0 * atr_14), 2)
+        profit_target = round(max(0.01, spot - (1.5 * atr_14)), 2)
+        stop_loss = round(spot + (1.0 * atr_14), 2)
+    else:
+        profit_target = round(spot + (1.5 * atr_14), 2)
+        stop_loss = round(max(0.01, spot - (1.0 * atr_14)), 2)
 
     final_score = int(round(max(20.0, min(98.0, raw_score + macro_boost))))
     tier = "Tier 1" if final_score >= 70 else "Tier 2"
@@ -711,19 +692,14 @@ def _build_scorecard(
         "relative_vs_spy_percentile": rel_pct,
         "prob_low": prob_low,
         "prob_high": prob_high,
-        "meta_labeling": True,
-        "probability_pct": meta["probability_pct"],
-        "probability_of_success": meta["probability_of_success"],
-        "meta_verdict": meta["meta_verdict"],
-        "meta_badge": meta["verdict_badge"],
-        "triple_barrier": meta["triple_barrier"],
+        "risk_levels": {"profit_target": profit_target, "stop_loss": stop_loss},
         "plain_english_summary": plain_english_summary,
         "why_this_trade": plain_english_summary,
         "actionable_direction": actionable_direction,
         "invalidation_stop": invalidation_stop,
         "flashing_alarm": flashing_alarm,
         "options_confirmation": options_info or {"optionable": False, "source": "Equity-Only"},
-        "metric_tags": metric_tags or ["RVOL", "ML4T"],
+        "metric_tags": metric_tags or ["RVOL"],
         "is_short": is_short,
     }
     if extra_fields:
@@ -1285,7 +1261,7 @@ class TradeIdeas2Engine:
                         invalidation_stop=f"Close below 20d higher low ${low_20:.2f}",
                         vol_s=v_s,
                         options_info=opt_info,
-                        metric_tags=["DONCHIAN", "RVOL", "VCP", "ML4T", "OPEX"],
+                        metric_tags=["DONCHIAN", "RVOL", "VCP", "OPEX"],
                     )
                 )
             out.sort(key=lambda x: x["outlier_score"], reverse=True)
@@ -1334,7 +1310,7 @@ class TradeIdeas2Engine:
                         actionable_direction=("Defined-risk Put Spread / Trim Crowded Long" if is_sh else f"Long / Call Spread on 4W COT Unwind (Skew {opt_info.get('skew_25d', 0.0):+.1f})"),
                         invalidation_stop=f"Close beyond ${round(float(s.tail(20).max() if is_sh else s.tail(20).min()), 2)} 20d pivot",
                         options_info=opt_info,
-                        metric_tags=["COT", "OPEX", "VGEX", "ML4T"],
+                        metric_tags=["COT", "OPEX", "VGEX"],
                         is_short=is_sh,
                     )
                 )
@@ -1399,7 +1375,7 @@ class TradeIdeas2Engine:
                         actionable_direction=f"Defined-Risk Put Spread: Buy ${put_long}P / Sell ${put_short}P (LPPL tc~{lppl.get('tc_days_ahead', 15)}d)",
                         invalidation_stop=f"LPPL Invalidation: Daily close above ${stop_hi:.2f}",
                         options_info=opt_info,
-                        metric_tags=["LPPL", "VGEX", "ML4T", "OPEX"],
+                        metric_tags=["LPPL", "VGEX", "OPEX"],
                         is_short=True,
                     )
                 )
@@ -1620,7 +1596,7 @@ class TradeIdeas2Engine:
                             actionable_direction=actionable_dir,
                             invalidation_stop=f"Close below 60d base support ${round(low_60, 2)}",
                             vol_s=v_s,
-                            metric_tags=["BEA I-O", "ASC 280", "MARGIN TRANSFER", "ML4T"],
+                            metric_tags=["BEA I-O", "ASC 280", "MARGIN TRANSFER"],
                             extra_fields={
                                 "bottleneck_cluster": cid,
                                 "cluster_title": enr["title"],
@@ -1733,7 +1709,7 @@ class TradeIdeas2Engine:
                         ),
                         invalidation_stop=f"Close {'above' if is_sh else 'below'} 1.5x ATR stop ${stop_px:.2f} or Model R² < 0.45",
                         vol_s=v_s,
-                        metric_tags=["FAIR_VALUE_GAP", "PCA", "R_SQUARED", "ML4T"],
+                        metric_tags=["FAIR_VALUE_GAP", "PCA", "R_SQUARED"],
                         is_short=is_sh,
                         extra_fields={
                             "fair_value_price": fv_px,
@@ -1745,26 +1721,11 @@ class TradeIdeas2Engine:
                             "top_drivers": row.get("top_drivers") or [],
                         },
                     )
-                    # Anchor ML4T target cleanly to Cross-Asset Fair Value & 1.5x ATR stop
-                    if isinstance(card.get("triple_barrier"), dict):
-                        card["triple_barrier"]["upper_profit_target"] = round(fv_px, 2)
-                        card["triple_barrier"]["lower_stop_loss"] = stop_px
+                    # Anchor target cleanly to Cross-Asset Fair Value & 1.5x ATR stop
+                    card["risk_levels"] = {"profit_target": round(fv_px, 2), "stop_loss": stop_px}
                 else:
                     est_atr = max(0.5, actual_px * 0.022)
                     stop_px = round(actual_px + 1.5 * est_atr if is_sh else max(0.01, actual_px - 1.5 * est_atr), 2)
-                    ml = MetaLabelingEngine.evaluate_trade_idea(
-                        spot_price=max(1.0, actual_px),
-                        vams_score=-0.6 if is_sh else 0.6,
-                        ibs=0.82 if is_sh else 0.18,
-                        rvol_20d=1.25,
-                        residual_z_60d=-abs(gap_z),
-                        macro_regime_throttle=macro_throttle,
-                        rsi_14d=68.0 if is_sh else 34.0,
-                        atr_14=est_atr,
-                    )
-                    ml_tb = ml["triple_barrier"]
-                    ml_tb["upper_profit_target"] = round(fv_px, 2)
-                    ml_tb["lower_stop_loss"] = stop_px
                     card = {
                         "ticker": f"${tk}",
                         "raw_ticker": tk,
@@ -1785,13 +1746,8 @@ class TradeIdeas2Engine:
                         "cftc_valve": cftc_v,
                         "options_valve": opt_v,
                         "top_drivers": row.get("top_drivers") or [],
-                        "meta_labeling": True,
-                        "probability_of_success": ml["probability_of_success"],
-                        "probability_pct": ml["probability_pct"],
-                        "meta_verdict": ml["meta_verdict"],
-                        "meta_badge": ml["verdict_badge"],
-                        "triple_barrier": ml_tb,
-                        "metric_tags": ["FAIR_VALUE_GAP", "PCA", "R_SQUARED", "ML4T"],
+                        "risk_levels": {"profit_target": round(fv_px, 2), "stop_loss": stop_px},
+                        "metric_tags": ["FAIR_VALUE_GAP", "PCA", "R_SQUARED"],
                         "plain_english_summary": (
                             f"${tk} trades {gap_z:+.2f}σ ({gap_pct:+.1f}%) vs cross-asset Fair Value ${fv_px:.2f} (R²={r_sq:.2f}), driven by {drivers}."
                         ),
@@ -1862,7 +1818,7 @@ class TradeIdeas2Engine:
                         invalidation_stop=f"Close below 60d higher-low base ${low_60:.2f}",
                         vol_s=v_s,
                         options_info=opt_info,
-                        metric_tags=["FORM 4 P", "VCP", "RVOL", "ML4T"],
+                        metric_tags=["FORM 4 P", "VCP", "RVOL"],
                     )
                 )
             out.sort(key=lambda x: x["outlier_score"], reverse=True)
@@ -1952,7 +1908,7 @@ class TradeIdeas2Engine:
                         invalidation_stop=f"Close below 20d higher low ${low_20:.2f}",
                         vol_s=v_s,
                         options_info=opt_info,
-                        metric_tags=["OECD CLI", "DONCHIAN", "RVOL", "ML4T"],
+                        metric_tags=["OECD CLI", "DONCHIAN", "RVOL"],
                     )
                 )
             out.sort(key=lambda x: x["outlier_score"], reverse=True)
@@ -2008,7 +1964,6 @@ class TradeIdeas2Engine:
                         ),
                         "actionable_direction": "Track when-issued / Day-1 trading; wait for forced-selling volume decay & Anchored VWAP reclaim",
                         "invalidation_stop": "Cancel watch if separation is withdrawn or Net Debt/EBITDA exceeds 3.5x",
-                        "meta_labeling": False,
                         "is_short": False,
                     })
                     continue
@@ -2073,7 +2028,7 @@ class TradeIdeas2Engine:
                         invalidation_stop=f"Close below spin-off base low ${round(float(s.tail(25).min()), 2)}",
                         vol_s=v_s,
                         flashing_alarm=alarm,
-                        metric_tags=["VWAP", "FORM 4 P", "13D/13G", "ML4T"],
+                        metric_tags=["VWAP", "FORM 4 P", "13D/13G"],
                         extra_fields={
                             "spinoff_stage": stage,
                             "float_turnover_pct": float_turnover_pct,
@@ -2138,7 +2093,7 @@ class TradeIdeas2Engine:
                         actionable_direction=f"Core Long / Call Spread above 50d EMA ${ema50:.2f}",
                         invalidation_stop=f"Close below multi-month base floor ${round(float(base_90.min()), 2)}",
                         vol_s=v_s,
-                        metric_tags=["COT", "DONCHIAN", "ML4T"],
+                        metric_tags=["COT", "DONCHIAN"],
                     )
                 )
             out.sort(key=lambda x: x["outlier_score"], reverse=True)

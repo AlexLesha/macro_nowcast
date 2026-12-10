@@ -1683,7 +1683,7 @@ class CrossAssetAlphaEngine:
                     "correlated_confirmation": "Verify CFTC 4W Unwind Velocity (`FUEL_ALIGNED`) & Post-OPEX Unpinning before sizing full Tier-1 risk.",
                     "causation_channel": "Cross-asset factor repricing creates temporary relative-value dislocations held open by dealer gamma pins until OPEX or COT capitulation.",
                     "actionable_setup": (
-                        f"Open /trade-ideas-2 (`S5 • Cross-Asset Gap`) for ML4T Triple-Barrier entry/stop on ${top_a['ticker']}."
+                        f"Open /trade-ideas-2 (`S5 • Cross-Asset Gap`) for ATR risk-level entry/stop on ${top_a['ticker']}."
                         if actionable else "Respect market equilibrium; monitor `WATCH_TRANSITION` names approaching R² >= 0.55."
                     ),
                 },

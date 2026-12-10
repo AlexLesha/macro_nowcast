@@ -414,28 +414,13 @@ class RefreshPipelineOrchestrator:
                 logger.warning(f"[Pipeline] GlobalMacroStateManager sync notice: {gms_err}")
 
             try:
-                from app.quant_engine.portfolio_optimizer import PortfolioOptimizerEngine
                 from app.quant_engine.liquidity_allocation_service import LiquidityAllocationService
                 from app.quant_engine.vp_engine import VPEngine
-                kiss_exp = (live_42.get("kiss_and_drmo") or {}).get("kiss_portfolio", {}).get("actual_exposures_pct")
 
-                with ThreadPoolExecutor(max_workers=2) as g3_pool:
-                    opt_fut_g3 = g3_pool.submit(
-                        PortfolioOptimizerEngine.optimize_portfolio,
-                        True,
-                        gms,
-                        kiss_exp,
-                    )
-                    vp_fut_g3 = g3_pool.submit(
-                        VPEngine.compute_full_vp_payload,
-                        False,
-                        gms,
-                    )
-                    opt_res = opt_fut_g3.result()
-                    try:
-                        vp_fut_g3.result()
-                    except Exception as vp_err:
-                        logger.warning(f"[Pipeline] VPRadar refresh notice: {vp_err}")
+                try:
+                    VPEngine.compute_full_vp_payload(False, gms)
+                except Exception as vp_err:
+                    logger.warning(f"[Pipeline] VPRadar refresh notice: {vp_err}")
 
                 LiquidityAllocationService.build_full_allocation_payload(
                     force_refresh=True,
@@ -443,7 +428,6 @@ class RefreshPipelineOrchestrator:
                     precomputed_ftm=live_42,
                     precomputed_gms=gms,
                     precomputed_plumbing=plumbing_state or None,
-                    precomputed_opt=opt_res,
                     precomputed_cftc=cftc_summary,
                     precomputed_scenarios=scenarios_data,
                     precomputed_prometheus=prom_res,

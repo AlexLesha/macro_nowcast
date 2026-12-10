@@ -563,7 +563,7 @@ export default function OptionsLabPage() {
                   &rarr; Liquidity Allocation
                 </Link>
                 <Link href="/trade-ideas" className="text-cyan-400 hover:text-cyan-300 transition">
-                  &rarr; Trade Ideas (Stat-Arb)
+                  &rarr; Trade Ideas
                 </Link>
                 <Link href="/scenarios" className="text-cyan-400 hover:text-cyan-300 transition">
                   &rarr; Forward Scenarios

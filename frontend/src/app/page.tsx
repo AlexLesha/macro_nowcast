@@ -271,7 +271,7 @@ export default function UnifiedNowcastDashboard() {
         <div className="absolute top-0 right-0 -mr-24 -mt-24 w-96 h-96 rounded-full bg-cyan-600/10 blur-3xl pointer-events-none" />
         <div className="absolute bottom-0 left-0 -ml-24 -mb-24 w-96 h-96 rounded-full bg-indigo-600/10 blur-3xl pointer-events-none" />
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6 relative z-10">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 relative z-10">
           {/* KPI 1: Current US & Global Quad */}
           <div className="border-b md:border-b-0 md:border-r border-slate-800/80 pr-4 pb-4 md:pb-0 space-y-1">
             <div className="flex items-center gap-1.5 text-xs font-mono text-cyan-400 font-semibold uppercase tracking-wider">
@@ -333,28 +333,6 @@ export default function UnifiedNowcastDashboard() {
               <span>Refl: {gridShares.reflation_pct}%</span>
               <span>Infl: {gridShares.inflation_pct}%</span>
               <span>Defl: {gridShares.deflation_pct}%</span>
-            </div>
-          </div>
-
-          {/* KPI 3: Prometheus 1965 Similarity & Expected Returns */}
-          <div className="border-b md:border-b-0 md:border-r border-slate-800/80 pr-4 pb-4 md:pb-0 space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-mono text-cyan-400 font-semibold uppercase tracking-wider">
-              <Sparkles className="h-4 w-4" />
-              <span>PROMETHEUS 1965 ANALOG</span>
-            </div>
-            <div className="flex items-baseline gap-2 pt-1">
-              <span className="text-base font-bold font-mono text-slate-100">
-                {execData?.kpi_3_similarity_match?.top_historical_period || "2019-Q3"}
-              </span>
-              <span className="text-xs font-mono text-amber-400 font-bold px-1.5 py-0.2 rounded bg-amber-950/80 border border-amber-800">
-                {execData?.kpi_3_similarity_match?.similarity_score_pct ?? 86.4}% MATCH
-              </span>
-            </div>
-            <div className="text-xs font-mono text-slate-400 pt-0.5">
-              <span>Expected Return: </span>
-              <span className="text-emerald-400 font-semibold">
-                SPY {execData?.kpi_3_similarity_match?.expected_21d_spy_return_pct || "+1.8%"}
-              </span>
             </div>
           </div>
 

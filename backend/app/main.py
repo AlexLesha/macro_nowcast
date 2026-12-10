@@ -367,17 +367,6 @@ async def get_trade_ideas_2(force: bool = False):
         )
 
 
-@app.get("/api/v1/trade-ideas/stat-arb")
-@app.get("/api/trade-ideas/stat-arb")
-def get_statistical_arbitrage_ideas(force: bool = False, limit: int = 25):
-    """Returns the Institutional Statistical Arbitrage & Cointegration Pairs dataset."""
-    try:
-        from backend.app.quant_engine.statistical_arbitrage import StatisticalArbitrageEngine
-    except ImportError:
-        from app.quant_engine.statistical_arbitrage import StatisticalArbitrageEngine
-    return StatisticalArbitrageEngine.scan_stat_arb_pairs(force_refresh=force, universe_limit=limit)
-
-
 @app.api_route("/api/v1/cron/daily-scan", methods=["GET", "POST"])
 @app.api_route("/api/cron/daily-scan", methods=["GET", "POST"])
 async def run_daily_cron_scan(
@@ -689,7 +678,6 @@ try:
         compute_growth_nowcast,
         compute_inflation_nowcast,
         compute_quads_and_base_effects,
-        compute_prometheus_1965_similarity,
     )
     from backend.app.quant_engine.options_surface_engine import OptionsAndVolatilitySurfaceEngine
     from backend.app.refresh_pipeline.orchestrator import get_latest_refresh_payload
@@ -703,7 +691,6 @@ except ImportError:
         compute_growth_nowcast,
         compute_inflation_nowcast,
         compute_quads_and_base_effects,
-        compute_prometheus_1965_similarity,
     )
     from app.quant_engine.options_surface_engine import OptionsAndVolatilitySurfaceEngine
     from app.refresh_pipeline.orchestrator import get_latest_refresh_payload
@@ -741,20 +728,7 @@ def _compute_live_executive_summary_sync(force: bool = False):
     country_quads = compute_live_15_country_quads()
     us_row = next((c for c in country_quads if c.get("ticker") == "SPY"), {"active_quad": "QUAD_3", "g_yoy_pct": 2.43, "i_yoy_pct": 3.47, "g_roc_bps": -54, "i_roc_bps": 74})
 
-    # Live Prometheus 1965 Mahalanobis Similarity Match
     bond = liq["bond_stress_and_accord"]
-    growth_live = compute_growth_nowcast()
-    inf_live = compute_inflation_nowcast()
-    sim_live = compute_prometheus_1965_similarity({
-        "growth_yoy": growth_live["real_gdp_yoy"],
-        "inflation_yoy": inf_live["headline_cpi_nowcast_yoy"],
-        "yield_curve_spread": round((bond["nominal_10y_yield_pct"] - bond["two_year_yield_pct"]) * 100.0, 1),
-        "real_yield_10y": bond["real_10y_tips_yield_pct"],
-        "credit_spread_oas": bond["hy_oas_pct"],
-        "oil_commodity_yoy": inf_live["three_fourteen_vectors"]["energy_vector"]["roc_yoy"],
-    })
-    primary_analog = sim_live.get("primary_analog", {})
-    exp_spy_21d = sim_live.get("similarity_weighted_expected_returns", {}).get("spy_21d_pct", 1.8)
 
     # Dynamic 3Fourteen RAA Weights based on live MOVE/VIX Co-Signer, 10Y Fair Value gap, and live FCTE holdings
     fv_10y_gap = round((bond["nominal_10y_yield_pct"] - bond.get("fair_value_model", {}).get("fair_value_10y_pct", 4.10)) * 100.0, 1)
@@ -788,11 +762,6 @@ def _compute_live_executive_summary_sync(force: bool = False):
         "header_badge": f"GRID: {ftm['global_macro_risk_matrix']['primary_regime']} • US QUAD: {active_quad_label}",
         "kpi_1_us_quad": us_row,
         "kpi_2_grid_regime": ftm["global_macro_risk_matrix"],
-        "kpi_3_similarity_match": {
-            "top_historical_period": f"{primary_analog.get('date', '1973-10-31')[:7]} ({primary_analog.get('name', 'Historical Analog')})",
-            "similarity_score_pct": round(float(primary_analog.get("similarity_score", 0.84)) * 100.0, 1),
-            "expected_21d_spy_return_pct": f"{exp_spy_21d:+.1f}%",
-        },
         "kpi_4_us_net_liquidity": liq["us_net_liquidity"],
         "kpi_5_move_vix_cosigner": {
             "move_index": m3["move_index"],
@@ -938,7 +907,7 @@ async def get_live_framework_synthesis(force: bool = False):
 @app.get("/api/v1/liquidity/dashboard")
 @app.get("/api/liquidity/dashboard")
 async def get_live_liquidity_and_horizons(force: bool = False):
-    """Returns centralized Liquidity suite, Macro Regime, Plumbing, Riskfolio HRP/CVaR, CFTC COT & 100%-normalized horizons."""
+    """Returns centralized Liquidity suite, Macro Regime, Plumbing, CFTC COT & 100%-normalized horizons."""
     import asyncio
     try:
         from app.quant_engine.liquidity_allocation_service import LiquidityAllocationService
@@ -947,18 +916,6 @@ async def get_live_liquidity_and_horizons(force: bool = False):
 
     payload = await asyncio.to_thread(LiquidityAllocationService.build_full_allocation_payload, force)
     return _sanitize_floats(payload)
-
-
-@app.get("/api/v1/liquidity-allocation/optimize")
-@app.get("/api/liquidity-allocation/optimize")
-async def get_portfolio_optimization(force: bool = False):
-    """Returns the Riskfolio-Lib Hierarchical Risk Parity (HRP) & Regime CVaR Optimization dataset."""
-    import asyncio
-    try:
-        from app.quant_engine.portfolio_optimizer import PortfolioOptimizerEngine
-    except ImportError:
-        from backend.app.quant_engine.portfolio_optimizer import PortfolioOptimizerEngine
-    return _sanitize_floats(await asyncio.to_thread(PortfolioOptimizerEngine.optimize_portfolio, force))
 
 
 @app.get("/api/v1/scenarios")
