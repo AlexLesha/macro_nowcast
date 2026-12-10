@@ -15,10 +15,13 @@ Complete institutional engine for the 42 Macro Dedicated Sub-Page (/42-macro):
 - Business Cycle, Fab-5 Recession, JOLTS Fake Demand Spread & Corporate Profitability Models
 """
 
+import logging
 import numpy as np
 import pandas as pd
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
+
+logger = logging.getLogger("macropulse.forty_two_macro")
 
 # =====================================================================
 # 1. EXACT 42-MARKET GLOBAL MACRO RISK MATRIX UNIVERSE & REGIME WEIGHTS
@@ -162,13 +165,13 @@ DR_MO_56_UNIVERSE = {
     "FXA":      {"category": "Macro Exposures", "name": "Australian Dollar", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
     "DBB":      {"category": "Macro Exposures", "name": "Base Metals", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
     "COPX":     {"category": "Macro Exposures", "name": "Doctor Copper Miners", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": -1},
-    "Bitcoin":  {"category": "Macro Exposures", "name": "Bitcoin", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
+    "BTC-USD":  {"category": "Macro Exposures", "name": "Bitcoin Spot (BTC-USD)", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "FXB":      {"category": "Macro Exposures", "name": "British Pound", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
     "FXC":      {"category": "Macro Exposures", "name": "Canadian Dollar", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
     "PDBC":     {"category": "Macro Exposures", "name": "Commodities", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": 1, "D": -1},
     "USO":      {"category": "Macro Exposures", "name": "Crude Oil", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": 1, "D": -1},
     "UNG":      {"category": "Macro Exposures", "name": "Natural Gas", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": 1, "D": -1},
-    "Ethereum": {"category": "Macro Exposures", "name": "Ethereum", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
+    "ETH-USD":  {"category": "Macro Exposures", "name": "Ethereum Spot (ETH-USD)", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "FXE":      {"category": "Macro Exposures", "name": "Euro", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
     "GLD":      {"category": "Macro Exposures", "name": "Gold", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": 1, "D": 1},
     "GDX":      {"category": "Macro Exposures", "name": "Gold Miners", "is_equity_or_crypto": True, "G": 1, "R": -1, "I": -1, "D": 1},
@@ -235,49 +238,73 @@ class FortyTwoMacroEngine:
     @staticmethod
     def compute_vams_and_probable_range(close: pd.Series, window_days: int = 100) -> Dict[str, Any]:
         """
-        Computes Volatility-Adjusted Momentum Signal (VAMS), Asymmetric Probable Range,
-        5-Day Forward % Change on Upper/Lower Boundary Violations, AND
+        Computes Volatility-Adjusted Momentum Signal (VAMS) with 3-close hysteresis (`vams_confirmed_3d`),
+        Asymmetric Probable Range, 5-Day Forward % Change on Upper/Lower Boundary Violations, AND
         21-Day Forward Max Drawdown conditioned on VAMS state.
         """
-        if len(close) < 65:
-            p_last = float(close.iloc[-1]) if not close.empty else 100.0
+        close_clean = pd.to_numeric(close, errors="coerce").dropna()
+        if len(close_clean) < 65:
+            p_last = float(close_clean.iloc[-1]) if not close_clean.empty else None
             return {
-                "price": p_last,
-                "vams_state": 0, "vams_label": "INSUFFICIENT_HISTORY", "vam_score": 0.0, "vams_score": 0.0,
-                "prob_low": round(p_last * 0.95, 2),
-                "prob_high": round(p_last * 1.05, 2),
+                "price": round(p_last, 2) if p_last is not None else None,
+                "vams_state": None,
+                "vams_raw": None,
+                "vams_confirmed_3d": None,
+                "vams_hysteresis_confirmed": False,
+                "vams_hysteresis_status": "DATA_UNAVAILABLE",
+                "vams_label": "DATA_UNAVAILABLE",
+                "vam_score": None,
+                "vams_score": None,
+                "prob_low": round(p_last * 0.95, 2) if p_last is not None else None,
+                "prob_high": round(p_last * 1.05, 2) if p_last is not None else None,
                 "range_position_pct": 50.0,
-                "status_flag": "IN_RANGE",
+                "status_flag": "DATA_UNAVAILABLE",
                 "fwd_5d_when_below_low_pct": 0.0, "fwd_5d_when_above_high_pct": 0.0,
                 "n_size_low": 0, "n_size_high": 0,
-                "mean_21d_max_dd_bullish_pct": 0.0, "mean_21d_max_dd_neutral_pct": 0.0, "mean_21d_max_dd_bearish_pct": 0.0
+                "mean_21d_max_dd_bullish_pct": 0.0, "mean_21d_max_dd_neutral_pct": 0.0, "mean_21d_max_dd_bearish_pct": 0.0,
             }
 
-        log_ret = np.log(close / close.shift(1))
+        log_ret = np.log(close_clean / close_clean.shift(1))
         rv_10d = log_ret.rolling(10).std() * np.sqrt(252)
         rv_21d = log_ret.rolling(21).std() * np.sqrt(252)
-        rv_mean = 0.60 * rv_10d + 0.40 * rv_21d
+        rv_mean = (0.60 * rv_10d + 0.40 * rv_21d).clip(lower=0.01)
+        rv_sma_s = rv_mean.rolling(21, min_periods=5).mean().fillna(rv_mean)
 
-        ema_10 = close.ewm(span=10, adjust=False).mean()
-        ema_21 = close.ewm(span=21, adjust=False).mean()
-        ema_63 = close.ewm(span=63, adjust=False).mean()
+        ema_10 = close_clean.ewm(span=10, adjust=False).mean()
+        ema_21 = close_clean.ewm(span=21, adjust=False).mean()
+        ema_63 = close_clean.ewm(span=63, adjust=False).mean()
 
-        curr_p = float(close.iloc[-1])
+        curr_p = float(close_clean.iloc[-1])
         curr_rv = float(rv_mean.iloc[-1]) if float(rv_mean.iloc[-1]) > 0.01 else 0.15
-        rv_sma = float(rv_mean.rolling(21).mean().iloc[-1]) or curr_rv
 
-        p_mom = (curr_p / float(ema_21.iloc[-1]) - 1.0) / (curr_rv / np.sqrt(12)) * 0.50 + \
-                (curr_p / float(ema_63.iloc[-1]) - 1.0) / (curr_rv / 2.0) * 0.30 + \
-                (float(ema_10.iloc[-1]) / float(ema_21.iloc[-1]) - 1.0) / (curr_rv / 5.0) * 0.20
+        p_mom_s = (
+            (close_clean / ema_21 - 1.0) / (rv_mean / np.sqrt(12)) * 0.50
+            + (close_clean / ema_63 - 1.0) / (rv_mean / 2.0) * 0.30
+            + (ema_10 / ema_21 - 1.0) / (rv_mean / 5.0) * 0.20
+        )
+        vol_breakout_s = (rv_mean / rv_sma_s) - 1.0
 
-        vol_breakout = (curr_rv / rv_sma) - 1.0
+        def _classify_bar(pm: float, vb: float) -> int:
+            if pm > 0.20 and vb < 0.15:
+                return 1
+            elif pm < -0.20 or (pm < 0 and vb > 0.15):
+                return -1
+            return 0
 
-        if p_mom > 0.20 and vol_breakout < 0.15:
-            vams_state = 1   # GREEN (Bullish)
-        elif p_mom < -0.20 or (p_mom < 0 and vol_breakout > 0.15):
-            vams_state = -1  # RED (Bearish)
-        else:
-            vams_state = 0   # ORANGE (Neutral)
+        tail_n = min(30, len(close_clean))
+        bar_states = [
+            _classify_bar(float(p_mom_s.iloc[i]), float(vol_breakout_s.iloc[i]))
+            for i in range(len(close_clean) - tail_n, len(close_clean))
+        ]
+        vams_state = bar_states[-1]
+        hysteresis_confirmed = len(bar_states) >= 3 and (bar_states[-1] == bar_states[-2] == bar_states[-3])
+        vams_confirmed_3d = vams_state
+        for j in range(len(bar_states) - 1, 1, -1):
+            if bar_states[j] == bar_states[j - 1] == bar_states[j - 2]:
+                vams_confirmed_3d = bar_states[j]
+                break
+
+        p_mom = float(p_mom_s.iloc[-1])
 
         # Asymmetric Probable Range
         daily_sigma = curr_p * (curr_rv / np.sqrt(252)) * np.sqrt(15)
@@ -288,7 +315,7 @@ class FortyTwoMacroEngine:
         prob_high = round(pivot + 1.65 * daily_sigma * upside_skew, 2)
         prob_low = round(pivot - 1.65 * daily_sigma * downside_skew, 2)
 
-        sample = close.tail(1260)
+        sample = close_clean.tail(1260)
         rolling_low = sample.rolling(15).mean() - 1.65 * sample.rolling(15).std()
         rolling_high = sample.rolling(15).mean() + 1.65 * sample.rolling(15).std()
         fwd_5d = (sample.shift(-5) / sample - 1.0) * 100.0
@@ -310,6 +337,10 @@ class FortyTwoMacroEngine:
         return {
             "price": round(curr_p, 2),
             "vams_state": vams_state,
+            "vams_raw": vams_state,
+            "vams_confirmed_3d": vams_confirmed_3d,
+            "vams_hysteresis_confirmed": hysteresis_confirmed,
+            "vams_hysteresis_status": "CONFIRMED" if hysteresis_confirmed else "PENDING_FLIP",
             "vams_score": vams_decimal,
             "vams_label": "BULLISH" if vams_state == 1 else ("BEARISH" if vams_state == -1 else "NEUTRAL"),
             "vam_score": round(float(p_mom), 2),
@@ -327,13 +358,147 @@ class FortyTwoMacroEngine:
         }
 
     # =================================================================
+    # LIVE ROLLING 126-DAY OLS BETAS & PERSISTENT RORO TRACKER
+    # =================================================================
+    @staticmethod
+    def compute_live_rolling_6m_betas(close_df: pd.DataFrame) -> Dict[str, Any]:
+        """
+        Computes trailing 126-trading-day OLS beta vs SPY:
+          beta_i = Cov(r_i, r_SPY) / Var(r_SPY)
+        for VT, GLDM (falls back to GLD only if GLDM < 60 rows), FBTC (falls back to BTC-USD only if FBTC < 60 rows),
+        and USFR (0.0). Never fabricates static defaults when history is < 60 rows.
+        """
+        betas: Dict[str, Optional[float]] = {"USFR": 0.0, "VT": None, "GLDM": None, "FBTC": None}
+        sources: Dict[str, str] = {"USFR": "CASH_ZERO", "VT": "MISSING", "GLDM": "MISSING", "FBTC": "MISSING"}
+
+        if close_df is None or close_df.empty or "SPY" not in close_df.columns:
+            return {"betas_6m_live": betas, "beta_sources": sources, "beta_status": "INCOMPLETE_HISTORY"}
+
+        spy_s = pd.to_numeric(close_df["SPY"], errors="coerce").dropna().pct_change().dropna()
+        if len(spy_s) < 60:
+            return {"betas_6m_live": betas, "beta_sources": sources, "beta_status": "INCOMPLETE_HISTORY"}
+
+        def _ols_beta(col_name: str) -> Optional[float]:
+            if col_name not in close_df.columns:
+                return None
+            asset_ret = pd.to_numeric(close_df[col_name], errors="coerce").dropna().pct_change().dropna()
+            aligned = pd.concat([asset_ret.rename("a"), spy_s.rename("m")], axis=1).dropna().tail(126)
+            if len(aligned) < 60:
+                return None
+            var_m = float(aligned["m"].var(ddof=1))
+            if var_m <= 1e-12:
+                return None
+            cov_am = float(aligned["a"].cov(aligned["m"]))
+            return round(cov_am / var_m, 2)
+
+        vt_b = _ols_beta("VT")
+        if vt_b is not None:
+            betas["VT"] = vt_b
+            sources["VT"] = "VT"
+
+        gldm_b = _ols_beta("GLDM")
+        if gldm_b is not None:
+            betas["GLDM"] = gldm_b
+            sources["GLDM"] = "GLDM"
+        else:
+            gld_b = _ols_beta("GLD")
+            if gld_b is not None:
+                logger.info("[FortyTwoMacro] GLDM < 60 rows; using GLD fallback for 6M OLS beta.")
+                betas["GLDM"] = gld_b
+                sources["GLDM"] = "GLD (fallback)"
+
+        fbtc_b = _ols_beta("FBTC")
+        if fbtc_b is not None:
+            betas["FBTC"] = fbtc_b
+            sources["FBTC"] = "FBTC"
+        else:
+            btc_b = _ols_beta("BTC-USD")
+            if btc_b is not None:
+                logger.info("[FortyTwoMacro] FBTC < 60 rows; using BTC-USD fallback for 6M OLS beta.")
+                betas["FBTC"] = btc_b
+                sources["FBTC"] = "BTC-USD (fallback)"
+
+        complete = all(betas[k] is not None for k in ("VT", "GLDM", "FBTC"))
+        return {
+            "betas_6m_live": betas,
+            "beta_sources": sources,
+            "beta_status": "LIVE_OLS_126D" if complete else "INCOMPLETE_HISTORY",
+        }
+
+    @staticmethod
+    def update_and_get_roro_days(is_risk_on: bool, as_of_date: str) -> Dict[str, Any]:
+        """
+        Persistent DB tracker for RORO trading days in current state (`forty_two_roro_state_tracker_v1`).
+        Idempotent on same `as_of_date`; increments once per new trading day in the same state, resets on flip.
+        """
+        cache_key = "forty_two_roro_state_tracker_v1"
+        new_roro = "RISK_ON" if is_risk_on else "RISK_OFF"
+        try:
+            try:
+                from backend.app.db.stock_compressed_store import StockCompressedStore
+            except ImportError:
+                from app.db.stock_compressed_store import StockCompressedStore
+        except Exception:
+            return {
+                "roro_state": new_roro,
+                "since_date": as_of_date,
+                "last_seen_date": as_of_date,
+                "trading_days_in_state": 1,
+            }
+
+        stored = None
+        try:
+            stored = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=10 * 365 * 86400)
+        except Exception:
+            stored = None
+
+        if not stored or not isinstance(stored, dict) or not stored.get("last_seen_date"):
+            state = {
+                "roro_state": new_roro,
+                "since_date": as_of_date,
+                "last_seen_date": as_of_date,
+                "trading_days_in_state": 1,
+            }
+            try:
+                StockCompressedStore.save_macro_liquidity_payload(cache_key, state)
+            except Exception as exc:
+                logger.warning(f"[FortyTwoMacro] RORO tracker save notice: {exc}")
+            return state
+
+        last_seen = str(stored.get("last_seen_date", ""))
+        if as_of_date <= last_seen:
+            return stored
+
+        stored_roro = str(stored.get("roro_state", ""))
+        if new_roro == stored_roro:
+            state = {
+                "roro_state": new_roro,
+                "since_date": str(stored.get("since_date") or as_of_date),
+                "last_seen_date": as_of_date,
+                "trading_days_in_state": int(stored.get("trading_days_in_state", 1)) + 1,
+            }
+        else:
+            state = {
+                "roro_state": new_roro,
+                "since_date": as_of_date,
+                "last_seen_date": as_of_date,
+                "trading_days_in_state": 1,
+            }
+        try:
+            StockCompressedStore.save_macro_liquidity_payload(cache_key, state)
+        except Exception as exc:
+            logger.warning(f"[FortyTwoMacro] RORO tracker update notice: {exc}")
+        return state
+
+    # =================================================================
     # TOP-DOWN GLOBAL MACRO RISK MATRIX, RORO FILTER & CACRI
     # =================================================================
     @classmethod
     def compute_global_macro_risk_matrix(
         cls,
         confirming_counts: Dict[str, int],
-        days_in_current_roro_state: int = 25
+        days_in_current_roro_state: int = 1,
+        roro_since_date: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Computes Sum and Share of Confirming Markets across the 42-market matrix,
@@ -359,6 +524,7 @@ class FortyTwoMacroEngine:
 
         risk_on_prob = round(shares.get("GOLDILOCKS", 0.0) + shares.get("REFLATION", 0.0), 1)
         risk_off_prob = round(shares.get("INFLATION", 0.0) + shares.get("DEFLATION", 0.0), 1)
+        roro_days = int(days_in_current_roro_state)
 
         return {
             "active_regime_label": active_regime_label,
@@ -372,7 +538,10 @@ class FortyTwoMacroEngine:
             "probability_risk_on_pct": risk_on_prob,
             "probability_risk_off_pct": risk_off_prob,
             "cacri_pct": risk_off_prob,
-            "roro_3wk_confirmed": days_in_current_roro_state >= 15,
+            "roro_state": "RISK_ON" if top_regime in ("GOLDILOCKS", "REFLATION") else "RISK_OFF",
+            "roro_days_in_state": roro_days,
+            "roro_since_date": roro_since_date,
+            "roro_3wk_confirmed": roro_days >= 15,
             "roro_transitions_per_year_10yr_avg": 2.4,
             "cacri_zone": (
                 "COMPLACENCY WARNING (<20% Risk-Off Share)" if risk_off_prob < 20.0 else
@@ -381,110 +550,129 @@ class FortyTwoMacroEngine:
         }
 
     # =================================================================
-    # KISS MODEL PORTFOLIO (2026 VT & GOLD RULES) & DR. MO 56-ETF MATRIX
+    # KISS MODEL PORTFOLIO (2026 STANDARD & CRYPTO-FREE KISS-LITE) & DR. MO
     # =================================================================
     @classmethod
     def compute_kiss_and_drmo(
         cls,
         market_regime: str,
-        vt_vams: int,
-        gldm_vams: int,
-        fbtc_vams: int,
+        vt_vams: Optional[int],
+        gldm_vams: Optional[int],
+        fbtc_vams: Optional[int],
         drmo_vams_rsi: Dict[str, Dict[str, Any]],
-        use_april_2026_gold_rule: bool = True
+        use_april_2026_gold_rule: bool = True,
+        betas_6m: Optional[Dict[str, Optional[float]]] = None,
+        beta_sources: Optional[Dict[str, str]] = None,
+        early_risk_off_override: bool = False,
+        early_override_reason: Optional[str] = None,
+        early_override_metrics: Optional[Dict[str, Any]] = None,
+        asset_vams_details: Optional[Dict[str, Any]] = None,
+        roro_days_in_state: int = 1,
+        roro_3wk_confirmed: bool = False,
+        roro_since_date: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Implements KISS Model Portfolio (VT/GLDM/FBTC/USFR) and Dr. Mo 56-ETF Proper Trade Matrix.
-        Strict rule: NO 'SHORT: Half Positions' for Equity and Crypto exposures!
+        Canonical 2026 KISS (Standard 60/30/10 & Crypto-Free KISS-Lite 65/35/0) + Dr. Mo Proper Trade Matrix.
+        Routes directly through `compute_kiss_2026_portfolio` and `compute_dr_mo_2026_proper_trade` in signals.py.
+        Strict rule: NO 'SHORT: Half Positions' for Equity/Crypto and NO hash()/fallback fabrication.
         """
-        reg_key = market_regime.upper()[0] if market_regime else "R"
-        is_risk_on = reg_key in ["G", "R"]
+        try:
+            from app.quant_engine.signals import (
+                compute_kiss_2026_portfolio,
+                compute_dr_mo_2026_proper_trade,
+            )
+        except ImportError:
+            from backend.app.quant_engine.signals import (
+                compute_kiss_2026_portfolio,
+                compute_dr_mo_2026_proper_trade,
+            )
 
-        # KISS Top-Down Target Allocations
-        vt_target = 60.0 if is_risk_on else 30.0
-        if use_april_2026_gold_rule:
-            gldm_target = 15.0 if reg_key == "I" else 30.0
-        else:
-            gldm_target = 30.0
-        fbtc_target = 10.0 if is_risk_on else 5.0
+        gold_rule = "april_2026_conditional" if use_april_2026_gold_rule else "jan_2026_fixed"
 
-        def vams_mult(v: int) -> float:
-            return 1.0 if v == 1 else (0.5 if v == 0 else 0.0)
-
-        vt_actual = round(vt_target * vams_mult(vt_vams), 2)
-        gldm_actual = round(gldm_target * vams_mult(gldm_vams), 2)
-        fbtc_actual = round(fbtc_target * vams_mult(fbtc_vams), 2)
-        usfr_actual = round(max(0.0, 100.0 - (vt_actual + gldm_actual + fbtc_actual)), 2)
-
-        # 6-Month Beta-Adjusted S&P 500 Delta
-        betas_6m = {"USFR": 0.0, "VT": 1.0, "GLDM": 0.5, "FBTC": 2.0}
-        beta_adj_delta_pct = round(
-            (vt_actual * betas_6m["VT"] + gldm_actual * betas_6m["GLDM"] + fbtc_actual * betas_6m["FBTC"]), 1
+        kiss_standard = compute_kiss_2026_portfolio(
+            primary_regime=market_regime,
+            vt_vams=vt_vams,
+            gldm_vams=gldm_vams,
+            fbtc_vams=fbtc_vams,
+            gold_rule=gold_rule,
+            betas_6m=betas_6m,
+            crypto_free=False,
+            early_risk_off_override=early_risk_off_override,
+            early_override_reason=early_override_reason,
+        )
+        kiss_lite = compute_kiss_2026_portfolio(
+            primary_regime=market_regime,
+            vt_vams=vt_vams,
+            gldm_vams=gldm_vams,
+            fbtc_vams=fbtc_vams,
+            gold_rule=gold_rule,
+            betas_6m=betas_6m,
+            crypto_free=True,
+            early_risk_off_override=early_risk_off_override,
+            early_override_reason=early_override_reason,
         )
 
-        # Dr. Mo 56-ETF Proper Trade Signals with continuous decimal VAMS and Exposure %
-        drmo_signals = []
+        shared_meta = {
+            "beta_sources": beta_sources or {},
+            "early_override_metrics": early_override_metrics or {},
+            "asset_vams_details": asset_vams_details or {},
+            "roro_days_in_state": int(roro_days_in_state),
+            "roro_3wk_confirmed": bool(roro_3wk_confirmed),
+            "roro_since_date": roro_since_date,
+        }
+        kiss_standard.update(shared_meta)
+        kiss_lite.update(shared_meta)
+
+        reg_key = (market_regime or "R").upper()[0]
+        if reg_key not in ("G", "R", "I", "D"):
+            reg_key = "R"
+
+        drmo_signals: List[Dict[str, Any]] = []
         for ticker, meta in DR_MO_56_UNIVERSE.items():
             expected_dir = meta.get(reg_key, 1)
-            asset_state = drmo_vams_rsi.get(ticker, {"vams": 1 if ticker in ["SPY", "XLK", "GLD", "VT"] else 0, "rsi": 56.0})
-            vams = asset_state.get("vams", 0)
-            rsi = asset_state.get("rsi", 50.0)
-            is_eq_crypto = meta["is_equity_or_crypto"]
+            expected_dir_label = "BULLISH" if expected_dir == 1 else "BEARISH"
+            asset_state = drmo_vams_rsi.get(ticker)
+            vams = asset_state.get("vams") if isinstance(asset_state, dict) else None
+            vams_score = asset_state.get("vams_score") if isinstance(asset_state, dict) else None
+            rsi = asset_state.get("rsi") if isinstance(asset_state, dict) else None
 
-            vams_score = asset_state.get("vams_score")
-            if vams_score is None:
-                # Deterministic fallback mapping from vams state and ticker
-                if vams == 1:
-                    vams_score = round(0.40 + (hash(ticker) % 45) / 100.0, 2)
-                elif vams == -1:
-                    vams_score = round(-0.40 - (hash(ticker) % 45) / 100.0, 2)
-                else:
-                    vams_score = round(((hash(ticker) % 31) - 15) / 100.0, 2)
+            if vams is None or vams_score is None:
+                drmo_signals.append({
+                    "ticker": ticker,
+                    "name": meta["name"],
+                    "category": meta["category"],
+                    "is_equity_or_crypto": bool(meta["is_equity_or_crypto"]),
+                    "vams_state": None,
+                    "vams_score": None,
+                    "target_exposure_pct": 0.0,
+                    "rsi_14d": rsi,
+                    "expected_regime_dir": expected_dir_label,
+                    "proper_trade": "DATA_UNAVAILABLE",
+                })
+                continue
 
-            exposure_pct = round(vams_score * 100.0, 1)
-
-            if vams_score >= 0.70:
-                proper_trade = "MAX LONG (+100%)"
-            elif vams_score >= 0.20:
-                proper_trade = f"LONG (+{int(round(exposure_pct))}%)"
-            elif vams_score > -0.20:
-                proper_trade = "NEUTRAL / FLAT (0%)"
-            elif vams_score > -0.70:
-                proper_trade = f"SHORT ({int(round(exposure_pct))}%)"
-            else:
-                proper_trade = "MAX SHORT (-100%)"
-
+            trade = compute_dr_mo_2026_proper_trade(
+                vams_state=int(vams),
+                is_historically_bullish_in_regime=(expected_dir == 1),
+                is_equity_or_crypto=bool(meta["is_equity_or_crypto"]),
+            )
             drmo_signals.append({
                 "ticker": ticker,
                 "name": meta["name"],
                 "category": meta["category"],
-                "vams_state": vams,
-                "vams_score": vams_score,
-                "target_exposure_pct": exposure_pct,
+                "is_equity_or_crypto": bool(meta["is_equity_or_crypto"]),
+                "vams_state": int(vams),
+                "vams_score": float(vams_score),
+                "target_exposure_pct": round(float(trade["size_multiplier"]) * 100.0, 1),
                 "rsi_14d": rsi,
-                "expected_regime_dir": "BULLISH" if expected_dir == 1 else "BEARISH",
-                "proper_trade": proper_trade
+                "expected_regime_dir": expected_dir_label,
+                "proper_trade": trade["recommendation"],
             })
 
         return {
-            "kiss_portfolio": {
-                "market_regime": market_regime,
-                "targets_pct": {"VT": vt_target, "GLDM": gldm_target, "FBTC": fbtc_target},
-                "actual_exposures_pct": {
-                    "USFR": usfr_actual,
-                    "VT": vt_actual,
-                    "GLDM": gldm_actual,
-                    "FBTC": fbtc_actual
-                },
-                "pct_of_max_exposure": {
-                    "USFR": round(usfr_actual, 1),
-                    "VT": round((vt_actual / 60.0) * 100.0, 1),
-                    "GLDM": round((gldm_actual / 30.0) * 100.0, 1),
-                    "FBTC": round((fbtc_actual / 10.0) * 100.0, 1)
-                },
-                "portfolio_beta_adjusted_spx_delta_pct": beta_adj_delta_pct
-            },
-            "dr_mo_matrix": drmo_signals
+            "kiss_portfolio": kiss_standard,
+            "kiss_lite_portfolio": kiss_lite,
+            "dr_mo_matrix": drmo_signals,
         }
 
     # =================================================================
@@ -709,7 +897,7 @@ class FortyTwoMacroLiveBuilder:
                 except ImportError:
                     from app.db.stock_compressed_store import StockCompressedStore
                 cached = StockCompressedStore.get_macro_liquidity_payload("live_42macro_dashboard", max_age_seconds=900)
-                if cached:
+                if cached and (cached.get("kiss_and_drmo") or {}).get("kiss_lite_portfolio"):
                     return cached
             except Exception:
                 pass
@@ -728,9 +916,12 @@ class FortyTwoMacroLiveBuilder:
                 fetch_live_coingecko_prices,
             )
 
-        # 1. Batch-fetch 1Y OHLCV for all 42 Matrix proxies + 56 Dr. Mo ETFs + Four Horsemen
-        drmo_tickers = ["BTC-USD" if k == "Bitcoin" else ("ETH-USD" if k == "Ethereum" else k) for k in DR_MO_56_UNIVERSE.keys()]
-        extra_tickers = ["^VIX", "^VVIX", "^MOVE", "SPY", "QQQ", "VT", "GLDM", "FBTC", "USFR", "OEF", "MAGS", "ACWI", "MGK", "SMH", "SPHB", "SPLV", "IWM", "IWF", "IWD"]
+        # 1. Batch-fetch 1Y OHLCV for all 42 Matrix proxies + Dr. Mo ETFs + KISS/Horsemen/VIX9D
+        drmo_tickers = list(DR_MO_56_UNIVERSE.keys())
+        extra_tickers = [
+            "^VIX", "^VIX9D", "^VVIX", "^MOVE", "SPY", "QQQ", "VT", "GLDM", "GLD", "FBTC",
+            "BTC-USD", "USFR", "OEF", "MAGS", "ACWI", "MGK", "SMH", "SPHB", "SPLV", "IWM", "IWF", "IWD",
+        ]
         all_tickers = list(set(list(MATRIX_42_LIVE_TICKERS.values()) + drmo_tickers + extra_tickers))
 
         close_df, vol_df = fetch_ohlcv_Slot_with_failover(all_tickers, period="1y")
@@ -753,42 +944,103 @@ class FortyTwoMacroLiveBuilder:
         if cg_spot["btc"] > 10000 and "BTC-USD" in close_df.columns and not close_df["BTC-USD"].dropna().empty:
             close_df.loc[close_df.index[-1], "BTC-USD"] = cg_spot["btc"]
 
-        # 2. AUDIT ITEM #1: Compute Live VAMS across all 42 Markets -> Confirming Counts
+        as_of_today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+        # 2. Compute Live VAMS across all 42 Markets -> Confirming Counts
         confirming_counts = {"GOLDILOCKS": 0, "REFLATION": 0, "INFLATION": 0, "DEFLATION": 0}
         reg_map = {"G": "GOLDILOCKS", "R": "REFLATION", "I": "INFLATION", "D": "DEFLATION"}
 
         for mkt_name, weights in GLOBAL_MACRO_RISK_MATRIX_42.items():
             proxy_tk = MATRIX_42_LIVE_TICKERS.get(mkt_name, "SPY")
-            vams_state = 0
+            vams_state: Optional[int] = None
             if proxy_tk in close_df.columns and len(close_df[proxy_tk].dropna()) >= 65:
                 v_info = FortyTwoMacroEngine.compute_vams_and_probable_range(close_df[proxy_tk].dropna())
-                vams_state = v_info["vams_state"]
+                vams_state = v_info.get("vams_state")
                 # Invert bond ETF prices when proxying yields/spreads
-                if "OAS" in mkt_name or proxy_tk in ("HYG", "LQD", "SHY", "IEF", "TLT"):
+                if vams_state is not None and ("OAS" in mkt_name or proxy_tk in ("HYG", "LQD", "SHY", "IEF", "TLT")):
                     vams_state = -vams_state
+            if vams_state is None or vams_state == 0:
+                continue
             for r_short, expected_sign in weights.items():
-                if vams_state != 0 and vams_state == expected_sign:
+                if vams_state == expected_sign:
                     confirming_counts[reg_map[r_short]] += 1
 
         if sum(confirming_counts.values()) == 0:
-            confirming_counts = {"GOLDILOCKS": 18, "REFLATION": 28, "INFLATION": 16, "DEFLATION": 6}
+            raise RuntimeError("42_MACRO_UPSTREAM_DATA_EMPTY: Zero confirming markets returned from OHLCV providers")
 
-        matrix = FortyTwoMacroEngine.compute_global_macro_risk_matrix(confirming_counts)
+        top_raw_reg = max(confirming_counts.items(), key=lambda kv: kv[1])[0]
+        is_risk_on_raw = top_raw_reg in ("GOLDILOCKS", "REFLATION")
+        roro_tracker = FortyTwoMacroEngine.update_and_get_roro_days(is_risk_on_raw, as_of_today)
+
+        matrix = FortyTwoMacroEngine.compute_global_macro_risk_matrix(
+            confirming_counts,
+            days_in_current_roro_state=int(roro_tracker.get("trading_days_in_state", 1)),
+            roro_since_date=roro_tracker.get("since_date"),
+        )
         active_regime = matrix["primary_regime"]
 
-        # 3. AUDIT ITEM #1: Compute Live VAMS & 14D RSI across all 56 Dr. Mo ETFs + KISS Portfolio
+        # 2b. Live Early Credit / Vol Risk-Off Override Check
+        hy_oas_20d_chg_bps: Optional[float] = None
+        sofr_iorb_bps: Optional[float] = None
+        vix9d_vix_ratio: Optional[float] = None
+        try:
+            hy_s = fetch_fred_series_live("BAMLH0A0HYM2", limit=30)
+            if len(hy_s.dropna()) >= 21:
+                hy_clean = hy_s.dropna()
+                hy_oas_20d_chg_bps = round((float(hy_clean.iloc[-1]) - float(hy_clean.iloc[-21])) * 100.0, 1)
+        except Exception:
+            pass
+        try:
+            sofr_s = fetch_fred_series_live("SOFR", limit=5)
+            iorb_s = fetch_fred_series_live("IORB", limit=5)
+            if not sofr_s.dropna().empty and not iorb_s.dropna().empty:
+                sofr_iorb_bps = round((float(sofr_s.dropna().iloc[-1]) - float(iorb_s.dropna().iloc[-1])) * 100.0, 1)
+        except Exception:
+            pass
+        if "^VIX9D" in close_df.columns and "^VIX" in close_df.columns:
+            v9 = pd.to_numeric(close_df["^VIX9D"], errors="coerce").dropna()
+            v1 = pd.to_numeric(close_df["^VIX"], errors="coerce").dropna()
+            if not v9.empty and not v1.empty and float(v1.iloc[-1]) > 0:
+                vix9d_vix_ratio = round(float(v9.iloc[-1]) / float(v1.iloc[-1]), 3)
+
+        override_reasons: List[str] = []
+        if hy_oas_20d_chg_bps is not None and hy_oas_20d_chg_bps > 50.0:
+            override_reasons.append(f"HY OAS 20D widened {hy_oas_20d_chg_bps:+.1f} bps (> +50 bps)")
+        if (
+            vix9d_vix_ratio is not None
+            and sofr_iorb_bps is not None
+            and vix9d_vix_ratio > 1.05
+            and sofr_iorb_bps > 10.0
+        ):
+            override_reasons.append(f"VIX9D/VIX {vix9d_vix_ratio:.2f}x (>1.05) + SOFR-IORB {sofr_iorb_bps:+.1f} bps (>+10 bps)")
+
+        early_risk_off_override = len(override_reasons) > 0
+        early_override_reason = "; ".join(override_reasons) if early_risk_off_override else None
+        early_override_metrics = {
+            "hy_oas_20d_chg_bps": hy_oas_20d_chg_bps,
+            "vix9d_vix_ratio": vix9d_vix_ratio,
+            "sofr_iorb_bps": sofr_iorb_bps,
+        }
+
+        # 3. Compute Live VAMS & 14D RSI across all Dr. Mo ETFs + KISS Sleeve (with 3-day hysteresis)
         live_drmo_inputs: Dict[str, Dict[str, Any]] = {}
         crowding_etfs: List[Dict[str, Any]] = []
 
         for k, meta in DR_MO_56_UNIVERSE.items():
-            yf_tk = "BTC-USD" if k == "Bitcoin" else ("ETH-USD" if k == "Ethereum" else k)
-            if yf_tk in close_df.columns and len(close_df[yf_tk].dropna()) >= 65:
-                s_c = close_df[yf_tk].dropna()
+            if k in close_df.columns and len(close_df[k].dropna()) >= 65:
+                s_c = close_df[k].dropna()
                 v_res = FortyTwoMacroEngine.compute_vams_and_probable_range(s_c)
+                if v_res.get("vams_state") is None:
+                    live_drmo_inputs[k] = {"vams": None, "vams_score": None, "rsi": None}
+                    continue
                 rsi_val = cls._calc_rsi_14(s_c)
-                s_v = vol_df[yf_tk].dropna() if yf_tk in vol_df.columns else pd.Series(dtype=float)
+                s_v = vol_df[k].dropna() if k in vol_df.columns else pd.Series(dtype=float)
                 fz_val = cls._calc_flow_z_3m(s_c, s_v) if not s_v.empty else 0.0
-                live_drmo_inputs[k] = {"vams": v_res["vams_state"], "vams_score": v_res.get("vams_score", float(v_res["vams_state"])), "rsi": rsi_val}
+                live_drmo_inputs[k] = {
+                    "vams": v_res["vams_state"],
+                    "vams_score": v_res["vams_score"],
+                    "rsi": rsi_val,
+                }
                 crowding_etfs.append({
                     "ticker": k,
                     "name": meta["name"],
@@ -797,11 +1049,42 @@ class FortyTwoMacroLiveBuilder:
                     "flow_z_3m": fz_val,
                 })
             else:
-                live_drmo_inputs[k] = {"vams": 0, "rsi": 50.0}
+                live_drmo_inputs[k] = {"vams": None, "vams_score": None, "rsi": None}
 
-        vt_vams = live_drmo_inputs.get("VT", {}).get("vams", 1)
-        gldm_vams = live_drmo_inputs.get("GLD", {}).get("vams", 0)
-        fbtc_vams = live_drmo_inputs.get("Bitcoin", {}).get("vams", 0)
+        # Live KISS Sleeve VAMS with 3-Close Hysteresis (`vams_confirmed_3d`) directly on VT, GLDM, FBTC
+        kiss_vams_confirmed: Dict[str, Optional[int]] = {}
+        asset_vams_details: Dict[str, Any] = {}
+        for k_tk in ("VT", "GLDM", "FBTC"):
+            if k_tk in close_df.columns and len(close_df[k_tk].dropna()) >= 65:
+                kv = FortyTwoMacroEngine.compute_vams_and_probable_range(close_df[k_tk].dropna())
+                kiss_vams_confirmed[k_tk] = kv.get("vams_confirmed_3d")
+                asset_vams_details[k_tk] = {
+                    "vams_raw": kv.get("vams_raw"),
+                    "vams_confirmed_3d": kv.get("vams_confirmed_3d"),
+                    "hysteresis_confirmed": bool(kv.get("vams_hysteresis_confirmed", False)),
+                    "hysteresis_status": kv.get("vams_hysteresis_status", "DATA_UNAVAILABLE"),
+                }
+            else:
+                kiss_vams_confirmed[k_tk] = None
+                asset_vams_details[k_tk] = {
+                    "vams_raw": None,
+                    "vams_confirmed_3d": None,
+                    "hysteresis_confirmed": False,
+                    "hysteresis_status": "DATA_UNAVAILABLE",
+                }
+        asset_vams_details["USFR"] = {
+            "vams_raw": 1,
+            "vams_confirmed_3d": 1,
+            "hysteresis_confirmed": True,
+            "hysteresis_status": "COLLATERAL_CASH",
+        }
+
+        vt_vams = kiss_vams_confirmed["VT"]
+        gldm_vams = kiss_vams_confirmed["GLDM"]
+        fbtc_vams = kiss_vams_confirmed["FBTC"]
+
+        # Live Rolling 126D OLS Betas
+        beta_info = FortyTwoMacroEngine.compute_live_rolling_6m_betas(close_df)
 
         kiss_drmo = FortyTwoMacroEngine.compute_kiss_and_drmo(
             market_regime=active_regime,
@@ -810,6 +1093,15 @@ class FortyTwoMacroLiveBuilder:
             fbtc_vams=fbtc_vams,
             drmo_vams_rsi=live_drmo_inputs,
             use_april_2026_gold_rule=True,
+            betas_6m=beta_info["betas_6m_live"],
+            beta_sources=beta_info["beta_sources"],
+            early_risk_off_override=early_risk_off_override,
+            early_override_reason=early_override_reason,
+            early_override_metrics=early_override_metrics,
+            asset_vams_details=asset_vams_details,
+            roro_days_in_state=matrix["roro_days_in_state"],
+            roro_3wk_confirmed=matrix["roro_3wk_confirmed"],
+            roro_since_date=matrix.get("roro_since_date"),
         )
 
         # 4. AUDIT ITEM #2: Live 16-Indicator Positioning Percentiles & Top Crowding Signals
@@ -835,14 +1127,18 @@ class FortyTwoMacroLiveBuilder:
             else 68.0
         )
 
+        # Safe lookup helper for SPY / QQQ RSI inside positioning_percentiles
+        spy_rsi_val = live_drmo_inputs.get("SPY", {}).get("rsi") or 55.0
+        qqq_rsi_val = live_drmo_inputs.get("QQQ", {}).get("rsi") or 55.0
+
         # Sort crowding_etfs by extreme RSI + Flow Z so the most actionable signals appear at top
         crowding_etfs.sort(key=lambda x: abs(x["rsi_14d"] - 50.0) + abs(x["flow_z_3m"]) * 8.0, reverse=True)
         pos_crowding = FortyTwoMacroEngine.compute_positioning_and_crowding(
             positioning_percentiles={
-                "AAII Bulls": round(min(95.0, max(10.0, live_drmo_inputs.get("SPY", {}).get("rsi", 55.0) * 0.85)), 1),
-                "AAII Bears": round(min(95.0, max(10.0, 100.0 - live_drmo_inputs.get("SPY", {}).get("rsi", 55.0) * 0.85)), 1),
-                "AAII Bulls-Bears": round(min(95.0, max(5.0, live_drmo_inputs.get("SPY", {}).get("rsi", 55.0))), 1),
-                "NAAIM Stock %": round(min(98.0, max(15.0, live_drmo_inputs.get("QQQ", {}).get("rsi", 60.0) * 1.15)), 1),
+                "AAII Bulls": round(min(95.0, max(10.0, spy_rsi_val * 0.85)), 1),
+                "AAII Bears": round(min(95.0, max(10.0, 100.0 - spy_rsi_val * 0.85)), 1),
+                "AAII Bulls-Bears": round(min(95.0, max(5.0, spy_rsi_val)), 1),
+                "NAAIM Stock %": round(min(98.0, max(15.0, qqq_rsi_val * 1.15)), 1),
                 "US Equities COT % OI": 54.0,
                 "US Treasurys COT % OI": 18.0,
                 "US Dollar COT % OI": 62.0,
@@ -985,11 +1281,15 @@ class FortyTwoMacroLiveBuilder:
 
         # Macro Weather 6 Cycles & Outlook
         macro_weather = {
-            "roro_persistence_prob": "HIGH (>15d Locked)",
+            "roro_persistence_prob": (
+                f"HIGH (>15d Locked · Day {matrix['roro_days_in_state']})"
+                if matrix["roro_3wk_confirmed"]
+                else f"PENDING (<15d · Day {matrix['roro_days_in_state']}/15)"
+            ),
             "asset_outlooks_1_to_3m": [
-                {"asset": "Stocks (VT/SPY)", "outlook": "BULLISH" if active_regime in ("GOLDILOCKS", "REFLATION") else "BEARISH"},
-                {"asset": "Gold (GLDM)", "outlook": "BULLISH" if gldm_vams >= 0 else "NEUTRAL"},
-                {"asset": "Bitcoin (FBTC)", "outlook": "BULLISH" if fbtc_vams > 0 else "NEUTRAL"},
+                {"asset": "Stocks (VT/SPY)", "outlook": "BULLISH" if (active_regime in ("GOLDILOCKS", "REFLATION") and not early_risk_off_override) else "BEARISH"},
+                {"asset": "Gold (GLDM)", "outlook": "DATA_UNAVAILABLE" if gldm_vams is None else ("BULLISH" if gldm_vams >= 0 else "NEUTRAL")},
+                {"asset": "Bitcoin (FBTC)", "outlook": "DATA_UNAVAILABLE" if fbtc_vams is None else ("BULLISH" if fbtc_vams > 0 else "NEUTRAL")},
                 {"asset": "Bonds (TLT/IEF)", "outlook": "BEARISH" if active_regime in ("REFLATION", "INFLATION") else "BULLISH"},
                 {"asset": "Commodities (PDBC)", "outlook": "BULLISH" if active_regime in ("REFLATION", "INFLATION") else "BEARISH"},
                 {"asset": "US Dollar (UUP)", "outlook": "BEARISH" if active_regime in ("GOLDILOCKS", "REFLATION") else "BULLISH"},
@@ -1005,9 +1305,11 @@ class FortyTwoMacroLiveBuilder:
         }
 
         kiss_exp = kiss_drmo["kiss_portfolio"]["actual_exposures_pct"]
+        kiss_lite_exp = kiss_drmo["kiss_lite_portfolio"]["actual_exposures_pct"]
+        lite_delta = kiss_drmo["kiss_lite_portfolio"].get("portfolio_beta_adjusted_spx_delta_pct")
+        std_delta = kiss_drmo["kiss_portfolio"].get("portfolio_beta_adjusted_spx_delta_pct")
         bear_crowd = pos_crowding.get("active_bearish_crowding_signals", [])
         bull_crowd = pos_crowding.get("active_bullish_crowding_signals", [])
-        as_of_today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
         # Historical Comps & Scouting Benchmarks
         scouting["historical_comps"] = {
@@ -1067,8 +1369,8 @@ class FortyTwoMacroLiveBuilder:
                     f"and bullish capitulation washouts in {bull_crowd if bull_crowd else 'none today'}."
                 ),
                 "plain_english_bullets": [
-                    f"Live Global Macro Risk Matrix: {confirming_counts['REFLATION']} Reflation, {confirming_counts['GOLDILOCKS']} Goldilocks, {confirming_counts['INFLATION']} Inflation, and {confirming_counts['DEFLATION']} Deflation confirming markets (CACRI = {matrix['cacri_pct']}%).",
-                    f"Live KISS Model Portfolio: {kiss_exp['VT']}% Stocks ($VT), {kiss_exp['GLDM']}% Gold ($GLDM), {kiss_exp['FBTC']}% Bitcoin ($FBTC), and {kiss_exp['USFR']}% Cash ($USFR) — carrying a {kiss_drmo['kiss_portfolio']['portfolio_beta_adjusted_spx_delta_pct']}% Beta-Adjusted S&P 500 Delta.",
+                    f"Live Global Macro Risk Matrix: {confirming_counts['REFLATION']} Reflation, {confirming_counts['GOLDILOCKS']} Goldilocks, {confirming_counts['INFLATION']} Inflation, and {confirming_counts['DEFLATION']} Deflation confirming markets (CACRI = {matrix['cacri_pct']}%, RORO {matrix['roro_state']} Day {matrix['roro_days_in_state']}/15).",
+                    f"Live KISS-Lite (0% Crypto): {kiss_lite_exp['VT']}% Stocks ($VT), {kiss_lite_exp['GLDM']}% Gold ($GLDM), {kiss_lite_exp['USFR']}% T-Bill Collateral ($USFR) [SPX Beta Δ: {f'{lite_delta}%' if lite_delta is not None else 'INCOMPLETE_HISTORY'}] | Standard KISS: {kiss_exp['VT']}% VT / {kiss_exp['GLDM']}% GLDM / {kiss_exp['FBTC']}% FBTC / {kiss_exp['USFR']}% USFR [SPX Beta Δ: {f'{std_delta}%' if std_delta is not None else 'INCOMPLETE_HISTORY'}].",
                     f"Live FRED Labor & Profit Monitor: JOLTS Private Openings ({priv_open}%) minus Hires ({priv_hire}%) is +{int(scouting['jolts_fake_job_demand_spread_bps'])} bps, while Corporate Profitability is +{int(scouting['corporate_profitability_model_bps'])} bps.",
                     f"Live Four Horsemen: VVIX/VIX ratio sits at {four_horsemen[0]['current']}x with {four_horsemen[1]['signal']} and {four_horsemen[2]['signal']}.",
                 ],
@@ -1085,6 +1387,7 @@ class FortyTwoMacroLiveBuilder:
             "global_macro_risk_matrix": matrix,
             "kiss_and_drmo": kiss_drmo,
             "kiss_portfolio": kiss_drmo["kiss_portfolio"],
+            "kiss_lite_portfolio": kiss_drmo["kiss_lite_portfolio"],
             "dr_mo_matrix": kiss_drmo["dr_mo_matrix"],
             "grids_35_country": grids_table,
             "grid_economies": grids_table,

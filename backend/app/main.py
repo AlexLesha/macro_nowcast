@@ -171,7 +171,14 @@ async def get_42_macro_dashboard(force: bool = False):
 
         return FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=force)
 
-    return await asyncio.to_thread(_compute)
+    try:
+        return await asyncio.to_thread(_compute)
+    except Exception as exc:
+        logger.error("[42Macro] Dashboard endpoint error: %s", exc, exc_info=True)
+        return JSONResponse(
+            status_code=503,
+            content={"status": "error", "detail": f"{type(exc).__name__}: {exc}"},
+        )
 
 
 @app.get("/api/v1/grid/matrix")

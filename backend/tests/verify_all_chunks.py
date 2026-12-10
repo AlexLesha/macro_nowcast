@@ -116,7 +116,28 @@ class TestAllSevenChunks(unittest.TestCase):
         self.assertIn("factors", scores)
         self.assertGreaterEqual(len(scores["factors"]), 50)
 
-        pod = compute_pod_123_and_fcte_quality_screen()
+        pod_empty = compute_pod_123_and_fcte_quality_screen()
+        self.assertEqual(pod_empty.get("status"), "DATA_UNAVAILABLE")
+
+        sample_fundamentals = pd.DataFrame([
+            {
+                "ticker": "NVDA",
+                "name": "NVIDIA",
+                "sector": "Technology",
+                "benchmark_weight": 6.5,
+                "rev_accel": 12.0,
+                "op_margin_accel": 8.0,
+                "fcf_sales": 42.0,
+                "roic": 60.0,
+                "sh_yield": 5.0,
+                "pe_fwd": 30.0,
+            }
+        ])
+        sample_ohlcv = pd.DataFrame({
+            "ticker": ["NVDA"] * 25,
+            "close": np.linspace(100.0, 130.0, 25),
+        })
+        pod = compute_pod_123_and_fcte_quality_screen(fundamentals_df=sample_fundamentals, ohlcv_df=sample_ohlcv)
         self.assertIn("qualified_candidates", pod)
         self.assertGreaterEqual(len(pod["qualified_candidates"]), 1)
 

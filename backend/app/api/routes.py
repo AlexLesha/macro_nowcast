@@ -726,8 +726,8 @@ def get_quant_signals(ticker: str = "SPY", db: Session = Depends(get_db)):
         ftm = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard()
         ftm_matrix = ftm.get("global_macro_risk_matrix")
         for row in ftm.get("kiss_and_drmo", {}).get("dr_mo_matrix", []):
-            if row.get("ticker"):
-                vams_map[row["ticker"]] = int(row.get("vams_state", 0))
+            if row.get("ticker") and row.get("vams_state") is not None:
+                vams_map[row["ticker"]] = int(row["vams_state"])
     except Exception as e:
         logger.debug(f"Live 42Macro VAMS map fallback: {e}")
 

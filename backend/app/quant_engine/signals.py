@@ -437,81 +437,71 @@ def compute_42_market_grid_regime(
 def compute_kiss_and_dr_mo_portfolios(
     grid_regime: str,
     vams_dict: Dict[str, int],
-    spy_rv_21d: float = 14.2
+    spy_rv_21d: float = 14.2,
+    betas_6m: Optional[Dict[str, Optional[float]]] = None,
+    crypto_free: bool = False,
 ) -> Dict[str, Any]:
-    """KISS Model:
-      Max weights: 60% SPY / 30% GLD / 10% IBIT.
-      Scaled top-down by 10% volatility targeting and bottom-up by VAMS (100%, 50%, 0%).
-      Remainder allocated to USFR / TBIL cash.
-      
-    Dr. Mo 70-Factor Model:
-      Outputs MAX LONG (+100%), HALF LONG (+50%), FLAT (0%), HALF SHORT (-50%),
-      or MAX SHORT (-100%) across institutional sectors, styles, and country ETFs.
     """
-    # ----------------------------------------------------
-    # A. KISS PORTFOLIO
-    # ----------------------------------------------------
-    # Top-Down Vol Target Scale Factor: Target = 10.0% annualized vol
-    vol_target = 10.0
-    top_down_vol_scale = min(1.0, vol_target / max(spy_rv_21d, 5.0))
+    Deprecated compatibility wrapper delegating directly to the canonical 2026 engines:
+    `compute_kiss_2026_portfolio` and `compute_dr_mo_2026_proper_trade`.
+    """
+    vt_vams = vams_dict.get("VT", vams_dict.get("SPY"))
+    gldm_vams = vams_dict.get("GLDM", vams_dict.get("GLD"))
+    fbtc_vams = vams_dict.get("FBTC", vams_dict.get("BTC-USD", vams_dict.get("IBIT")))
 
-    # Bottom-Up VAMS Multipliers
-    # +1 -> 1.0, 0 -> 0.5, -1 -> 0.0
-    def vams_mult(ticker: str) -> float:
-        st = vams_dict.get(ticker, 1)
-        if st > 0:
-            return 1.0
-        elif st == 0:
-            return 0.5
-        else:
-            return 0.0
-
-    mult_spy = vams_mult("SPY")
-    mult_gld = vams_mult("GLD")
-    mult_ibit = vams_mult("IBIT")
-
-    alloc_spy = round(60.0 * top_down_vol_scale * mult_spy, 1)
-    alloc_gld = round(30.0 * top_down_vol_scale * mult_gld, 1)
-    alloc_ibit = round(10.0 * top_down_vol_scale * mult_ibit, 1)
-
-    alloc_cash = round(100.0 - (alloc_spy + alloc_gld + alloc_ibit), 1)
-
+    kiss_2026 = compute_kiss_2026_portfolio(
+        primary_regime=grid_regime,
+        vt_vams=vt_vams,
+        gldm_vams=gldm_vams,
+        fbtc_vams=fbtc_vams,
+        betas_6m=betas_6m,
+        crypto_free=crypto_free,
+    )
+    ew = kiss_2026["executed_weights_pct"]
     kiss_portfolio = {
-        "spy_equities_pct": alloc_spy,
-        "gld_gold_pct": alloc_gld,
-        "ibit_bitcoin_pct": alloc_ibit,
-        "usfr_tbil_cash_pct": alloc_cash,
-        "top_down_vol_scale_factor": round(top_down_vol_scale, 2),
-        "target_vol_pct": vol_target,
+        **kiss_2026,
+        "spy_equities_pct": ew["VT"],
+        "gld_gold_pct": ew["GLDM"],
+        "ibit_bitcoin_pct": ew["FBTC"],
+        "usfr_tbil_cash_pct": ew["USFR"],
         "realized_spy_vol_pct": spy_rv_21d,
     }
 
-    # ----------------------------------------------------
-    # B. DR. MO 70-FACTOR MODEL
-    # ----------------------------------------------------
-    # Evaluates 70 Factors across: US Sectors, Industry Subsectors, Styles/Factors, Countries, Fixed Income, Commodities & FX
-    sectors = ["XLK", "XLE", "XLF", "XLV", "XLI", "XLP", "XLU", "XLY", "XLC", "XLB", "VNQ"]  # 11 SPDR Sectors
-    subsectors = ["XBI", "XHB", "XRT", "SMH", "KRE", "KBE", "ITB", "IYT"]                      # 8 Industry Subsectors
-    styles = ["IWD", "IWF", "MTUM", "QUAL", "USMV", "VLUE", "SIZE", "RSP", "COWZ", "MOAT", "VUG", "VTV", "IWM", "IWN", "IWO"] # 15 Style/Factor ETFs
-    countries = ["EWJ", "EWG", "EWU", "EWC", "EWA", "EPOL", "ARGT", "EWZ", "INDA", "FXI", "EWT", "EWY", "EWW", "EWL", "EEM", "EFA", "VGK"] # 17 Country/Regional ETFs
-    fixed_income = ["TLT", "IEF", "SHY", "HYG", "LQD", "BND", "AGG", "TIP", "MBB", "EMB"]   # 10 Rates & Credit
-    commodities_fx = ["GLD", "SLV", "USO", "UNG", "CPER", "DBA", "UUP", "FXE", "FXY"]         # 9 Commodities & FX
+    from app.quant_engine.forty_two_macro_engine import DR_MO_56_UNIVERSE
 
-    all_70 = sectors + subsectors + styles + countries + fixed_income + commodities_fx  # Exactly 70 institutional factors
+    reg_key = (grid_regime or "REFLATION").upper()[0]
+    if reg_key not in ("G", "R", "I", "D"):
+        reg_key = "R"
 
     dr_mo_signals: List[Dict[str, Any]] = []
-
-    for sym in all_70:
-        v_st = vams_dict.get(sym, 1 if sym in ["XLK", "GLD", "SPY"] else 0)
-        trade = compute_dr_mo_proper_trade(v_st, sym, grid_regime)
-
+    for sym, meta in DR_MO_56_UNIVERSE.items():
+        v_raw = vams_dict.get(sym)
+        if v_raw is None:
+            dr_mo_signals.append({
+                "ticker": sym,
+                "name": meta["name"],
+                "category": meta["category"],
+                "vams_state": None,
+                "signal": "DATA_UNAVAILABLE",
+                "target_exposure_pct": 0.0,
+                "expected_regime_dir": "BULLISH" if meta.get(reg_key, 1) == 1 else "BEARISH",
+            })
+            continue
+        v_st = int(v_raw)
+        is_bull = meta.get(reg_key, 1) == 1
+        trade = compute_dr_mo_2026_proper_trade(
+            vams_state=v_st,
+            is_historically_bullish_in_regime=is_bull,
+            is_equity_or_crypto=bool(meta.get("is_equity_or_crypto", True)),
+        )
         dr_mo_signals.append({
             "ticker": sym,
+            "name": meta["name"],
+            "category": meta["category"],
             "vams_state": v_st,
             "signal": trade["recommendation"],
-            "target_exposure_pct": trade["size_multiplier"] * 100.0,
-            "empirical_expected_value": trade["empirical_expected_value"],
-            "empirical_win_rate": trade["empirical_win_rate"],
+            "target_exposure_pct": round(trade["size_multiplier"] * 100.0, 1),
+            "expected_regime_dir": "BULLISH" if is_bull else "BEARISH",
         })
 
     return {
@@ -524,25 +514,6 @@ def compute_kiss_and_dr_mo_portfolios(
 # ==============================================================================
 # 5. POD 1-2-3 & FCTE QUALITY SCREEN ENGINE
 # ==============================================================================
-
-# Representative S&P 500 institutional universe for Pod 1-2-3 and FCTE screening
-SP500_UNIVERSE_BASELINE = [
-    {"ticker": "NVDA", "name": "NVIDIA", "sector": "Technology", "benchmark_weight": 6.8, "rev_accel": 12.5, "op_margin_accel": 8.2, "fcf_sales": 44.5, "roic": 62.0, "sh_yield": 0.8, "pe_fwd": 32.0},
-    {"ticker": "AAPL", "name": "Apple", "sector": "Technology", "benchmark_weight": 6.9, "rev_accel": 3.8, "op_margin_accel": 2.1, "fcf_sales": 28.0, "roic": 54.0, "sh_yield": 3.8, "pe_fwd": 28.5},
-    {"ticker": "MSFT", "name": "Microsoft", "sector": "Technology", "benchmark_weight": 6.4, "rev_accel": 4.5, "op_margin_accel": 3.4, "fcf_sales": 32.5, "roic": 31.0, "sh_yield": 1.9, "pe_fwd": 30.2},
-    {"ticker": "AMZN", "name": "Amazon", "sector": "Consumer Discretionary", "benchmark_weight": 3.8, "rev_accel": 5.2, "op_margin_accel": 6.8, "fcf_sales": 12.0, "roic": 19.5, "sh_yield": 0.2, "pe_fwd": 34.0},
-    {"ticker": "META", "name": "Meta Platforms", "sector": "Communication", "benchmark_weight": 2.6, "rev_accel": 8.4, "op_margin_accel": 7.5, "fcf_sales": 36.0, "roic": 34.0, "sh_yield": 2.8, "pe_fwd": 24.5},
-    {"ticker": "GOOGL", "name": "Alphabet", "sector": "Communication", "benchmark_weight": 3.9, "rev_accel": 4.1, "op_margin_accel": 3.2, "fcf_sales": 27.5, "roic": 28.0, "sh_yield": 3.2, "pe_fwd": 20.8},
-    {"ticker": "LLY", "name": "Eli Lilly", "sector": "Healthcare", "benchmark_weight": 1.6, "rev_accel": 14.2, "op_margin_accel": 9.5, "fcf_sales": 22.0, "roic": 26.5, "sh_yield": 1.1, "pe_fwd": 36.0},
-    {"ticker": "JPM", "name": "JPMorgan Chase", "sector": "Financials", "benchmark_weight": 1.4, "rev_accel": 2.8, "op_margin_accel": 1.8, "fcf_sales": 18.0, "roic": 17.5, "sh_yield": 4.2, "pe_fwd": 12.8},
-    {"ticker": "AVGO", "name": "Broadcom", "sector": "Technology", "benchmark_weight": 1.8, "rev_accel": 11.2, "op_margin_accel": 6.4, "fcf_sales": 38.0, "roic": 24.0, "sh_yield": 2.5, "pe_fwd": 26.0},
-    {"ticker": "XOM", "name": "Exxon Mobil", "sector": "Energy", "benchmark_weight": 1.1, "rev_accel": -1.5, "op_margin_accel": -2.2, "fcf_sales": 14.5, "roic": 16.0, "sh_yield": 6.5, "pe_fwd": 13.5},
-    {"ticker": "COST", "name": "Costco", "sector": "Consumer Staples", "benchmark_weight": 0.9, "rev_accel": 3.2, "op_margin_accel": 1.2, "fcf_sales": 4.5, "roic": 22.0, "sh_yield": 1.4, "pe_fwd": 46.0},
-    {"ticker": "TSLA", "name": "Tesla", "sector": "Consumer Discretionary", "benchmark_weight": 1.5, "rev_accel": -2.8, "op_margin_accel": -4.5, "fcf_sales": 6.0, "roic": 11.0, "sh_yield": 0.0, "pe_fwd": 75.0},
-    {"ticker": "UNH", "name": "UnitedHealth", "sector": "Healthcare", "benchmark_weight": 1.2, "rev_accel": 2.1, "op_margin_accel": -0.8, "fcf_sales": 8.5, "roic": 15.0, "sh_yield": 2.1, "pe_fwd": 18.5},
-    {"ticker": "HD", "name": "Home Depot", "sector": "Consumer Discretionary", "benchmark_weight": 0.8, "rev_accel": 1.1, "op_margin_accel": 0.5, "fcf_sales": 11.0, "roic": 38.0, "sh_yield": 3.1, "pe_fwd": 24.0},
-    {"ticker": "PG", "name": "Procter & Gamble", "sector": "Consumer Staples", "benchmark_weight": 0.8, "rev_accel": 1.4, "op_margin_accel": 1.1, "fcf_sales": 16.0, "roic": 20.0, "sh_yield": 3.9, "pe_fwd": 24.5},
-]
 
 
 def compute_pod_123_and_fcte_quality_screen(
@@ -574,7 +545,16 @@ def compute_pod_123_and_fcte_quality_screen(
     elif isinstance(fundamentals_df, list) and len(fundamentals_df) > 0:
         candidates = fundamentals_df
     else:
-        candidates = SP500_UNIVERSE_BASELINE
+        return {
+            "status": "DATA_UNAVAILABLE",
+            "candidates": [],
+            "qualified_candidates": [],
+            "top_conviction_longs": [],
+            "top_underweight_candidates": [],
+            "full_screen_results": [],
+            "ranked_universe_count": 0,
+            "error": "No live fundamentals supplied",
+        }
 
     # Extract 63D momentum if ohlcv_df supplied or fetch live
     mom_63d_map: Dict[str, float] = {}
@@ -665,7 +645,9 @@ def compute_pod_123_and_fcte_quality_screen(
     top_shorts = [s for s in results if s["conviction_tier"] == "POD_123_UNDERWEIGHT_CANDIDATE"]
 
     return _sanitize_floats({
+        "status": "OK",
         "ranked_universe_count": len(results),
+        "candidates": top_longs,
         "top_conviction_longs": top_longs,
         "top_underweight_candidates": top_shorts,
         "qualified_candidates": top_longs,
@@ -770,7 +752,7 @@ def compute_dr_mo_proper_trade(vams_state: int, ticker: str, top_down_regime: st
 
 
 def compute_dr_mo_2026_proper_trade(
-    vams_state: int,
+    vams_state: Optional[int],
     is_historically_bullish_in_regime: bool,
     is_equity_or_crypto: bool
 ) -> Dict[str, Any]:
@@ -779,18 +761,20 @@ def compute_dr_mo_2026_proper_trade(
     - If asset should be Bullish in current Market Regime:
       * Bullish VAMS (+1) -> LONG: Max Position (100%)
       * Neutral VAMS (0)  -> LONG: Half Position (50%)
-      * Bearish VAMS (-1) -> No Position (0%)
+      * Bearish VAMS (-1) -> No Position (Counter-Trend VAMS) (0%)
     - If asset should be Bearish in current Market Regime:
       * Bearish VAMS (-1) -> SHORT: Max Position (-100%)
-      * Neutral VAMS (0)  -> No Position (0%) if Equity/Crypto; else SHORT: Half Position (-50%)
-      * Bullish VAMS (+1) -> No Position (0%)
+      * Neutral VAMS (0)  -> No Position (No Equity/Crypto Half-Shorts) if Equity/Crypto; else SHORT: Half Position (-50%)
+      * Bullish VAMS (+1) -> No Position (Counter-Trend VAMS) (0%)
     """
+    if vams_state is None:
+        return {"recommendation": "DATA_UNAVAILABLE", "size_multiplier": 0.0}
     if is_historically_bullish_in_regime:
         if vams_state == 1:
             return {"recommendation": "LONG: Max Position", "size_multiplier": 1.0}
         elif vams_state == 0:
             return {"recommendation": "LONG: Half Position", "size_multiplier": 0.5}
-        return {"recommendation": "No Position", "size_multiplier": 0.0}
+        return {"recommendation": "No Position (Counter-Trend VAMS)", "size_multiplier": 0.0}
     else:
         if vams_state == -1:
             return {"recommendation": "SHORT: Max Position", "size_multiplier": -1.0}
@@ -798,61 +782,118 @@ def compute_dr_mo_2026_proper_trade(
             if is_equity_or_crypto:
                 return {"recommendation": "No Position (No Equity/Crypto Half-Shorts)", "size_multiplier": 0.0}
             return {"recommendation": "SHORT: Half Position", "size_multiplier": -0.5}
-        return {"recommendation": "No Position", "size_multiplier": 0.0}
+        return {"recommendation": "No Position (Counter-Trend VAMS)", "size_multiplier": 0.0}
 
 
 def compute_kiss_2026_portfolio(
     primary_regime: str,
-    vt_vams: int,
-    gldm_vams: int,
-    fbtc_vams: int,
-    gold_rule: str = "april_2026_conditional"
+    vt_vams: Optional[int],
+    gldm_vams: Optional[int],
+    fbtc_vams: Optional[int],
+    gold_rule: str = "april_2026_conditional",
+    betas_6m: Optional[Dict[str, Optional[float]]] = None,
+    crypto_free: bool = False,
+    early_risk_off_override: bool = False,
+    early_override_reason: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    KISS 2026 Exact Sizing Rules (from 42 Macro April 11 & June 3, 2026 Reports):
-    - Default Tickers: 60% Stocks ($VT), 30% Gold ($GLDM), 10% Bitcoin ($FBTC), Cash ($USFR).
-    - Top-Down Risk Management Overlay:
-      * Stocks ($VT): 60% in GOLDILOCKS or REFLATION; cut in half to 30% in INFLATION or DEFLATION.
-      * Gold ($GLDM):
-        - If 'april_2026_conditional' (default): 30% in GOLDILOCKS, REFLATION, or DEFLATION; cut in half to 15% in INFLATION.
-        - If 'jan_2026_fixed': 30% fixed across all 4 regimes.
-      * Bitcoin ($FBTC): 10% in GOLDILOCKS or REFLATION; cut in half to 5% in INFLATION or DEFLATION.
-    - Bottom-Up VAMS Overlay:
-      * Bullish (+1) = 100% of Target
-      * Neutral (0)  = 50% of Target
-      * Bearish (-1) = 0% of Target
-    - Residual allocated to $USFR (WisdomTree Floating Rate Treasury Fund).
+    KISS 2026 Exact Sizing Rules (Standard 60/30/10 & Crypto-Free KISS-Lite 65/35/0):
+    - Standard (`crypto_free=False`): 60% $VT, 30% $GLDM (15% INFLATION), 10% $FBTC, Cash $USFR; Risk-Off halves VT/FBTC.
+    - KISS-Lite (`crypto_free=True`): 65% $VT, 35% $GLDM (17.5% INFLATION), 0% $FBTC, Cash $USFR; Risk-Off halves VT.
+    - Early Credit/Vol Risk-Off Override: forces `is_risk_on=False` immediately on credit/vol stress.
+    - Uses live rolling 126d OLS betas (`betas_6m`) and never fabricates static defaults.
     """
-    reg = primary_regime.upper()
-    is_risk_on = reg in ["GOLDILOCKS", "REFLATION"]
+    reg = (primary_regime or "DEFLATION").upper()
+    is_risk_on = False if early_risk_off_override else (reg in ["GOLDILOCKS", "REFLATION"])
+    risk_off_trigger_source = (
+        "EARLY_CREDIT_VOL_OVERRIDE"
+        if early_risk_off_override
+        else ("REGIME_RISK_ON" if is_risk_on else "REGIME_RISK_OFF")
+    )
 
-    vt_target = 0.60 if is_risk_on else 0.30
-    if gold_rule == "april_2026_conditional":
-        gldm_target = 0.15 if reg == "INFLATION" else 0.30
+    if crypto_free:
+        vt_target = 0.65 if is_risk_on else 0.325
+        if gold_rule == "april_2026_conditional":
+            gldm_target = 0.175 if reg == "INFLATION" else 0.35
+        else:
+            gldm_target = 0.35
+        fbtc_target = 0.0
+        max_targets = {"VT": 65.0, "GLDM": 35.0, "FBTC": 0.0}
     else:
-        gldm_target = 0.30
-    fbtc_target = 0.10 if is_risk_on else 0.05
+        vt_target = 0.60 if is_risk_on else 0.30
+        if gold_rule == "april_2026_conditional":
+            gldm_target = 0.15 if reg == "INFLATION" else 0.30
+        else:
+            gldm_target = 0.30
+        fbtc_target = 0.10 if is_risk_on else 0.05
+        max_targets = {"VT": 60.0, "GLDM": 30.0, "FBTC": 10.0}
 
     targets = {"VT": vt_target, "GLDM": gldm_target, "FBTC": fbtc_target}
-    vams_states = {"VT": vt_vams, "GLDM": gldm_vams, "FBTC": fbtc_vams}
-    betas_6m = {"USFR": 0.0, "VT": 1.0, "GLDM": 0.5, "FBTC": 2.0}
+    vams_states = {"VT": vt_vams, "GLDM": gldm_vams, "FBTC": 0 if crypto_free else fbtc_vams}
+    missing_vams_tickers = [
+        tk for tk in (["VT", "GLDM"] if crypto_free else ["VT", "GLDM", "FBTC"])
+        if vams_states[tk] is None
+    ]
 
-    executed_weights = {}
+    executed_weights: Dict[str, float] = {}
     for ticker, target in targets.items():
         v = vams_states[ticker]
-        scalar = 1.0 if v == 1 else (0.5 if v == 0 else 0.0)
+        if v is None:
+            scalar = 0.0
+        else:
+            scalar = 1.0 if v == 1 else (0.5 if v == 0 else 0.0)
         executed_weights[ticker] = round(target * scalar * 100.0, 2)
 
     executed_weights["USFR"] = round(max(0.0, 100.0 - sum(executed_weights.values())), 2)
-    portfolio_spx_beta_delta = round(
-        sum((executed_weights[k] / 100.0) * betas_6m[k] for k in ["VT", "GLDM", "FBTC"]) * 100.0, 1
-    )
 
+    pct_of_max = {
+        "USFR": round(executed_weights["USFR"], 1),
+        "VT": round((executed_weights["VT"] / max_targets["VT"]) * 100.0, 1) if max_targets["VT"] > 0 else 0.0,
+        "GLDM": round((executed_weights["GLDM"] / max_targets["GLDM"]) * 100.0, 1) if max_targets["GLDM"] > 0 else 0.0,
+        "FBTC": round((executed_weights["FBTC"] / max_targets["FBTC"]) * 100.0, 1) if max_targets["FBTC"] > 0 else 0.0,
+    }
+
+    live_betas: Dict[str, Optional[float]] = {
+        "USFR": 0.0,
+        "VT": betas_6m.get("VT") if betas_6m else None,
+        "GLDM": betas_6m.get("GLDM") if betas_6m else None,
+        "FBTC": betas_6m.get("FBTC") if betas_6m else (0.0 if crypto_free else None),
+    }
+    required_beta_keys = ("VT", "GLDM") if crypto_free else ("VT", "GLDM", "FBTC")
+    has_complete_betas = betas_6m is not None and all(live_betas.get(k) is not None for k in required_beta_keys)
+
+    if has_complete_betas:
+        beta_status = "LIVE_OLS_126D"
+        portfolio_spx_beta_delta: Optional[float] = round(
+            sum(
+                executed_weights[k] * float(live_betas[k])
+                for k in required_beta_keys
+                if live_betas.get(k) is not None
+            ),
+            1,
+        )
+    else:
+        beta_status = "INCOMPLETE_HISTORY"
+        portfolio_spx_beta_delta = None
+
+    targets_pct = {k: round(v * 100.0, 1) for k, v in targets.items()}
     return {
+        "mode": "KISS_LITE" if crypto_free else "STANDARD",
+        "crypto_free": crypto_free,
+        "market_regime": primary_regime,
         "is_risk_on": is_risk_on,
-        "target_weights_pct": {k: round(v * 100.0, 1) for k, v in targets.items()},
+        "early_risk_off_override": early_risk_off_override,
+        "early_override_reason": early_override_reason,
+        "risk_off_trigger_source": risk_off_trigger_source,
+        "target_weights_pct": targets_pct,
+        "targets_pct": dict(targets_pct),
         "executed_weights_pct": executed_weights,
-        "portfolio_beta_adjusted_spx_delta_pct": portfolio_spx_beta_delta
+        "actual_exposures_pct": dict(executed_weights),
+        "pct_of_max_exposure": pct_of_max,
+        "betas_6m_live": live_betas,
+        "beta_status": beta_status,
+        "portfolio_beta_adjusted_spx_delta_pct": portfolio_spx_beta_delta,
+        "missing_vams_tickers": missing_vams_tickers,
     }
 
 

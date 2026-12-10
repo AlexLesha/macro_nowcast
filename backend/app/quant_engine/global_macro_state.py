@@ -194,9 +194,28 @@ class GlobalMacroStateManager:
                     live_42 = FortyTwoMacroLiveBuilder.build_live_42macro_dashboard(force=force_refresh)
                 grid_matrix = (live_42 or {}).get("global_macro_risk_matrix", {})
                 grid_regime = grid_matrix.get("active_regime_label", grid_regime)
+                kiss_lite_raw = ((live_42 or {}).get("kiss_and_drmo") or {}).get("kiss_lite_portfolio") or {}
+                kiss_lite_summary = (
+                    {
+                        "mode": kiss_lite_raw.get("mode", "KISS_LITE"),
+                        "crypto_free": True,
+                        "is_risk_on": kiss_lite_raw.get("is_risk_on"),
+                        "actual_exposures_pct": kiss_lite_raw.get("actual_exposures_pct"),
+                        "portfolio_beta_adjusted_spx_delta_pct": kiss_lite_raw.get("portfolio_beta_adjusted_spx_delta_pct"),
+                        "beta_status": kiss_lite_raw.get("beta_status"),
+                        "risk_off_trigger_source": kiss_lite_raw.get("risk_off_trigger_source"),
+                        "early_risk_off_override": kiss_lite_raw.get("early_risk_off_override"),
+                        "early_override_reason": kiss_lite_raw.get("early_override_reason"),
+                        "roro_days_in_state": kiss_lite_raw.get("roro_days_in_state"),
+                        "roro_3wk_confirmed": kiss_lite_raw.get("roro_3wk_confirmed"),
+                    }
+                    if kiss_lite_raw
+                    else {}
+                )
                 if (live_42 or {}).get("move_index") is not None:
                     move_val = float(live_42["move_index"])
             except Exception as e:
+                kiss_lite_summary = {}
                 logger.debug(f"[GlobalMacroStateManager] 42 Macro live check notice: {e}")
 
             # Macro Throttle calculation
@@ -294,6 +313,7 @@ class GlobalMacroStateManager:
                 "labor_and_pmi": _labor_pmi_summary_safe(),
                 "cross_asset_alpha": _cross_asset_alpha_summary_safe(),
                 "prometheus_signals": _prometheus_signals_summary_safe(),
+                "kiss_lite_summary": kiss_lite_summary,
                 "_cache_tier": "live_computed",
                 "_cache_age_sec": 0.0,
             }

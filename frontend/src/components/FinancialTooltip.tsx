@@ -619,6 +619,30 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "Price vs 21D EMA & 21D EMA vs 63D EMA (Volatility Adjusted)",
     explanation: "Volatility-Adjusted Momentum Score: identifies whether the underlying trend is Bullish (+1), Neutral (0), or Bearish (-1) after removing market noise.",
   },
+  "RORO": {
+    formula: "42 Macro Risk-On / Risk-Off 3-Week Persistence Filter (>= 15 Trading Days)",
+    explanation: "Tracks consecutive trading days the 42-Market Global Macro Risk Matrix stays Risk-On (Goldilocks/Reflation) or Risk-Off (Inflation/Deflation) to filter false regime whipsaws.",
+  },
+  "6M BETA": {
+    formula: "Cov(r_Asset, r_SPY) / Var(r_SPY) [Trailing 126 Trading Days]",
+    explanation: "Live rolling 6-month OLS sensitivity of each KISS sleeve ($VT, $GLDM, $FBTC) relative to the S&P 500, used to compute net portfolio SPX Beta Delta.",
+  },
+  "HY OAS OVERRIDE": {
+    formula: "HY OAS 20D > +50 bps OR (VIX9D/VIX > 1.05 & SOFR-IORB > +10 bps)",
+    explanation: "Early credit & volatility circuit breaker that forces KISS into Risk-Off defensive sizing immediately instead of waiting for the 15-day RORO persistence filter.",
+  },
+  "KISS-LITE": {
+    formula: "Crypto-Free Portfolio: 65% $VT / 35% $GLDM / 0% $FBTC + $USFR Residual",
+    explanation: "IBKR-ready crypto-free version of 42 Macro's KISS Portfolio: removes Bitcoin ($FBTC), scales Global Equities ($VT) to 65% and Gold ($GLDM) to 35% in Risk-On (halved in Risk-Off / Inflation), and parks residual cash in $USFR/$SGOV T-Bill collateral.",
+  },
+  "KISS": {
+    formula: "Standard Portfolio: 60% $VT / 30% $GLDM / 10% $FBTC + $USFR Residual",
+    explanation: "42 Macro systematic Keep-It-Simple Portfolio combining Top-Down Regime targets with Bottom-Up 3-close VAMS momentum sizing.",
+  },
+  "DR. MO": {
+    formula: "Top-Down Regime Expected Direction × Bottom-Up VAMS State",
+    explanation: "42 Macro Discretionary Risk Management Overlay: takes Max/Half Long when regime + VAMS align, Max Short in bearish regimes, and strictly bans Equity/Crypto Half-Shorts on neutral VAMS.",
+  },
   "SLOAN ACCRUAL RATIO": {
     formula: "[Net Income - (Operating Cash Flow - Capex)] / Total Assets",
     explanation: "Measures earnings quality. Ratios below 0% mean reported earnings are backed by hard cash flow; high positive ratios indicate accounting paper profits.",
