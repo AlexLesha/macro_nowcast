@@ -3519,7 +3519,7 @@ You MUST respond strictly with valid JSON conforming to this schema:
                     if jensens_alpha_ann_pct > 5.0 and top_sec.get("regime_fit") == "BULLISH"
                     else (
                         "IDIOSYNCRATIC ALPHA OUTLIER (Generating Alpha Independently of Sector Beta)"
-                        if jensens_alpha_ann_pct > 8.0
+                        if jensens_alpha_ann_pct > 0.0
                         else (
                             "PURE MACRO/SECTOR BETA VEHICLE (High R^2; Trade Strictly With Sector VAMS)"
                             if r_squared_pct >= 60.0
@@ -3617,8 +3617,11 @@ You MUST respond strictly with valid JSON conforming to this schema:
                     break
 
         # Keyless SEC EDGAR XBRL fallback if SBC or DD&A was missing from Yahoo Finance
+        edgar_verified = False
         if sbc == 0.0 or dda == 0.0:
             edgar_facts = cls.fetch_sec_edgar_xbrl_facts(ticker)
+            if isinstance(edgar_facts, dict) and edgar_facts:
+                edgar_verified = any(k in edgar_facts for k in ("ocf", "sbc", "capex", "dda"))
             if ocf == 0.0 and "ocf" in edgar_facts:
                 ocf = edgar_facts["ocf"]
             if sbc == 0.0 and "sbc" in edgar_facts:
@@ -3647,7 +3650,7 @@ You MUST respond strictly with valid JSON conforming to this schema:
             "true_fcf_conversion_pct": true_fcf_conversion_pct,
             "sloan_accrual_ratio_pct": sloan_accrual_pct,
             "capex_to_dda_depletion_ratio": capex_to_dda,
-            "sec_edgar_xbrl_verified": True,
+            "sec_edgar_xbrl_verified": edgar_verified,
             "earnings_quality_flag": (
                 "HIGH CASH QUALITY (Low Accruals & Strong True FCF Conversion)"
                 if sloan_accrual_pct <= 2.0 and true_fcf_conversion_pct >= 75.0
@@ -3864,9 +3867,10 @@ You MUST respond strictly with valid JSON conforming to this schema:
         market_cap = float(info.get("marketCap", 0) or 0)
         fcf_per_share = round(fcf / shares, 2) if shares > 0 else 0.0
         fcf_yield_pct = round((fcf / market_cap) * 100.0, 2) if market_cap > 0 else None
+        spot_px = float(info.get("currentPrice") or info.get("regularMarketPrice") or info.get("previousClose") or 0.0)
         pe_to_fcf = (
-            round(forward_pe / fcf_per_share, 2)
-            if (forward_pe is not None and fcf_per_share > 0.1)
+            round(spot_px / fcf_per_share, 2)
+            if (spot_px > 0 and fcf_per_share > 0.1)
             else None
         )
         fcf_y_val = fcf_yield_pct or 0.0

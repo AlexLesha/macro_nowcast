@@ -192,7 +192,7 @@ class TestAllSevenChunks(unittest.TestCase):
         self.assertIn("MACROPULSE.ALPHA", export_html.text)
         self.assertIn("Executive Summary", export_html.text)
         self.assertIn("Framework Synthesis", export_html.text)
-        self.assertIn("Speculation Matrix", export_html.text)
+        self.assertIn("Trade Ideas", export_html.text)
 
 
 if __name__ == "__main__":

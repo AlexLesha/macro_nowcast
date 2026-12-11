@@ -245,10 +245,10 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
                 HEADLINE CPI NOWCAST
               </span>
               <div className="text-base font-black font-mono text-rose-400">
-                +{inflation.headline_cpi_nowcast_yoy}%
+                {Number(inflation.headline_cpi_nowcast_yoy ?? 0) >= 0 ? "+" : ""}{inflation.headline_cpi_nowcast_yoy}%
               </div>
               <span className="text-xs text-slate-500 font-mono">
-                +{inflation.headline_cpi_nowcast_mom}% MOM
+                {Number(inflation.headline_cpi_nowcast_mom ?? 0) >= 0 ? "+" : ""}{inflation.headline_cpi_nowcast_mom}% MOM
               </span>
             </div>
 
@@ -257,10 +257,10 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
                 CORE PCE NOWCAST
               </span>
               <div className="text-base font-black font-mono text-amber-400">
-                +{inflation.core_pce_nowcast_yoy}%
+                {Number(inflation.core_pce_nowcast_yoy ?? 0) >= 0 ? "+" : ""}{inflation.core_pce_nowcast_yoy}%
               </div>
               <span className="text-xs text-slate-500 font-mono">
-                +{inflation.core_pce_nowcast_mom}% MOM
+                {Number(inflation.core_pce_nowcast_mom ?? 0) >= 0 ? "+" : ""}{inflation.core_pce_nowcast_mom}% MOM
               </span>
             </div>
           </div>
@@ -274,35 +274,48 @@ export const MacroNowcastCard: React.FC<MacroNowcastProps> = () => {
               <div className="flex justify-between">
                 <span className="text-slate-300">Vector 1: Brent Energy / Fuel (20%)</span>
                 <span className="font-bold text-slate-200">
-                  +{inflation.three_fourteen_vectors.energy_vector.contribution_cpi_pct}% contribution
+                  {Number(inflation?.three_fourteen_vectors?.energy_vector?.contribution_cpi_pct ?? 0) >= 0 ? "+" : ""}
+                  {inflation?.three_fourteen_vectors?.energy_vector?.contribution_cpi_pct ?? 0}% contribution
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-300">Vector 2: Shelter Rent Decay (35%)</span>
                 <span className="font-bold text-slate-200">
-                  +{inflation.three_fourteen_vectors.shelter_vector.contribution_cpi_pct}% contribution
+                  {Number(inflation?.three_fourteen_vectors?.shelter_vector?.contribution_cpi_pct ?? 0) >= 0 ? "+" : ""}
+                  {inflation?.three_fourteen_vectors?.shelter_vector?.contribution_cpi_pct ?? 0}% contribution
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-300">Vector 3: Wage &amp; Sticky Labor (45%)</span>
                 <span className="font-bold text-slate-200">
-                  +{inflation.three_fourteen_vectors.wage_labor_vector.contribution_cpi_pct}% contribution
+                  {Number(inflation?.three_fourteen_vectors?.wage_labor_vector?.contribution_cpi_pct ?? 0) >= 0 ? "+" : ""}
+                  {inflation?.three_fourteen_vectors?.wage_labor_vector?.contribution_cpi_pct ?? 0}% contribution
                 </span>
               </div>
             </div>
           </div>
 
           {/* Prometheus Demand vs Supply Breakdown */}
-          <div className="bg-[#0a101c] p-3 rounded border border-slate-800 font-mono text-sm">
-            <div className="flex justify-between text-slate-400 mb-1">
-              <span>DEMAND PRESSURE (SERVICES/WAGES): +{promDecomp.demand_pressure_score}σ</span>
-              <span>SUPPLY PRESSURE (ENERGY/GOODS): +{promDecomp.supply_pressure_score}σ</span>
-            </div>
-            <div className="h-2 w-full bg-slate-900 rounded-full overflow-hidden flex border border-slate-800">
-              <div style={{ width: "65%" }} className="bg-rose-500" title="Demand 65%" />
-              <div style={{ width: "35%" }} className="bg-amber-500" title="Supply 35%" />
-            </div>
-          </div>
+          {(() => {
+            const dScore = Number(promDecomp?.demand_pressure_score ?? 0);
+            const sScore = Number(promDecomp?.supply_pressure_score ?? 0);
+            const dMag = Math.max(0.05, Math.abs(dScore));
+            const sMag = Math.max(0.05, Math.abs(sScore));
+            const dPct = Math.round((dMag / (dMag + sMag)) * 100);
+            const sPct = 100 - dPct;
+            return (
+              <div className="bg-[#0a101c] p-3 rounded border border-slate-800 font-mono text-sm">
+                <div className="flex justify-between text-slate-400 mb-1">
+                  <span>DEMAND PRESSURE (SERVICES/WAGES): {dScore >= 0 ? "+" : ""}{dScore}σ</span>
+                  <span>SUPPLY PRESSURE (ENERGY/GOODS): {sScore >= 0 ? "+" : ""}{sScore}σ</span>
+                </div>
+                <div className="h-2 w-full bg-slate-900 rounded-full overflow-hidden flex border border-slate-800">
+                  <div style={{ width: `${dPct}%` }} className="bg-rose-500" title={`Demand ${dPct}%`} />
+                  <div style={{ width: `${sPct}%` }} className="bg-amber-500" title={`Supply ${sPct}%`} />
+                </div>
+              </div>
+            );
+          })()}
 
           {forwardPricesLead && (
             <div className="mt-3 p-2.5 rounded border border-rose-900/50 bg-[#120d1a] text-xs font-mono flex flex-wrap items-center justify-between gap-2">

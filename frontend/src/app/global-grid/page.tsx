@@ -294,9 +294,18 @@ export default function GlobalGridHistoricalPage() {
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-3">
           <div className="text-xs text-slate-400 font-mono">Dominant Global Regime</div>
           <div className="text-base font-bold text-purple-300 mt-1">
-            {data?.summary_kpis.dominant_regime ?? "INFLATION (I)"}
+            {data?.summary_kpis.dominant_regime ?? "DATA_UNAVAILABLE"}
           </div>
-          <div className="text-xs text-slate-400 mt-0.5">Growth &darr; / Inflation &uarr;</div>
+          <div className="text-xs text-slate-400 mt-0.5">
+            {(() => {
+              const r = String(data?.summary_kpis?.dominant_regime || "").toUpperCase();
+              if (r.includes("GOLDILOCKS")) return "Growth ↑ / Inflation ↓";
+              if (r.includes("REFLATION")) return "Growth ↑ / Inflation ↑";
+              if (r.includes("INFLATION")) return "Growth ↓ / Inflation ↑";
+              if (r.includes("DEFLATION")) return "Growth ↓ / Inflation ↓";
+              return "Live Macro Regime";
+            })()}
+          </div>
         </div>
 
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-3">

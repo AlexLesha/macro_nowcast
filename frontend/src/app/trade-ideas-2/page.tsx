@@ -68,6 +68,11 @@ function TradeIdeas2Content() {
 
   const handleLogIdea = async (idea: any) => {
     const key = `${idea.algorithm}-${idea.ticker}`;
+    const livePx = Number(idea.live_price);
+    if (!Number.isFinite(livePx) || livePx <= 0) {
+      setLoggedMap((prev) => ({ ...prev, [key]: "No Live Px" }));
+      return;
+    }
     setLoggedMap((prev) => ({ ...prev, [key]: "..." }));
     try {
       const tk = String(idea.raw_ticker || extractFirstTicker(idea.ticker)).replace("$", "");
@@ -86,7 +91,7 @@ function TradeIdeas2Content() {
           ticker: tk,
           engine_source: engMap[alg] || alg || "TRADE_IDEAS_2",
           direction: dir,
-          entry_price: Number(idea.live_price || 100.0),
+          entry_price: livePx,
           stop_price: idea.risk_levels?.stop_loss != null ? Number(idea.risk_levels.stop_loss) : null,
           risk_budget_pct: 1.0,
           ibkr_structure: idea.ibkr_payoff_structure?.structure || idea.actionable_direction || "Shares",

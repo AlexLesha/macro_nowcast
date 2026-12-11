@@ -720,7 +720,7 @@ class VPEngine:
             real_m2_yoy = (real_m2.pct_change(12) * 100.0).dropna()
             ind_yoy = (aligned["ind"].pct_change(12) * 100.0).dropna()
             cpi_yoy = (aligned["cpi"].pct_change(12) * 100.0).dropna()
-            ex_liq = (real_m2_yoy - ind_yoy - 0.5 * cpi_yoy).dropna()
+            ex_liq = (real_m2_yoy - ind_yoy).dropna()
             if not ex_liq.empty:
                 excess_liq_yoy_pct = round(float(ex_liq.iloc[-1]), 2)
                 excess_liq_z = _latest_z(ex_liq, window=60)
@@ -1322,10 +1322,11 @@ class VPEngine:
                     eq_p = eq_s[-2][1] if len(eq_s) >= 2 else (assets_s[-2][1] * 0.4)
                     ic_p = max(1e6, debt_p + eq_p)
                     d_ic = ic_t - ic_p
-                    if abs(d_ic) > max(1e6, ic_t * 0.01):
+                    if d_ic > max(1e6, ic_t * 0.01):
                         raw_mroic = (((ebit_t - ebit_prev) * 0.79) / d_ic) * 100.0
                         marginal_roic_pct = round(float(np.clip(raw_mroic, -60.0, 80.0)), 2)
                     else:
+                        # Shrinking invested capital (buybacks/deleveraging): avoid sign flip; fall back to average ROIC
                         marginal_roic_pct = roic_pct
 
             return {
@@ -1376,7 +1377,7 @@ class VPEngine:
             ic_p = max(1e6, debt_p + eq_p)
             roic = round(((ebit_t * 0.79) / ic_t) * 100.0, 2)
             d_ic = ic_t - ic_p
-            if abs(d_ic) > max(1e6, ic_t * 0.01) and ebit_p != 0.0:
+            if d_ic > max(1e6, ic_t * 0.01) and ebit_p != 0.0:
                 mroic = round(float(np.clip((((ebit_t - ebit_p) * 0.79) / d_ic) * 100.0, -60.0, 80.0)), 2)
             else:
                 mroic = roic

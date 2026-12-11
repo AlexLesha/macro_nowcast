@@ -23,10 +23,7 @@ if not _env_path.exists():
 if _env_path.exists():
     load_dotenv(dotenv_path=_env_path)
 
-DEFAULT_DATABASE_URL = (
-    "postgresql://neondb_owner:npg_LM5QwGfatrD6@ep-hidden-truth-bebfk8zp-pooler.c-9.us-east-2.aws.neon.tech/neondb"
-    "?sslmode=require&channel_binding=require"
-)
+DEFAULT_DATABASE_URL = f"sqlite:///{(BASE_DIR / 'macro_pulse.db').as_posix()}"
 _raw_db_url = (os.getenv("DATABASE_URL") or DEFAULT_DATABASE_URL).strip()
 
 if _raw_db_url.startswith("sqlite:///."):
@@ -54,17 +51,31 @@ class Settings:
     VERSION: str = "3.0.0"
     APP_NAME: str = "MacroPulse Alpha Engine"
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
-    DEBUG: bool = True
+    DEBUG: bool = os.getenv("ENVIRONMENT", "development").strip().lower() != "production"
     PORT: int = int(os.getenv("PORT", "8000"))
 
-    CORS_ORIGINS: List[str] = [
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:8000",
-        "http://127.0.0.1:8000",
-        "https://macro-nowcast.pages.dev",
-        "https://macro-nowcast-wdw2.onrender.com",
-    ]
+    @staticmethod
+    def _parse_cors_origins() -> List[str]:
+        base = [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+            "https://macro-nowcast.pages.dev",
+            "https://macro-nowcast-wdw2.onrender.com",
+        ]
+        raw = (os.getenv("CORS_ORIGINS") or "").strip()
+        if raw:
+            try:
+                import json as _json
+                parsed = _json.loads(raw)
+                if isinstance(parsed, list):
+                    base.extend(str(u).strip() for u in parsed if str(u).strip())
+            except Exception:
+                base.extend(u.strip() for u in raw.split(",") if u.strip())
+        return list(dict.fromkeys(base))
+
+    CORS_ORIGINS: List[str] = _parse_cors_origins()
 
     # 1. Registered Institutional & Cloud API Keys (Loaded from .env / Environment)
     FRED_API_KEY: str = (os.getenv("FRED_API_KEY") or "").strip()
@@ -83,11 +94,13 @@ class Settings:
         or os.getenv("OPENAI_OR_GEMINI_API_KEY")
         or ""
     ).strip()
-    LLM_API_KEY: str = GROQ_API_KEY or GEMINI_API_KEY
+    LLM_API_KEY: str = GROQ_API_KEY
     COINGECKO_API_KEY: str = (os.getenv("COINGECKO_API_KEY") or "").strip()
     EIA_API_KEY: str = (os.getenv("EIA_API_KEY") or "").strip()
     ALPHA_API_KEY: str = (os.getenv("ALPHA_API_KEY") or os.getenv("ALPHAVANTAGE_API_KEY") or "").strip()
     MARKETDATA_API_TOKEN: str = (os.getenv("MARKETDATA_API_TOKEN") or "").strip()
+    FMP_API_KEY: str = (os.getenv("FMP_API_KEY") or "").strip()
+    IBKR_GATEWAY_URL: str = (os.getenv("IBKR_GATEWAY_URL") or "").strip()
 
     # Email Alert & Cron Notification Dispatcher Settings
     SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
@@ -242,8 +255,31 @@ def fetch_massive_stock_financials(ticker: str) -> List[Dict[str, Any]]:
 
 
 def fetch_tiingo_single_ticker(ticker: str, start_date: str = "2024-01-01") -> pd.DataFrame:
-    """Routes single-ticker failover through Massive REST (`https://api.massive.com/v2/aggs/...`) instead of legacy Tiingo."""
-    return fetch_polygon_single_ticker(ticker, start_date=start_date)
+    """Fetches daily adjusted close/volume from Tiingo REST API when TIINGO_API_KEY is configured."""
+    token = (settings.TIINGO_API_KEY or "").strip()
+    if not token or ticker.startswith("^") or "=" in ticker:
+        return pd.DataFrame()
+    clean_tk = ticker.strip().replace(".", "-")
+    url = f"https://api.tiingo.com/tiingo/daily/{clean_tk}/prices"
+    headers = {"Authorization": f"Token {token}", "Content-Type": "application/json"}
+    params = {"startDate": start_date}
+    try:
+        with httpx.Client(headers=headers, timeout=5.0) as client:
+            r = client.get(url, params=params)
+            if r.status_code == 200:
+                rows = r.json() or []
+                if isinstance(rows, list) and rows:
+                    df = pd.DataFrame(rows)
+                    df["date"] = pd.to_datetime(df["date"]).dt.tz_localize(None)
+                    df = df.set_index("date").sort_index()
+                    close_col = "adjClose" if "adjClose" in df.columns else "close"
+                    vol_col = "adjVolume" if "adjVolume" in df.columns else "volume"
+                    df["Close"] = pd.to_numeric(df.get(close_col), errors="coerce")
+                    df["Volume"] = pd.to_numeric(df.get(vol_col, 0), errors="coerce").fillna(0.0)
+                    return df[["Close", "Volume"]].dropna(subset=["Close"])
+    except Exception:
+        pass
+    return pd.DataFrame()
 
 
 def fetch_polygon_single_ticker(ticker: str, start_date: str = "2024-01-01") -> pd.DataFrame:

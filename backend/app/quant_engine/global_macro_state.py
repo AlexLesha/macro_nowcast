@@ -159,7 +159,7 @@ class GlobalMacroStateManager:
                 inflation_series=headline_cpi_yoy
             )
             current_quad = quads.get("current_quad", "Quad 3")
-            fwd_quad = quads.get("forward_1q_quad", "Quad 4")
+            fwd_quad = quads.get("forward_1q_quad") or quads.get("next_quarter_quad") or current_quad
             quad_probs = quads.get("quad_probabilities", {"Q1": 0.10, "Q2": 0.20, "Q3": 0.50, "Q4": 0.20})
 
             # 2. Unified US Net Liquidity, Global Liquidity & Bond Stress Suite (single evaluation)
@@ -219,7 +219,8 @@ class GlobalMacroStateManager:
                         circuit_breaker_red=True,
                     )
                 grid_matrix = (live_42 or {}).get("global_macro_risk_matrix", {})
-                grid_regime = grid_matrix.get("active_regime_label", grid_regime)
+                grid_regime = grid_matrix.get("primary_regime") or grid_regime
+                grid_regime_label = grid_matrix.get("active_regime_label", grid_regime)
                 kiss_lite_raw = ((live_42 or {}).get("kiss_and_drmo") or {}).get("kiss_lite_portfolio") or {}
                 kiss_lite_summary = (
                     {
@@ -270,13 +271,27 @@ class GlobalMacroStateManager:
 
             accord_2_watch = (real_rate_share > 70.0 and move_val > 105.0) or (accord_prob >= 55.0) or (net_liq_val is not None and net_liq_val < 5700.0)
 
-            # 5. Options Microstructure & OpEx Calendar
+            # 5. Options Microstructure & OpEx Calendar (hydrate live SPY GEX strikes from OptionsLab v7)
             opex_cal = calculate_opex_calendar()
             spy_spot = float(vol_proxies.get("spy_price", 590.0))
-            gamma_flip = round(spy_spot * 0.993, 2)
-            call_wall = round(spy_spot * 1.018, 2)
-            put_wall = round(spy_spot * 0.975, 2)
-            dealer_regime = "POSITIVE_GAMMA_STABILIZING" if spy_spot >= gamma_flip else "NEGATIVE_GAMMA_ACCELERATING"
+            gamma_flip: Optional[float] = None
+            call_wall: Optional[float] = None
+            put_wall: Optional[float] = None
+            dealer_regime = "DATA_UNAVAILABLE"
+            try:
+                opt_v7 = StockCompressedStore.get_macro_liquidity_payload("options_lab_v7_SPY", max_age_seconds=7 * 86400)
+                if opt_v7 and isinstance(opt_v7.get("module_1_gex_and_collar"), dict):
+                    m1 = opt_v7["module_1_gex_and_collar"]
+                    if m1.get("gamma_flip") is not None:
+                        gamma_flip = round(float(m1["gamma_flip"]), 2)
+                    if m1.get("call_wall") is not None:
+                        call_wall = round(float(m1["call_wall"]), 2)
+                    if m1.get("put_wall") is not None:
+                        put_wall = round(float(m1["put_wall"]), 2)
+                    if gamma_flip is not None:
+                        dealer_regime = "POSITIVE_GAMMA_STABILIZING" if spy_spot >= gamma_flip else "NEGATIVE_GAMMA_ACCELERATING"
+            except Exception:
+                pass
 
             payload = {
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(),
@@ -285,7 +300,7 @@ class GlobalMacroStateManager:
                     "hedgeye_monthly_quad_label": current_quad,
                     "hedgeye_forward_1q": f"QUAD_{fwd_quad.replace('Quad ', '')}",
                     "forty_two_macro_grid": grid_regime,
-                    "active_regime_label": grid_regime,
+                    "active_regime_label": locals().get("grid_regime_label", grid_regime),
                     "quad_probabilities": quad_probs,
                     "real_gdp_nowcast_yoy": round(real_gdp_yoy, 2),
                     "headline_cpi_nowcast_yoy": round(headline_cpi_yoy, 2),

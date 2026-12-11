@@ -124,7 +124,7 @@ export default function FortyTwoMacroSubPage() {
     if (selectedStance === "LONG") return tradeStr.startsWith("LONG");
     if (selectedStance === "SHORT") return tradeStr.startsWith("SHORT");
     if (selectedStance === "FLAT") {
-      return tradeStr.includes("No Position") || tradeStr.includes("Half") || tradeStr === "DATA_UNAVAILABLE";
+      return tradeStr.includes("No Position") || tradeStr === "DATA_UNAVAILABLE";
     }
     return true;
   });
@@ -361,7 +361,7 @@ export default function FortyTwoMacroSubPage() {
               Top-Down: Global Macro Risk Matrix (42 Markets)
             </h2>
             <span className="text-xs font-mono text-emerald-400">
-              Signal Strength: {matrix.strength_of_signal_pct ?? 83}%
+              Signal Strength: {matrix.strength_of_signal_pct ?? "—"}%
             </span>
           </div>
           <p className="text-xs text-slate-400 mb-4">
@@ -400,7 +400,7 @@ export default function FortyTwoMacroSubPage() {
                   <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className={`h-full ${colorBar}`}
-                      style={{ width: `${Math.min(100, Math.max(4, share * 1.8))}%` }}
+                      style={{ width: `${Math.min(100, Math.max(2, share))}%` }}
                     />
                   </div>
                 </div>
@@ -975,7 +975,9 @@ export default function FortyTwoMacroSubPage() {
           <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2">
             <div className="text-slate-400">JOLTS Fake Job Demand Spread</div>
             <div className="text-base font-bold text-amber-400">
-              +{scouting.jolts_fake_job_demand_spread_bps ?? 100} bps
+              {scouting.jolts_fake_job_demand_spread_bps != null
+                ? `${Number(scouting.jolts_fake_job_demand_spread_bps) >= 0 ? "+" : ""}${scouting.jolts_fake_job_demand_spread_bps} bps`
+                : "DATA_UNAVAILABLE"}
             </div>
             <div className="rounded bg-slate-950/50 border border-slate-800 p-2 text-xs font-sans text-slate-300">
               <div className="font-semibold text-slate-200">Historical Comps:</div>
@@ -992,16 +994,18 @@ export default function FortyTwoMacroSubPage() {
           <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2">
             <div className="text-slate-400">Corporate Profitability Model</div>
             <div className="text-base font-bold text-emerald-400">
-              +{scouting.corporate_profitability_model_bps ?? 671} bps
+              {scouting.corporate_profitability_model_bps != null
+                ? `${Number(scouting.corporate_profitability_model_bps) >= 0 ? "+" : ""}${scouting.corporate_profitability_model_bps} bps`
+                : "DATA_UNAVAILABLE"}
             </div>
             <div className="rounded bg-slate-950/50 border border-slate-800 p-2 text-xs font-sans text-slate-300">
               <div className="font-semibold text-slate-200">Historical Comps:</div>
               <div>• 10Y Mean: +584 bps</div>
-              <div>• Z-Score: +{comps.corporate_profitability?.z_score ?? "0.72"}σ</div>
+              <div>• Z-Score: {comps.corporate_profitability?.z_score != null ? `${Number(comps.corporate_profitability.z_score) >= 0 ? "+" : ""}${comps.corporate_profitability.z_score}σ` : "—"}</div>
               <div>• Recession Warning Level: &lt;+300 bps</div>
             </div>
             <p className="text-xs text-slate-400 font-sans">
-              N-GDP YoY minus (ULC YoY − Productivity YoY). Above historical baseline, supporting corporate margins.
+              N-GDP YoY minus ULC YoY (FRED ULCNFB already nets productivity). Compares corporate margin impulse vs 10Y mean.
             </p>
           </div>
 
@@ -1009,17 +1013,23 @@ export default function FortyTwoMacroSubPage() {
           <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2">
             <div className="text-slate-400">OIS-Derived Fed Neutral Spread</div>
             <div className="text-base font-bold text-rose-400">
-              +{scouting.ois_neutral_rate_model?.cutting_cycle_spread_bps ?? 73} to +
-              {scouting.ois_neutral_rate_model?.hiking_cycle_spread_bps ?? 86} bps
+              {scouting.ois_neutral_rate_model?.cutting_cycle_spread_bps != null
+                ? `${Number(scouting.ois_neutral_rate_model.cutting_cycle_spread_bps) >= 0 ? "+" : ""}${scouting.ois_neutral_rate_model.cutting_cycle_spread_bps}`
+                : "—"}{" "}
+              to{" "}
+              {scouting.ois_neutral_rate_model?.hiking_cycle_spread_bps != null
+                ? `${Number(scouting.ois_neutral_rate_model.hiking_cycle_spread_bps) >= 0 ? "+" : ""}${scouting.ois_neutral_rate_model.hiking_cycle_spread_bps}`
+                : "—"}{" "}
+              bps
             </div>
             <div className="rounded bg-slate-950/50 border border-slate-800 p-2 text-xs font-sans text-slate-300">
               <div className="font-semibold text-slate-200">Policy Benchmark:</div>
-              <div>• EFFR: {scouting.ois_neutral_rate_model?.effr_pct ?? 3.88}%</div>
-              <div>• OIS Neutral Floor: {scouting.ois_neutral_rate_model?.ois_floor_neutral_pct ?? 4.61}%</div>
-              <div>• Policy Bias: Accommodative Gap</div>
+              <div>• EFFR: {scouting.ois_neutral_rate_model?.effr_pct ?? "—"}%</div>
+              <div>• Neutral Proxy Floor: {scouting.ois_neutral_rate_model?.ois_floor_neutral_pct ?? "—"}%</div>
+              <div>• Policy Bias: {scouting.ois_neutral_rate_model?.policy_bias || "—"}</div>
             </div>
             <p className="text-xs text-slate-400 font-sans">
-              Market-implied neutral rate indicates current EFFR remains accommodative vs long-term equilibrium.
+              Market-implied neutral proxy compares EFFR against 2Y/5Y Treasury benchmarks.
             </p>
           </div>
 
@@ -1027,7 +1037,9 @@ export default function FortyTwoMacroSubPage() {
           <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2">
             <div className="text-slate-400">Approx. NTM Treasury Supply</div>
             <div className="text-base font-bold text-cyan-300">
-              ${(scouting.ntm_marketable_treasury_supply_bn ?? 12234).toLocaleString()}B
+              {scouting.ntm_marketable_treasury_supply_bn != null
+                ? `$${Number(scouting.ntm_marketable_treasury_supply_bn).toLocaleString()}B`
+                : "DATA_UNAVAILABLE"}
             </div>
             <div className="rounded bg-slate-950/50 border border-slate-800 p-2 text-xs font-sans text-slate-300">
               <div className="font-semibold text-slate-200">Historical Comps:</div>
@@ -1040,6 +1052,62 @@ export default function FortyTwoMacroSubPage() {
             </p>
           </div>
         </div>
+
+        {(data.fab_5_recession_indicators || data.fiscal_true_interest_expense) && (
+          <div className="mt-4 pt-4 border-t border-slate-800 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs font-mono">
+            {data.fab_5_recession_indicators && (
+              <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-200 uppercase">42M Fab-5 Recession Indicators (FRED Live)</span>
+                  <span
+                    className={`px-2 py-0.5 rounded border text-[10px] font-bold ${
+                      data.fab_5_recession_indicators.status === "RECESSION_WARNING"
+                        ? "border-rose-500/60 bg-rose-950/50 text-rose-300"
+                        : data.fab_5_recession_indicators.status === "WATCH"
+                          ? "border-amber-500/60 bg-amber-950/50 text-amber-300"
+                          : "border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
+                    }`}
+                  >
+                    {data.fab_5_recession_indicators.status} ({data.fab_5_recession_indicators.triggered_count ?? 0}/
+                    {data.fab_5_recession_indicators.total_evaluated ?? 0})
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {safeArray<any>(data.fab_5_recession_indicators.indicators).map((ind, i) => (
+                    <span
+                      key={i}
+                      className={`px-2 py-1 rounded border text-[11px] ${
+                        ind.recession_trigger
+                          ? "border-rose-600/50 bg-rose-950/40 text-rose-200"
+                          : "border-slate-700 bg-slate-950/60 text-slate-300"
+                      }`}
+                    >
+                      {ind.name}: <strong>{ind.value}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {data.fiscal_true_interest_expense && (
+              <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-200 uppercase">Federal Debt Service Burden (FRED BEA)</span>
+                  <span className="px-2 py-0.5 rounded border border-cyan-500/40 bg-cyan-950/40 text-cyan-300 text-[10px] font-bold">
+                    {data.fiscal_true_interest_expense.interest_pct_of_tax_receipts != null
+                      ? `${data.fiscal_true_interest_expense.interest_pct_of_tax_receipts}% of Tax Receipts`
+                      : "DATA_UNAVAILABLE"}
+                  </span>
+                </div>
+                <p className="text-slate-400 font-sans text-xs">
+                  Annualized federal interest payments ($
+                  {data.fiscal_true_interest_expense.fed_interest_payments_bn ?? "—"}B) vs current federal tax receipts ($
+                  {data.fiscal_true_interest_expense.fed_current_tax_receipts_bn ?? "—"}B).
+                </p>
+              </div>
+            )}
+          </div>
+        )}
       </section>
     </div>
   );

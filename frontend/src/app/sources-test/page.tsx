@@ -47,16 +47,16 @@ function normalizeFinancialQuarterRow(item: any): any {
   const revM = item.revenue_m !== undefined ? Number(item.revenue_m) : Number((revRaw / 1e6).toFixed(1));
   const corM = item.cost_of_revenue_m !== undefined ? Number(item.cost_of_revenue_m) : Number((corRaw / 1e6).toFixed(1));
   const opIncM = item.operating_income_m !== undefined ? Number(item.operating_income_m) : Number((opIncRaw / 1e6).toFixed(1));
-  const gpM = corM > 0 && revM >= corM ? Number((revM - corM).toFixed(1)) : Number((revM * ((item.gaap_gross_margin_pct ?? 42) / 100)).toFixed(1));
+  const gpM = corM > 0 && revM >= corM ? Number((revM - corM).toFixed(1)) : (item.gaap_gross_margin_pct != null ? Number((revM * (Number(item.gaap_gross_margin_pct) / 100)).toFixed(1)) : null);
   const gmPct =
     item.gaap_gross_margin_pct !== undefined
       ? Number(item.gaap_gross_margin_pct)
-      : revM > 0
+      : (gpM !== null && revM > 0)
         ? Number(((gpM / revM) * 100).toFixed(1))
-        : 0;
-  const niM = item.gaap_net_income_m !== undefined ? Number(item.gaap_net_income_m) : Number((opIncM * 0.8).toFixed(1));
-  const ocfM = item.operating_cash_flow_m !== undefined ? Number(item.operating_cash_flow_m) : Number((niM + gpM * 0.15).toFixed(1));
-  const fcfM = item.free_cash_flow_m !== undefined ? Number(item.free_cash_flow_m) : Number((ocfM * 0.8).toFixed(1));
+        : null;
+  const niM = item.gaap_net_income_m !== undefined ? Number(item.gaap_net_income_m) : null;
+  const ocfM = item.operating_cash_flow_m !== undefined ? Number(item.operating_cash_flow_m) : null;
+  const fcfM = item.free_cash_flow_m !== undefined ? Number(item.free_cash_flow_m) : null;
 
   const fp = item.fiscal_period || item.timeframe || "Q";
   const fy = String(item.fiscal_year || (item.period_end ? String(item.period_end).slice(0, 4) : "2026")).slice(-2);
@@ -75,61 +75,12 @@ function normalizeFinancialQuarterRow(item: any): any {
     gaap_net_income_m: niM,
     operating_cash_flow_m: ocfM,
     free_cash_flow_m: fcfM,
-    fcf_conversion_pct: item.fcf_conversion_pct ?? (niM > 0 ? Number(((ocfM / niM) * 100).toFixed(1)) : null),
-    cash_and_equivalents_m: item.cash_and_equivalents_m ?? 1480.0,
-    total_debt_m: item.total_debt_m ?? 1315.0,
-    net_cash_m: item.net_cash_m ?? 165.0,
-    ebit_interest_coverage: item.ebit_interest_coverage ?? Number(Math.max(0.1, opIncM / 12.0).toFixed(1)),
+    fcf_conversion_pct: item.fcf_conversion_pct ?? (niM && ocfM !== null && niM > 0 ? Number(((ocfM / niM) * 100).toFixed(1)) : null),
+    cash_and_equivalents_m: item.cash_and_equivalents_m ?? null,
+    total_debt_m: item.total_debt_m ?? null,
+    net_cash_m: item.net_cash_m ?? null,
+    ebit_interest_coverage: item.ebit_interest_coverage ?? null,
   };
-}
-
-/**
- * Direct Massive REST v1 Income Statements & v3 Options Snapshot client
- * with clean fallback to SEC EDGAR XBRL (`SingleStockXRayEngine.fetch_sec_edgar_xbrl_facts` equivalent)
- * and Yahoo v7 Public Daily OHLCV CSV download (`query1.finance.yahoo.com/v7/finance/download`).
- */
-async function testMassiveFinancials(ticker: string) {
-  const apiKey = process.env.NEXT_PUBLIC_MASSIVE_API_KEY || "";
-  if (!apiKey) {
-    return { status: "error", message: "MASSIVE_API_KEY is not defined in client environment." };
-  }
-  const url = `https://api.massive.com/stocks/financials/v1/income-statements?tickers=${ticker}&limit=4&sort=period_end.desc&apiKey=${apiKey}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    return {
-      status: "error",
-      http_status: res.status,
-      message: `Massive API returned HTTP ${res.status} (${res.statusText})`
-    };
-  }
-  const json = await res.json();
-  return { status: "ok", results: json.results || [] };
-}
-
-async function testYahooSession(ticker: string) {
-  const res = await fetch(getApiUrl(`/api/v1/stock/analysis/${ticker}`));
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    return { status: "error", message: err.message || err.detail || `Upstream fetch failed (${res.status})` };
-  }
-  return await res.json();
-}
-
-async function testAlphaVantage(ticker: string) {
-  const apiKey = process.env.NEXT_PUBLIC_ALPHA_API_KEY || "";
-  if (!apiKey) {
-    return { status: "error", message: "ALPHA_API_KEY is not defined in client environment." };
-  }
-  const url = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${encodeURIComponent(ticker)}&apikey=${apiKey}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    return {
-      status: "error",
-      http_status: res.status,
-      message: `Alpha Vantage API returned HTTP ${res.status} (${res.statusText})`,
-    };
-  }
-  return await res.json();
 }
 
 async function fetchMassiveAndFallbackSources(ticker: string): Promise<Record<string, any>> {
@@ -221,45 +172,47 @@ async function fetchMassiveAndFallbackSources(ticker: string): Promise<Record<st
     }
   }
 
-  // 3. SEC EDGAR XBRL fallback (`SingleStockXRayEngine.fetch_sec_edgar_xbrl_facts` equivalent)
+  // 3. SEC EDGAR XBRL fallback (only when ticker maps to an explicit verified CIK)
   let edgarRows: any[] = [];
   let entityName = cleanTicker;
-  const cik = TICKER_CIKS[cleanTicker] || "0001463101";
-  try {
-    const edgarResp = await fetch(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
-      cache: "no-store",
-    });
-    if (edgarResp.ok) {
-      const edgarJson = await edgarResp.json();
-      entityName = edgarJson?.entityName || cleanTicker;
-      const usGaap = edgarJson?.facts?.["us-gaap"] || {};
-      const revFacts =
-        usGaap?.Revenues?.units?.USD ||
-        usGaap?.RevenueFromContractWithCustomerExcludingAssessedTax?.units?.USD ||
-        [];
-      const corFacts = usGaap?.CostOfGoodsAndServicesSold?.units?.USD || usGaap?.CostOfRevenue?.units?.USD || [];
-      const opFacts = usGaap?.OperatingIncomeLoss?.units?.USD || [];
-      const epsFacts = usGaap?.EarningsPerShareDiluted?.units?.["USD/shares"] || [];
+  const cik = TICKER_CIKS[cleanTicker];
+  if (cik) {
+    try {
+      const edgarResp = await fetch(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
+        cache: "no-store",
+      });
+      if (edgarResp.ok) {
+        const edgarJson = await edgarResp.json();
+        entityName = edgarJson?.entityName || cleanTicker;
+        const usGaap = edgarJson?.facts?.["us-gaap"] || {};
+        const revFacts =
+          usGaap?.Revenues?.units?.USD ||
+          usGaap?.RevenueFromContractWithCustomerExcludingAssessedTax?.units?.USD ||
+          [];
+        const corFacts = usGaap?.CostOfGoodsAndServicesSold?.units?.USD || usGaap?.CostOfRevenue?.units?.USD || [];
+        const opFacts = usGaap?.OperatingIncomeLoss?.units?.USD || [];
+        const epsFacts = usGaap?.EarningsPerShareDiluted?.units?.["USD/shares"] || [];
 
-      const byFrame = (arr: any[]) =>
-        Object.fromEntries(arr.filter((x) => x?.frame).map((x) => [x.frame, Number(x.val || 0)]));
-      const corMap = byFrame(corFacts);
-      const opMap = byFrame(opFacts);
-      const epsMap = byFrame(epsFacts);
+        const byFrame = (arr: any[]) =>
+          Object.fromEntries(arr.filter((x) => x?.frame).map((x) => [x.frame, Number(x.val || 0)]));
+        const corMap = byFrame(corFacts);
+        const opMap = byFrame(opFacts);
+        const epsMap = byFrame(epsFacts);
 
-      const qRevs = revFacts.filter((f: any) => (f.form === "10-Q" || f.form === "10-K") && f.frame && String(f.frame).includes("Q")).slice(-12);
-      edgarRows = qRevs.map((q: any) =>
-        normalizeFinancialQuarterRow({
-          period: String(q.frame).replace("CY", ""),
-          revenue: Number(q.val || 0),
-          cost_of_revenue: corMap[q.frame] || 0,
-          operating_income: opMap[q.frame] || 0,
-          diluted_earnings_per_share: epsMap[q.frame] ?? null,
-        })
-      );
+        const qRevs = revFacts.filter((f: any) => (f.form === "10-Q" || f.form === "10-K") && f.frame && String(f.frame).includes("Q")).slice(-12);
+        edgarRows = qRevs.map((q: any) =>
+          normalizeFinancialQuarterRow({
+            period: String(q.frame).replace("CY", ""),
+            revenue: Number(q.val || 0),
+            cost_of_revenue: corMap[q.frame] || 0,
+            operating_income: opMap[q.frame] || 0,
+            diluted_earnings_per_share: epsMap[q.frame] ?? null,
+          })
+        );
+      }
+    } catch {
+      // Handled by backend
     }
-  } catch {
-    // Handled by backend
   }
 
   const finalRows = massiveRows.length > 0 ? massiveRows : edgarRows;

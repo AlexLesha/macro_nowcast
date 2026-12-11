@@ -197,23 +197,47 @@ export default function CommoditiesAlternativesPage() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg bg-slate-900/60 border border-slate-800/80 text-xs font-mono">
             <div>
               <span className="text-slate-400 block">Commercial Crude:</span>
-              <span className="text-white font-bold">{s1.eia_live_inventories?.us_crude_commercial_mbbl}M bbl</span>
-              <span className="text-amber-400 block text-xs">Z = {s1.eia_live_inventories?.crude_inventory_52w_z}σ (Tight)</span>
+              <span className="text-white font-bold">
+                {s1.eia_live_inventories?.us_crude_commercial_mbbl != null
+                  ? `${s1.eia_live_inventories.us_crude_commercial_mbbl}M bbl`
+                  : "DATA_UNAVAILABLE"}
+              </span>
+              <span className="text-amber-400 block text-xs">
+                {s1.eia_live_inventories?.crude_inventory_52w_z != null
+                  ? `Z = ${Number(s1.eia_live_inventories.crude_inventory_52w_z) >= 0 ? "+" : ""}${s1.eia_live_inventories.crude_inventory_52w_z}σ`
+                  : "EIA Key Required"}
+              </span>
             </div>
             <div>
               <span className="text-slate-400 block">Strategic Reserve (SPR):</span>
-              <span className="text-white font-bold">{s1.eia_live_inventories?.us_spr_mbbl}M bbl</span>
-              <span className="text-rose-400 block text-xs">38% Below 2020 Peak</span>
+              <span className="text-white font-bold">
+                {s1.eia_live_inventories?.us_spr_mbbl != null
+                  ? `${s1.eia_live_inventories.us_spr_mbbl}M bbl`
+                  : "DATA_UNAVAILABLE"}
+              </span>
+              <span className="text-slate-400 block text-xs">US DOE Weekly WCSSTUS1</span>
             </div>
             <div>
               <span className="text-slate-400 block">Total Oil Cover:</span>
-              <span className="text-cyan-300 font-bold">{s1.eia_live_inventories?.combined_oil_days_cover || 31.4} Days</span>
+              <span className="text-cyan-300 font-bold">
+                {s1.eia_live_inventories?.combined_oil_days_cover != null
+                  ? `${s1.eia_live_inventories.combined_oil_days_cover} Days`
+                  : "DATA_UNAVAILABLE"}
+              </span>
               <span className="text-slate-400 block text-xs">Historic Avg: 55 Days</span>
             </div>
             <div>
               <span className="text-slate-400 block">NatGas Storage:</span>
-              <span className="text-white font-bold">{s1.eia_live_inventories?.natgas_working_storage_bcf} Bcf</span>
-              <span className="text-emerald-400 block text-xs">Z = +{s1.eia_live_inventories?.natgas_inventory_52w_z}σ (Normal)</span>
+              <span className="text-white font-bold">
+                {s1.eia_live_inventories?.natgas_working_storage_bcf != null
+                  ? `${s1.eia_live_inventories.natgas_working_storage_bcf} Bcf`
+                  : "DATA_UNAVAILABLE"}
+              </span>
+              <span className="text-emerald-400 block text-xs">
+                {s1.eia_live_inventories?.natgas_inventory_52w_z != null
+                  ? `Z = ${Number(s1.eia_live_inventories.natgas_inventory_52w_z) >= 0 ? "+" : ""}${s1.eia_live_inventories.natgas_inventory_52w_z}σ`
+                  : "EIA Key Required"}
+              </span>
             </div>
           </div>
 

@@ -42,6 +42,19 @@ export default function UnifiedNowcastDashboard() {
   const [vpRadar, setVpRadar] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isSyncingHoldings, setIsSyncingHoldings] = useState(false);
+  const [summaryKissMode, setSummaryKissMode] = useState<"lite" | "standard">("lite");
+
+  const handleCftcSync = async () => {
+    setIsSyncingHoldings(true);
+    try {
+      await fetch(getApiUrl("/api/v1/liquidity-allocation?force=true"), { cache: "no-store" });
+      await fetchDashboardData(true);
+    } catch (err) {
+      console.error("Error syncing CFTC COT:", err);
+    } finally {
+      setIsSyncingHoldings(false);
+    }
+  };
   const [showEconomyConfirm, setShowEconomyConfirm] = useState(false);
   const [economyResyncState, setEconomyResyncState] = useState<{
     status: "IDLE" | "RUNNING" | "COMPLETED" | "FAILED";
@@ -242,8 +255,11 @@ export default function UnifiedNowcastDashboard() {
     liquidity?.global_liquidity_tap ??
     null;
 
-  // KISS weights synchronized with live 42 Macro KISS Portfolio
-  const liveKissExp = execData?.card_a_kiss_portfolio?.actual_exposures_pct;
+  // KISS weights synchronized with live 42 Macro KISS-Lite (0% Crypto) or Standard KISS Portfolio
+  const liveKissExp =
+    summaryKissMode === "lite"
+      ? (execData?.card_a_kiss_lite_portfolio?.actual_exposures_pct || execData?.card_a_kiss_portfolio?.actual_exposures_pct)
+      : execData?.card_a_kiss_portfolio?.actual_exposures_pct;
   const kissAlloc = liveKissExp
     ? {
         spy_equities_pct: Number(liveKissExp.VT ?? liveKissExp.SPY ?? 0),
@@ -350,7 +366,9 @@ export default function UnifiedNowcastDashboard() {
             <div className="text-xs font-mono text-slate-400 flex items-center gap-1 pt-0.5">
               <TrendingUp className="h-3 w-3 text-emerald-400" />
               <span>4W Impulse: </span>
-              <span className="text-emerald-400 font-bold">+{netLiq4wImpulse}%</span>
+              <span className={Number(netLiq4wImpulse) >= 0 ? "text-emerald-400 font-bold" : "text-rose-400 font-bold"}>
+                {Number(netLiq4wImpulse) >= 0 ? "+" : ""}{netLiq4wImpulse}%
+              </span>
             </div>
           </div>
 
@@ -771,21 +789,38 @@ export default function UnifiedNowcastDashboard() {
                 <PieChart className="h-4 w-4" />
               </div>
               <div>
-                <h3 className="text-base font-mono font-bold text-slate-100">KISS 60/30/10 MODEL</h3>
-                <p className="text-xs font-mono text-slate-400">Vol-Targeted &amp; VAMS-Scaled Allocation</p>
+                <h3 className="text-base font-mono font-bold text-slate-100">
+                  {summaryKissMode === "lite" ? "KISS-LITE 65/35 MODEL" : "KISS 60/30/10 MODEL"}
+                </h3>
+                <p className="text-xs font-mono text-slate-400">
+                  {summaryKissMode === "lite" ? "Crypto-Free IBKR Sleeve (0% BTC)" : "Standard Vol-Targeted & VAMS-Scaled"}
+                </p>
               </div>
             </div>
-            <span className="text-xs font-mono px-2 py-0.5 rounded bg-cyan-950 text-cyan-400 border border-cyan-800">
-              10% VOL TARGET
-            </span>
+            <div className="flex items-center gap-1 text-[10px] font-mono">
+              <button
+                type="button"
+                onClick={() => setSummaryKissMode("lite")}
+                className={`px-2 py-0.5 rounded border transition ${summaryKissMode === "lite" ? "bg-cyan-600 text-white border-cyan-500" : "bg-slate-900 text-slate-400 border-slate-700"}`}
+              >
+                Lite
+              </button>
+              <button
+                type="button"
+                onClick={() => setSummaryKissMode("standard")}
+                className={`px-2 py-0.5 rounded border transition ${summaryKissMode === "standard" ? "bg-blue-600 text-white border-blue-500" : "bg-slate-900 text-slate-400 border-slate-700"}`}
+              >
+                Std
+              </button>
+            </div>
           </div>
 
           {/* Allocation Weights */}
           <div className="space-y-3 font-mono text-sm">
             <div>
               <div className="flex justify-between text-slate-300 mb-1">
-                <span className="font-semibold text-cyan-400">$SPY (Equities)</span>
-                <span>{kissAlloc.spy_equities_pct}% (Max: 60%)</span>
+                <span className="font-semibold text-cyan-400">$VT (Global Equities)</span>
+                <span>{kissAlloc.spy_equities_pct}% (Max: {summaryKissMode === "lite" ? "65%" : "60%"})</span>
               </div>
               <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
                 <div className="bg-cyan-500 h-full rounded-full" style={{ width: `${kissAlloc.spy_equities_pct}%` }} />
@@ -794,8 +829,8 @@ export default function UnifiedNowcastDashboard() {
 
             <div>
               <div className="flex justify-between text-slate-300 mb-1">
-                <span className="font-semibold text-amber-400">$GLD (Physical Gold)</span>
-                <span>{kissAlloc.gld_gold_pct}% (Max: 30%)</span>
+                <span className="font-semibold text-amber-400">$GLDM (Physical Gold)</span>
+                <span>{kissAlloc.gld_gold_pct}% (Max: {summaryKissMode === "lite" ? "35%" : "30%"})</span>
               </div>
               <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
                 <div className="bg-amber-500 h-full rounded-full" style={{ width: `${kissAlloc.gld_gold_pct}%` }} />
@@ -804,8 +839,8 @@ export default function UnifiedNowcastDashboard() {
 
             <div>
               <div className="flex justify-between text-slate-300 mb-1">
-                <span className="font-semibold text-indigo-400">$IBIT (Bitcoin Digital Gold)</span>
-                <span>{kissAlloc.ibit_bitcoin_pct}% (Max: 10%)</span>
+                <span className="font-semibold text-indigo-400">$FBTC (Bitcoin Digital Gold)</span>
+                <span>{kissAlloc.ibit_bitcoin_pct}% (Max: {summaryKissMode === "lite" ? "0%" : "10%"})</span>
               </div>
               <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
                 <div className="bg-indigo-500 h-full rounded-full" style={{ width: `${kissAlloc.ibit_bitcoin_pct}%` }} />
@@ -965,6 +1000,7 @@ export default function UnifiedNowcastDashboard() {
         <IntelligenceFeed
           deltas={deltas}
           onTriggerHoldingsSync={handleHoldingsSync}
+          onTriggerCftcSync={handleCftcSync}
           isSyncing={isSyncingHoldings}
         />
       </div>

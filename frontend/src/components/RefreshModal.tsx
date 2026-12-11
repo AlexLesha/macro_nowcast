@@ -280,37 +280,52 @@ export const RefreshModal: React.FC<RefreshModalProps> = ({
 
               {/* Quant Deltas Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm font-mono">
-                <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
-                  <div className="text-slate-400 text-xs">US Net Liquidity Shift</div>
-                  <div className="text-base font-bold text-slate-100 mt-1 flex items-center gap-2">
-                    ${diffReport.quantitative_deltas?.net_liquidity?.current_bn}B
-                    <span
-                      className={`text-xs px-1.5 py-0.5 rounded flex items-center gap-0.5 ${
-                        (diffReport.quantitative_deltas?.net_liquidity?.delta_bn || 0) >= 0
-                          ? "bg-emerald-950 text-emerald-400"
-                          : "bg-rose-950 text-rose-400"
-                      }`}
-                    >
-                      {(diffReport.quantitative_deltas?.net_liquidity?.delta_bn || 0) >= 0 ? (
-                        <TrendingUp className="h-3 w-3" />
-                      ) : (
-                        <TrendingDown className="h-3 w-3" />
-                      )}
-                      {diffReport.quantitative_deltas?.net_liquidity?.delta_bn >= 0 ? "+" : ""}
-                      ${diffReport.quantitative_deltas?.net_liquidity?.delta_bn}B
-                    </span>
-                  </div>
-                </div>
+                {(() => {
+                  const qd = diffReport.quantitative_deltas || {};
+                  const netLiqCurr = qd.net_liquidity?.current_bn ?? qd.net_liquidity_usd_bn;
+                  const netLiqDelta = qd.net_liquidity?.delta_bn;
+                  const rawQ2 = qd.quad_probabilities?.quad_2_reflation_pct ?? qd.quad_2_prob;
+                  const q2Pct = rawQ2 != null ? (Number(rawQ2) <= 1.0 ? (Number(rawQ2) * 100).toFixed(1) : Number(rawQ2).toFixed(1)) : null;
+                  const q2Delta = qd.quad_probabilities?.quad_2_delta_pts;
+                  const rawQ3 = qd.quad_3_prob;
+                  const q3Pct = rawQ3 != null ? (Number(rawQ3) <= 1.0 ? (Number(rawQ3) * 100).toFixed(1) : Number(rawQ3).toFixed(1)) : null;
+                  return (
+                    <>
+                      <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+                        <div className="text-slate-400 text-xs">US Net Liquidity Shift</div>
+                        <div className="text-base font-bold text-slate-100 mt-1 flex items-center gap-2">
+                          {netLiqCurr != null ? `$${Number(netLiqCurr).toLocaleString()}B` : "DATA_UNAVAILABLE"}
+                          {netLiqDelta != null && (
+                            <span
+                              className={`text-xs px-1.5 py-0.5 rounded flex items-center gap-0.5 ${
+                                netLiqDelta >= 0 ? "bg-emerald-950 text-emerald-400" : "bg-rose-950 text-rose-400"
+                              }`}
+                            >
+                              {netLiqDelta >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+                              {netLiqDelta >= 0 ? "+" : ""}${netLiqDelta}B
+                            </span>
+                          )}
+                        </div>
+                      </div>
 
-                <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
-                  <div className="text-slate-400 text-xs">Quad 2 Probability Shift</div>
-                  <div className="text-base font-bold text-slate-100 mt-1 flex items-center gap-2">
-                    {diffReport.quantitative_deltas?.quad_probabilities?.quad_2_reflation_pct}%
-                    <span className="text-xs px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400">
-                      +{diffReport.quantitative_deltas?.quad_probabilities?.quad_2_delta_pts} pts
-                    </span>
-                  </div>
-                </div>
+                      <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+                        <div className="text-slate-400 text-xs">Quad 2 / Quad 3 Probability</div>
+                        <div className="text-base font-bold text-slate-100 mt-1 flex items-center gap-2">
+                          {q2Pct != null ? `Q2: ${q2Pct}%` : "DATA_UNAVAILABLE"}
+                          {q2Delta != null ? (
+                            <span className="text-xs px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400">
+                              {Number(q2Delta) >= 0 ? "+" : ""}{q2Delta} pts
+                            </span>
+                          ) : q3Pct != null ? (
+                            <span className="text-xs px-1.5 py-0.5 rounded bg-amber-950 text-amber-300">
+                              Q3: {q3Pct}%
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
 
               {/* Top Call-Outs */}
@@ -322,9 +337,12 @@ export const RefreshModal: React.FC<RefreshModalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm font-mono">
                     {diffReport.top_conviction_call_outs.map((c: any, i: number) => (
                       <div key={i} className="p-2 rounded bg-slate-900/60 border border-slate-800 flex items-start gap-2">
-                        <span className="font-bold text-cyan-400">${c.ticker}</span>
+                        <span className="font-bold text-cyan-400">
+                          {c.ticker ? `$${c.ticker}` : (c.author || "Strategist")}
+                        </span>
                         <div className="text-slate-300 text-xs">
-                          <span className="text-slate-400">[{c.stance}]:</span> {c.driver}
+                          <span className="text-slate-400">[{c.stance || c.conviction || "ACTIVE"}]:</span>{" "}
+                          {c.driver || c.call || "—"}
                         </div>
                       </div>
                     ))}

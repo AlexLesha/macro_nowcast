@@ -503,7 +503,7 @@ def compute_live_15_country_quads() -> List[Dict[str, Any]]:
         if tk in close_df.columns and len(close_df[tk].dropna()) >= 126:
             s = close_df[tk].dropna()
             ret_3m = float((s.iloc[-1] / s.iloc[-63]) - 1.0) * 100.0
-            ret_6m_ann = float((s.iloc[-1] / s.iloc[-126]) - 1.0) * 50.0
+            ret_6m_ann = float((s.iloc[-1] / s.iloc[-126]) - 1.0) * 200.0
             ret_3m_pct = round(ret_3m, 2)
             # Market-implied growth acceleration (bps) from 3M vs 6M return impulse
             g_roc_bps = int(round(np.clip((ret_3m - ret_6m_ann) * 12.0, -140, 140)))
@@ -685,6 +685,7 @@ def compute_quads_and_base_effects(
 
     return {
         "current_quad": c_quad,
+        "forward_1q_quad": f"Quad {next_q_quad[-1]}" if str(next_q_quad).startswith("QUAD_") else str(next_q_quad),
         "current_regime": c_regime,
         "monthly_quad": {
             "quad": monthly_quad,
@@ -726,14 +727,17 @@ def compute_42macro_grid_regime(growth_rate: float = 2.4, inflation_rate: float 
         "QUAD_4": "Deflation",
     }
     regime = regime_map.get(quad_label, "Reflation")
+    raw_scores_42 = {
+        "Goldilocks": 0.58 if regime == "Goldilocks" else (0.18 if regime == "Reflation" else 0.12),
+        "Reflation": 0.58 if regime == "Reflation" else (0.18 if regime in ("Goldilocks", "Inflation") else 0.12),
+        "Inflation": 0.58 if regime == "Inflation" else (0.18 if regime in ("Reflation", "Deflation") else 0.12),
+        "Deflation": 0.58 if regime == "Deflation" else (0.18 if regime == "Inflation" else 0.12),
+    }
+    tot_42 = sum(raw_scores_42.values()) or 1.0
+    scores_42 = {k: round(v / tot_42, 4) for k, v in raw_scores_42.items()}
     return {
         "regime": regime,
-        "scores": {
-            "Goldilocks": 0.24 if regime != "Goldilocks" else 0.58,
-            "Reflation": 0.58 if regime == "Reflation" else 0.24,
-            "Inflation": 0.10,
-            "Deflation": 0.08,
-        },
+        "scores": scores_42,
     }
 
 

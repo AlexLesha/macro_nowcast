@@ -565,7 +565,7 @@ export default function OptionsLabPage() {
                 <Link href="/liquidity-allocation" className="text-cyan-400 hover:text-cyan-300 transition">
                   &rarr; Liquidity Allocation
                 </Link>
-                <Link href="/trade-ideas" className="text-cyan-400 hover:text-cyan-300 transition">
+                <Link href="/trade-ideas-2" className="text-cyan-400 hover:text-cyan-300 transition">
                   &rarr; Trade Ideas
                 </Link>
                 <Link href="/scenarios" className="text-cyan-400 hover:text-cyan-300 transition">

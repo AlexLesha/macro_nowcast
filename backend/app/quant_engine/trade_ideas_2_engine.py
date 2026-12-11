@@ -459,7 +459,7 @@ def _get_optional_options_overlay(
     Non-optionable microcaps cleanly return `optionable=False, booster_pts=0`.
     """
     try:
-        opt_snap = StockCompressedStore.get_macro_liquidity_payload(f"options_lab_v6_{ticker}", max_age_seconds=7 * 86400)
+        opt_snap = StockCompressedStore.get_macro_liquidity_payload(f"options_lab_v7_{ticker}", max_age_seconds=7 * 86400)
         if opt_snap and isinstance(opt_snap.get("module_1_gex_and_collar"), dict):
             m1 = opt_snap["module_1_gex_and_collar"]
             net_gex = _safe_float(m1.get("net_gex_bn"), 0.0)
@@ -513,10 +513,10 @@ def _get_optional_options_overlay(
                         0.04,
                         np.zeros(len(puts), dtype=bool),
                     )
-                    net_gex = float(np.sum(c_oi * c_gam) - np.sum(p_oi * p_gam)) * (spot_price ** 2) * 100.0 / 1e9
-                    atm_c = calls.iloc[(calls["strike"] - spot_price).abs().argsort()[:1]]
-                    atm_p = puts.iloc[(puts["strike"] - spot_price).abs().argsort()[:1]]
-                    skew = (float(atm_p["impliedVolatility"].iloc[0]) - float(atm_c["impliedVolatility"].iloc[0])) * 100.0
+                    net_gex = float(np.sum(c_oi * c_gam) - np.sum(p_oi * p_gam)) * (spot_price ** 2) * 100.0 * 0.01 / 1e9
+                    c_otm = calls.iloc[(calls["strike"] - (spot_price * 1.05)).abs().argsort()[:1]]
+                    p_otm = puts.iloc[(puts["strike"] - (spot_price * 0.95)).abs().argsort()[:1]]
+                    skew = (float(p_otm["impliedVolatility"].iloc[0]) - float(c_otm["impliedVolatility"].iloc[0])) * 100.0
                     return {
                         "optionable": True,
                         "source": "yfinance + Black-Scholes IV Solver",
@@ -636,12 +636,12 @@ def _build_scorecard(
     w_s = s.iloc[::5] if len(s) >= 70 else s
     rsi_14w = _compute_rsi(w_s, 14)
 
-    # 14D ATR estimate from close volatility
+    # 14D ATR estimate from close volatility -> scale 1D ATR to 15D horizon by sqrt(15)
     rets = s.pct_change().dropna()
     vol_21 = float(rets.tail(21).std(ddof=1)) if len(rets) >= 10 else 0.018
     atr_14 = max(spot * 0.01, spot * vol_21 * 1.15)
-    prob_low = round(max(0.01, spot - 1.96 * atr_14 * math.sqrt(15.0 / 252.0)), 2)
-    prob_high = round(spot + 1.96 * atr_14 * math.sqrt(15.0 / 252.0), 2)
+    prob_low = round(max(0.01, spot - 1.96 * atr_14 * math.sqrt(15.0)), 2)
+    prob_high = round(spot + 1.96 * atr_14 * math.sqrt(15.0), 2)
 
     # Relative performance vs SPY percentile (63d ratio rank)
     rel_pct = 50
@@ -1939,11 +1939,23 @@ class TradeIdeas2Engine:
         s7_ideas = _isolate_scanner("S7", _scan_s7)
 
         # L1: Capital Cycle 3.0 + No-Dilution + Open-Market Form 4 Cluster
-        contraction_secs = {
-            str(sec_row.get("sector", "")).lower()
-            for sec_row in (capcycle_sectors if isinstance(capcycle_sectors, list) else [])
-            if "CONTRACT" in str(sec_row.get("regime", sec_row.get("capcycle_state", ""))).upper()
-        }
+        if isinstance(capcycle_sectors, dict):
+            contraction_secs = {
+                str(sec_k).lower()
+                for sec_k, sec_v in capcycle_sectors.items()
+                if any(tag in str(sec_v).upper() for tag in ("CONTRACT", "SCARCE", "STARVED"))
+            }
+        elif isinstance(capcycle_sectors, list):
+            contraction_secs = {
+                str(sec_row.get("sector", "")).lower()
+                for sec_row in capcycle_sectors
+                if any(
+                    tag in str(sec_row.get("regime", sec_row.get("capcycle_state", ""))).upper()
+                    for tag in ("CONTRACT", "SCARCE", "STARVED")
+                )
+            }
+        else:
+            contraction_secs = set()
 
         def _scan_l1() -> List[Dict[str, Any]]:
             out: List[Dict[str, Any]] = []
@@ -2156,7 +2168,7 @@ class TradeIdeas2Engine:
                 launch_vol_avg = float(v_s.head(10).mean()) if len(v_s) >= 10 else max(1.0, float(v_s.mean() or 1.0))
                 curr_vol_avg = float(v_s.tail(5).mean()) if len(v_s) >= 5 else launch_vol_avg
                 vol_decay_ratio = round(curr_vol_avg / max(1.0, launch_vol_avg), 2)
-                float_turnover_pct = round(min(95.0, max(12.0, (len(s) / 90.0) * 45.0 + (1.0 - min(1.0, vol_decay_ratio)) * 30.0)), 1)
+                float_turnover_pct = None
 
                 if not v_s.empty and len(v_s) == len(s) and float(v_s.sum()) > 0:
                     avwap = float((s * v_s).sum() / v_s.sum())
@@ -2164,7 +2176,7 @@ class TradeIdeas2Engine:
                     avwap = float(s.mean())
                 above_avwap = spot >= avwap
 
-                forced_selling_done = (40.0 <= float_turnover_pct <= 75.0 and vol_decay_ratio <= 0.70) or vol_decay_ratio <= 0.60
+                forced_selling_done = vol_decay_ratio <= 0.70
 
                 if has_form4 and above_avwap:
                     stage = "FLASHING_ALARM"

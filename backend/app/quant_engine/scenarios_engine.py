@@ -111,7 +111,7 @@ SEED_CENTRAL_BANK_SPEECHES = [
         "speech_title": "The Last Mile of Disinflation and Structural Headwinds to Potential Output",
         "source_url": "https://www.ecb.europa.eu/press/key/date/2026/html/ecb.sp261012~en.html",
         "hawkish_dovish_score": 20.0,
-        "tone_label": "HAWISH_CAUTION",
+        "tone_label": "HAWKISH_CAUTION",
         "key_quote": "Services inflation and wage growth remain elevated. We must guard against cutting rates too quickly into neutral territory.",
         "balance_sheet_stance": "QT_CONTINUE",
         "liquidity_implication": "Hawkish counterweight inside ECB Governing Council advocating for rate-cut pauses.",
@@ -143,7 +143,7 @@ SEED_CENTRAL_BANK_SPEECHES = [
         "speech_title": "Monetary Policy Decision: Toward Sustained 2% Inflation and Policy Normalization",
         "source_url": "https://www.boj.or.jp/en/announcements/press/koen_2026/ko261031a.htm",
         "hawkish_dovish_score": 40.0,
-        "tone_label": "HAWISH_NORMALIZATION",
+        "tone_label": "HAWKISH_NORMALIZATION",
         "key_quote": "If economic activity and prices develop in line with our projections, we will continue to raise the policy interest rate and adjust the degree of monetary accommodation.",
         "balance_sheet_stance": "JGB_PURCHASE_TAPERING",
         "liquidity_implication": "Tapering JGB purchases + hiking policy rate toward 1.00% raises global cost of capital and unwinds the JPY carry trade.",
@@ -175,7 +175,7 @@ SEED_CENTRAL_BANK_SPEECHES = [
         "speech_title": "Annual Economic Dinner: Inflation Persistence, Capacity Utilization, and the Cash Rate",
         "source_url": "https://www.rba.gov.au/speeches/2026/sp-gov-2026-10-15.html",
         "hawkish_dovish_score": 30.0,
-        "tone_label": "HAWISH_RESTRICTIVE",
+        "tone_label": "HAWKISH_RESTRICTIVE",
         "key_quote": "Underlying trimmed mean inflation at 3.5% remains too high and persistent. The Board remains vigilant to upside risks and is not ruling anything in or out.",
         "balance_sheet_stance": "BOND_RUNOFF",
         "liquidity_implication": "RBA cash rate kept restrictive at 4.35%, resisting global rate cut wave due to sticky domestic services CPI and capacity constraints.",
@@ -208,7 +208,7 @@ class ScenariosEngine:
                 avg_score = round(sum(s.get("hawkish_dovish_score", 0.0) for s in inst_speeches) / len(inst_speeches), 1)
                 latest = inst_speeches[0]
                 status_label = (
-                    "HAWISH" if avg_score > 20 else
+                    "HAWKISH" if avg_score > 20 else
                     "DOVISH" if avg_score < -20 else
                     "NEUTRAL"
                 )
@@ -467,7 +467,7 @@ class ScenariosEngine:
             tga_s = fetch_fred_series_live("WTREGEN", limit=20)
             rrp_s = fetch_fred_series_live("RRPONTSYD", limit=20)
             walcl_bn = (float(walcl_s.iloc[-1]) / 1000.0) if not walcl_s.empty else 6810.0
-            tga_bn = (float(tga_s.iloc[-1]) / 1000.0) if (not tga_s.empty and float(tga_s.iloc[-1]) > 50000) else (float(tga_s.iloc[-1]) if not tga_s.empty else 780.0)
+            tga_bn = (float(tga_s.iloc[-1]) / 1000.0) if (not tga_s.empty and float(tga_s.iloc[-1]) > 5000) else (float(tga_s.iloc[-1]) if not tga_s.empty else 780.0)
             rrp_bn = float(rrp_s.iloc[-1]) if not rrp_s.empty else 95.0
             net_liquidity_bn = round(walcl_bn - tga_bn - rrp_bn, 1)
         net_liquidity_bn = float(net_liquidity_bn)
@@ -550,10 +550,14 @@ class ScenariosEngine:
                 "name": "3Fourteen Residential Construction Payrolls",
                 "live_value": f"{housing_drawdown_pct:.2f}% from peak",
                 "threshold": "< -5.0% to -8.0%",
-                "status": "NORMAL (No Recession Signal)",
+                "status": "TRIGGERED" if housing_drawdown_pct < -5.0 else ("ACTIVE WATCH" if housing_drawdown_pct < -3.0 else "NORMAL (No Recession Signal)"),
                 "distance_pct": round(abs(-5.0 - housing_drawdown_pct) / 5.0 * 100, 1),
                 "is_breached": housing_drawdown_pct < -5.0,
-                "implication": "Residential construction payrolls resilient; historical recessions require a > -5% drawdown.",
+                "implication": (
+                    f"Residential construction payrolls down {housing_drawdown_pct:.2f}% from peak (< -5.0% recessionary threshold)."
+                    if housing_drawdown_pct < -5.0
+                    else "Residential construction payrolls resilient; historical recessions require a > -5% drawdown."
+                ),
             },
         ]
 

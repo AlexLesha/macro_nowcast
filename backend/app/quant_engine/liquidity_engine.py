@@ -485,7 +485,7 @@ class LiquidityEngine:
 
         # China PBOC total assets proxied dynamically from live World Bank CHN FX reserves (~52% of PBOC BS) + CNY/USD
         chn_fx_res_tn = float(slow_meta.get("wb_chn_fx_reserves_tn", 3.42))
-        pboc_usd_tn = round((chn_fx_res_tn / 0.52) * (6.90 / max(4.0, cny_usd)), 2)
+        pboc_usd_tn = round(chn_fx_res_tn / 0.52, 2)
 
         cb_total_tn = round(fed_usd_tn + ecb_usd_tn + boj_usd_tn + pboc_usd_tn, 2)
 
@@ -498,7 +498,7 @@ class LiquidityEngine:
 
         broad_m2_tn = round(us_m2_tn + euro_m2_tn + japan_m2_tn + china_m2_tn + aus_m2_tn, 2)
         fx_res_tn = round(float(slow_meta.get("wb_fx_reserves_top_tn", 10.2)), 2)
-        global_liq_tn = round(cb_total_tn + broad_m2_tn + fx_res_tn, 2)
+        global_liq_tn = round(cb_total_tn + broad_m2_tn, 2)
 
         # Live Sovereign Debt-to-Domestic-Liquidity Ratios across G5 Peers
         bank_res_bn = us_net_liq.get("bank_reserves_bn")
@@ -734,8 +734,11 @@ class LiquidityEngine:
         delta_10y_bps = round((curr_10y - prior_10y) * 100.0, 1)
         delta_real_bps = round((curr_real - prior_real) * 100.0, 1)
 
-        if abs(delta_10y_bps) > 3.0:
+        if delta_10y_bps > 3.0 and delta_real_bps > 0.0:
             real_rate_share_pct = round(float(np.clip((delta_real_bps / delta_10y_bps) * 100.0, 0.0, 100.0)), 1)
+        elif delta_10y_bps < -3.0:
+            # Bond rally (falling yields) -> not a real-rate yield surge
+            real_rate_share_pct = 0.0
         else:
             real_rate_share_pct = round(float(np.clip((curr_real / max(0.5, curr_10y)) * 100.0, 20.0, 95.0)), 1)
 
@@ -870,7 +873,12 @@ class LiquidityEngine:
                 preal = float(r10.iloc[-min(len(r10), 60 + off_days)])
                 d_nom = (c10 - p10) * 100.0
                 d_re = (creal - preal) * 100.0
-                rr_share = float(np.clip((d_re / d_nom) * 100.0, 0.0, 100.0)) if abs(d_nom) > 3.0 else float(np.clip((creal / max(0.5, c10)) * 100.0, 20.0, 95.0))
+                if d_nom > 3.0 and d_re > 0.0:
+                    rr_share = float(np.clip((d_re / d_nom) * 100.0, 0.0, 100.0))
+                elif d_nom < -3.0:
+                    rr_share = 0.0
+                else:
+                    rr_share = float(np.clip((creal / max(0.5, c10)) * 100.0, 20.0, 95.0))
             else:
                 rr_share = real_rate_share_pct
             if len(hy) > off_days + 10:

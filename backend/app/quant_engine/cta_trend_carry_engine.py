@@ -412,15 +412,14 @@ class CTATrendCarryEngine:
                 carry_note = f"DGS2 ({dgs2:.2f}%) - DGS3MO ({dgs3mo:.2f}%)"
             elif ctype == "equity" and dgs3mo is not None:
                 try:
-                    info = yf.Ticker(etf_tk).fast_info if False else yf.Ticker(etf_tk).info
-                    tpe = info.get("trailingPE") if isinstance(info, dict) else None
-                    div_y = info.get("dividendYield") if isinstance(info, dict) else None
-                    eq_y = (100.0 / float(tpe)) if (tpe and float(tpe) > 0) else (float(div_y) * 100.0 if (div_y and float(div_y) < 0.25) else (float(div_y) if div_y else None))
+                    info = yf.Ticker(etf_tk).info
+                    div_y = (info.get("dividendYield") or info.get("trailingAnnualDividendYield")) if isinstance(info, dict) else None
+                    eq_y = (float(div_y) * 100.0 if float(div_y) < 0.25 else float(div_y)) if div_y else None
                     if eq_y is not None:
                         carry_ann_pct = round(eq_y - dgs3mo, 2)
                         carry_score = round(math.tanh(carry_ann_pct / 4.0), 3)
                         carry_status = "LIVE"
-                        carry_note = f"Earnings/Yield ({eq_y:.2f}%) - DGS3MO ({dgs3mo:.2f}%)"
+                        carry_note = f"Div Yield ({eq_y:.2f}%) - DGS3MO ({dgs3mo:.2f}%)"
                 except Exception:
                     pass
 
@@ -449,9 +448,12 @@ class CTATrendCarryEngine:
             is_short = "SHORT" in cta_signal
             chandelier = round(spot + 3.0 * atr_20, 4) if is_short else round(max(1e-4, spot - 3.0 * atr_20), 4)
 
-            # Dollar risk per contract for $100k NAV risking 1.0% ($1,000) at 3x ATR stop
-            risk_per_contract = 3.0 * atr_20 * float(spec["multiplier"])
-            micro_contracts = round(min(25.0, max(0.05, 1000.0 / max(1.0, risk_per_contract))), 2)
+            # Dollar risk per contract/unit for $100k NAV risking 1.0% ($1,000) at 3x ATR stop
+            # Only apply the futures contract multiplier when pricing uses futures (not ETF proxy share price)
+            eff_mult = float(spec["multiplier"]) if px_source == fut_tk else 1.0
+            risk_per_contract = 3.0 * atr_20 * eff_mult
+            raw_contracts = min(25.0, 1000.0 / max(1.0, risk_per_contract))
+            micro_contracts = int(round(raw_contracts)) if px_source == fut_tk else round(max(1.0, raw_contracts), 1)
 
             return {
                 "micro_symbol": spec["micro"],

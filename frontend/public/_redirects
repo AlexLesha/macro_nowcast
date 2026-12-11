@@ -1,1 +1,3 @@
-/api/*  https://macro-nowcast-wdw2.onrender.com/api/:splat  200
+# Cloudflare Pages static exports cannot proxy external origins with HTTP 200 in `_redirects`.
+# Route API requests directly via NEXT_PUBLIC_API_URL (https://macro-nowcast-wdw2.onrender.com)
+# or a Cloudflare Pages Function (`functions/api/[[path]].ts`) if same-origin proxying is desired.

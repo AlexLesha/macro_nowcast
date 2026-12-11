@@ -263,21 +263,31 @@ def analyze_options_chain(
         for st in sorted_strikes:
             cg = strike_gex_map[st]["call_gex"]
             pg = strike_gex_map[st]["put_gex"]
-            if cg > max_call_gex:
+            if st >= spot_price * 0.99 and cg > max_call_gex:
                 max_call_gex = cg
                 call_wall = st
-            if pg < min_put_gex:
+            if st <= spot_price * 1.01 and pg < min_put_gex:
                 min_put_gex = pg
                 put_wall = st
+        if call_wall <= spot_price:
+            above = [st for st in sorted_strikes if st > spot_price]
+            if above:
+                call_wall = max(above, key=lambda s: strike_gex_map[s]["call_gex"])
+        if put_wall >= spot_price:
+            below = [st for st in sorted_strikes if st < spot_price]
+            if below:
+                put_wall = min(below, key=lambda s: strike_gex_map[s]["put_gex"])
 
-        # Gamma Flip Level: strike where cumulative net GEX transitions from negative to positive
+        # Gamma Flip Level: strike transition of cumulative net GEX (crossing 0)
         cum_gex = 0.0
+        prev_cum = None
         gamma_flip = spot_price
         for st in sorted_strikes:
             cum_gex += strike_gex_map[st]["net_gex"]
-            if cum_gex >= 0:
+            if prev_cum is not None and ((prev_cum < 0.0 <= cum_gex) or (prev_cum > 0.0 >= cum_gex)):
                 gamma_flip = st
                 break
+            prev_cum = cum_gex
 
         total_gex_m = sum(val["net_gex"] for val in strike_gex_map.values())
         zero_dte_ratio = round((zero_dte_vol / total_vol), 3) if total_vol > 0 else 0.38
@@ -506,7 +516,7 @@ def compute_crowding_and_dispersion(
     else:
         current_cor1m = 0.0
 
-    if sharpe_dispersion_std >= 1.20 and (current_cor1m <= 30.0 or current_cor1m == 0.0):
+    if sharpe_dispersion_std >= 1.20 and (0.0 < current_cor1m <= 30.0):
         dispersion_regime = "ACTIVE_STOCK_PICKER_PARADISE"
         dispersion_desc = f"High sector performance dispersion (sigma={sharpe_dispersion_std}) and low implied correlation (COR1M={current_cor1m})."
     elif sharpe_dispersion_std < 0.60 and current_cor1m >= 50.0:
@@ -1557,21 +1567,29 @@ def compute_volatility_risk_premium(
         except Exception:
             pass
     else:
-        rv_21d = float(opt_meta.get("atm_iv") or 16.0) * 0.90
+        return None
 
-    # Read live atm_iv (fallback to RV * 1.10 only if option chain had zero valid IV)
+    # Read live atm_iv (skip VRP spread recommendation if upstream option chain lacks valid IV)
     raw_iv = opt_meta.get("atm_iv")
-    iv_30d = float(raw_iv) if (raw_iv is not None and float(raw_iv) > 0) else round(rv_21d * 1.10, 2)
+    if raw_iv is None or float(raw_iv) <= 0:
+        return None
+    iv_30d = float(raw_iv)
     vrp_spread = round(iv_30d - rv_21d, 2)
 
-    put_wall = float(opt_meta.get("put_wall", spot * 0.95))
-    call_wall = float(opt_meta.get("call_wall", spot * 1.05))
+    put_wall = float(opt_meta.get("put_wall") or spot * 0.95)
+    call_wall = float(opt_meta.get("call_wall") or spot * 1.05)
+    if put_wall >= spot:
+        put_wall = round(spot * 0.95, 2)
+    if call_wall <= spot:
+        call_wall = round(spot * 1.05, 2)
     gamma_flip = float(opt_meta.get("gamma_flip_level") or opt_meta.get("gamma_flip") or spot)
 
-    # BSM realized 30D OTM probability (PoP) using RV_21d
-    sig_30d = max(0.03, (rv_21d / 100.0) * math.sqrt(30.0 / 365.0))
-    pop_put = round(float(norm.cdf(math.log(max(spot, 1e-6) / max(put_wall, 1e-6)) / sig_30d)) * 100.0, 1)
-    pop_call = round(float(norm.cdf(math.log(max(call_wall, 1e-6) / max(spot, 1e-6)) / sig_30d)) * 100.0, 1)
+    # BSM d2 realized 30D OTM Probability of Profit (PoP) using RV_21d
+    sig_yr = max(0.03, rv_21d / 100.0)
+    t_yr = 30.0 / 365.0
+    sig_30d = sig_yr * math.sqrt(t_yr)
+    pop_put = round(float(norm.cdf((math.log(max(spot, 1e-6) / max(put_wall, 1e-6)) - 0.5 * (sig_yr ** 2) * t_yr) / sig_30d)) * 100.0, 1)
+    pop_call = round(float(norm.cdf((math.log(max(call_wall, 1e-6) / max(spot, 1e-6)) + 0.5 * (sig_yr ** 2) * t_yr) / sig_30d)) * 100.0, 1)
 
     if vrp_spread >= 8.0:
         if vams_state >= 0:

@@ -116,11 +116,19 @@ def compute_vams(
     mom_med = ((e10_last - e21_last) / e21_last) * 100.0
     mom_slow = ((e21_last - e63_last) / e63_last) * 100.0
 
-    raw_momentum_composite = (1.0 * mom_fast) + (1.5 * mom_med) + (2.0 * mom_slow)
+    # Horizon-matched volatility scaling: scale each EMA spread by sqrt(T / 252)
+    vol_fast = current_rv * np.sqrt(10.0 / 252.0)
+    vol_med = current_rv * np.sqrt(21.0 / 252.0)
+    vol_slow = current_rv * np.sqrt(63.0 / 252.0)
+    raw_momentum_composite = (
+        1.0 * (mom_fast / max(0.25, vol_fast))
+        + 1.5 * (mom_med / max(0.40, vol_med))
+        + 2.0 * (mom_slow / max(0.75, vol_slow))
+    )
 
     # 5. Volatility-Adjusted Momentum Score (VAMS)
-    # Scaled by 21D RV and dampened by VoV penalty
-    vams_raw = (raw_momentum_composite / (current_rv / np.sqrt(252))) / vov_penalty
+    # Sum of horizon-scaled z-spreads normalized by weights sum (4.5 -> ~2.0) and dampened by VoV penalty
+    vams_raw = (raw_momentum_composite / 2.25) / vov_penalty
     vams_score = round(float(vams_raw), 2)
 
     # 6. Discrete State: +1 (Bullish), 0 (Neutral), -1 (Bearish)
@@ -377,8 +385,9 @@ def compute_42_market_grid_regime(
 
     matched_tickers = 0
     for ticker, loadings in FACTOR_LOADING_42_MARKETS.items():
-        # Get VAMS state (+1, 0, -1), default to +1 for risk-on baseline
-        v_state = vams_dict.get(ticker, 1 if ticker in ["SPY", "QQQ", "GLD"] else 0)
+        v_state = vams_dict.get(ticker)
+        if v_state is None:
+            continue
         for r_idx in range(4):
             raw_scores[r_idx] += v_state * loadings[r_idx]
         matched_tickers += 1
@@ -700,7 +709,8 @@ def compute_dr_mo_proper_trade(vams_state: int, ticker: str, top_down_regime: st
         "VNQ", "XLRE", "SMH", "XBI", "XHB", "XRT", "KRE", "KBE", "ITB", "IYT", "MTUM", "QUAL", "USMV", "VLUE",
         "SIZE", "RSP", "COWZ", "MOAT", "VUG", "VTV", "IWN", "IWO", "SPHD", "SPHB", "SPLV", "IWR", "VT",
         "EWJ", "EWG", "EWU", "EWC", "EWA", "EPOL", "ARGT", "EWZ", "INDA", "FXI", "EWT", "EWY", "EWW", "EWL",
-        "EEM", "EFA", "VGK", "ACWX", "EZU", "GNR", "IBIT", "FBTC", "BTC", "ETH", "BITCOIN", "ETHEREUM", "GDX", "SIL"
+        "EEM", "EFA", "VGK", "ACWX", "EZU", "GNR", "IBIT", "FBTC", "BTC", "ETH", "BTC-USD", "ETH-USD", "BITCOIN", "ETHEREUM",
+        "GDX", "SIL", "COPX", "XME", "ITA", "AVUV"
     }
     is_eq_crypto = ticker.upper() in equity_or_crypto_tickers
 
@@ -734,8 +744,12 @@ def compute_dr_mo_proper_trade(vams_state: int, ticker: str, top_down_regime: st
             recommendation = "LONG: Half Position (Tactical Momentum)"
             size_pct = 0.5
         elif vams_state == -1:
-            recommendation = "SHORT: Half Position (Tactical Weakness)"
-            size_pct = -0.5
+            if is_eq_crypto:
+                recommendation = "No Position (No Equity/Crypto Half-Shorts)"
+                size_pct = 0.0
+            else:
+                recommendation = "SHORT: Half Position (Tactical Weakness)"
+                size_pct = -0.5
         else:
             recommendation = "No Position"
             size_pct = 0.0

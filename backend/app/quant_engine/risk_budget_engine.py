@@ -304,8 +304,16 @@ class RiskBudgetEngine:
             cluster_usage[cname]["open_count"] += 1
             # Scale as share of a 4-slot concurrent risk budget (4.0% max portfolio stop-out = 100%, 1 trade = 25%)
             cluster_usage[cname]["risk_pct"] = round(cluster_usage[cname]["risk_pct"] + (rk / 4.0) * 100.0, 1)
-            # Conservative IBKR initial margin proxy (~15% notional of stop-sized exposure)
-            est_margin_usd += barbell["nav_reference_usd"] * (rk / 100.0) * 1.5
+            # Compute position notional from actual stop distance when entry & stop are supplied (cap at 50% NAV)
+            entry_p = pos.get("entry_price")
+            stop_p = pos.get("stop_price")
+            risk_usd = barbell["nav_reference_usd"] * (rk / 100.0)
+            if entry_p and stop_p and float(entry_p) > 0 and abs(float(entry_p) - float(stop_p)) > 1e-6:
+                stop_dist_pct = abs(float(entry_p) - float(stop_p)) / float(entry_p)
+                pos_notional = min(barbell["nav_reference_usd"] * 0.50, risk_usd / stop_dist_pct)
+                est_margin_usd += pos_notional * 0.25
+            else:
+                est_margin_usd += risk_usd * 1.5
 
         for c in cluster_usage.values():
             c["breached"] = c["risk_pct"] > c["cap_pct"]

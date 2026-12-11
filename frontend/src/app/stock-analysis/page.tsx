@@ -78,12 +78,14 @@ export default function SingleStockAnalysisPage() {
     fetch(getApiUrl("/api/v1/executive-summary"), { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => {
-        if (json?.current_regime || json?.current_quad) {
-          const q = json.current_quad || "Quad 3";
-          const r = json.current_regime || "STAGFLATION";
-          setActiveQuad(q);
-          setActiveRegimeName(r);
-          setMacroRegime(`${r} (${q})`);
+        const rawQ = json?.kpi_1_us_quad?.active_quad || json?.current_quad;
+        const rawR = json?.kpi_2_grid_regime?.primary_regime || json?.current_regime;
+        if (rawQ || rawR) {
+          const qNorm = String(rawQ || "Quad 3").replace("QUAD_", "Quad ").replace(/^Q(\d)/, "Quad $1");
+          const rNorm = String(rawR || "STAGFLATION").toUpperCase();
+          setActiveQuad(qNorm);
+          setActiveRegimeName(rNorm);
+          setMacroRegime(`${rNorm} (${qNorm})`);
         }
       })
       .catch(() => { });
@@ -2492,7 +2494,14 @@ export default function SingleStockAnalysisPage() {
                       When price enters within 2% of the Call Wall with Bullish VAMS and expanding volume, market makers holding short call open interest are forced to purchase underlying shares to hedge accelerating delta, fueling an explosive upside squeeze.
                     </p>
                     <div className="flex flex-wrap justify-between gap-2 font-mono text-xs text-slate-400 pt-1 border-t border-slate-800">
-                      <span>Trigger: Volume Breakout above ${Number(optionsSurface?.call_wall ?? 72.58).toFixed(2)}</span>
+                      <span>
+                        Trigger: Volume Breakout above{" "}
+                        {optionsSurface?.call_wall != null
+                          ? `$${Number(optionsSurface.call_wall).toFixed(2)}`
+                          : data?.live_price != null
+                            ? `$${(Number(data.live_price) * 1.1).toFixed(2)}`
+                            : "—"}
+                      </span>
                       <span className="text-amber-300 font-bold">Asymmetry: 3.4 : 1 Risk/Reward</span>
                     </div>
                   </div>

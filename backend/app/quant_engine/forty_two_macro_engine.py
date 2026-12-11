@@ -45,7 +45,7 @@ GLOBAL_MACRO_RISK_MATRIX_42 = {
     "CO1 (Brent Crude)":   {"G": -1, "R": 1,  "I": 1,  "D": -1},
     "DBA (Agriculture)":   {"G": -1, "R": 1,  "I": 1,  "D": -1},
     "DBB (Base Metals)":   {"G": 1,  "R": 1,  "I": -1, "D": -1},
-    "XAU (Gold)":          {"G": 1,  "R": 1,  "I": 1,  "D": 1},
+    "XAU (Gold)":          {"G": 0,  "R": 1,  "I": 1,  "D": 1},
     "XAG (Silver)":        {"G": 1,  "R": 1,  "I": -1, "D": -1},
     "XBT (Bitcoin)":       {"G": 1,  "R": 1,  "I": -1, "D": -1},
     # Currencies (7)
@@ -91,24 +91,24 @@ DR_MO_56_UNIVERSE = {
     "XLF":  {"category": "US Equity Sectors", "name": "Financials", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "XLV":  {"category": "US Equity Sectors", "name": "Health Care", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": 1},
     "XLI":  {"category": "US Equity Sectors", "name": "Industrials", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
-    "XLK":  {"category": "US Equity Sectors", "name": "Information Technology", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": 1},
+    "XLK":  {"category": "US Equity Sectors", "name": "Information Technology", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "XLB":  {"category": "US Equity Sectors", "name": "Materials", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "XLRE": {"category": "US Equity Sectors", "name": "Real Estate", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "XLU":  {"category": "US Equity Sectors", "name": "Utilities", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": 1},
-    "SMH":  {"category": "US Equity Sectors", "name": "Semiconductors", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": 1},
+    "SMH":  {"category": "US Equity Sectors", "name": "Semiconductors", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "XBI":  {"category": "US Equity Sectors", "name": "Biotech", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "XME":  {"category": "US Equity Sectors", "name": "Metals & Mining", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": -1},
     "ITA":  {"category": "US Equity Sectors", "name": "Aerospace & Defense", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": 1},
     # Bucket 2: US Equity Factors (13)
     "SPHD": {"category": "US Equity Factors", "name": "Dividend Compounders", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": -1},
     "VT":   {"category": "US Equity Factors", "name": "Global Equities", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
-    "IWF":  {"category": "US Equity Factors", "name": "Growth", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": 1},
+    "IWF":  {"category": "US Equity Factors", "name": "Growth", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "SPHB": {"category": "US Equity Factors", "name": "High Beta", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "SPLV": {"category": "US Equity Factors", "name": "Low Beta", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": 1},
-    "QQQ":  {"category": "US Equity Factors", "name": "Mega Cap Growth", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": 1},
+    "QQQ":  {"category": "US Equity Factors", "name": "Mega Cap Growth", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "IWR":  {"category": "US Equity Factors", "name": "Mid Caps", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "MTUM": {"category": "US Equity Factors", "name": "Momentum", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": 1},
-    "QUAL": {"category": "US Equity Factors", "name": "Quality", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": 1},
+    "QUAL": {"category": "US Equity Factors", "name": "Quality", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "IWM":  {"category": "US Equity Factors", "name": "Small Caps", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "IWD":  {"category": "US Equity Factors", "name": "Value", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "COWZ": {"category": "US Equity Factors", "name": "FCF Cash Cows", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": -1},
@@ -134,17 +134,17 @@ DR_MO_56_UNIVERSE = {
     "TUR":  {"category": "Global Equities", "name": "Turkey (G20)", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": -1},
     "EZA":  {"category": "Global Equities", "name": "South Africa (G20)", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": -1},
     "EWL":  {"category": "Global Equities", "name": "Switzerland", "is_equity_or_crypto": True, "G": 1, "R": -1, "I": -1, "D": 1},
-    "EWT":  {"category": "Global Equities", "name": "Taiwan Foundry", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": 1},
+    "EWT":  {"category": "Global Equities", "name": "Taiwan Foundry", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "ARGT": {"category": "Global Equities", "name": "Argentina Turnaround", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": -1},
     "ACWX": {"category": "Global Equities", "name": "Global Equities ex-US", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
-    # Bucket 4: Fixed Income Sectors (18)
+    # Bucket 4: Fixed Income Sectors (21)
     "STIP": {"category": "Fixed Income Sectors", "name": "0-5yr TIPS", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": 1, "D": 1},
     "SHY":  {"category": "Fixed Income Sectors", "name": "1-3yr Treasurys", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": 1, "D": 1},
-    "BILS": {"category": "Fixed Income Sectors", "name": "3-12mo Treasury Bills", "is_equity_or_crypto": False, "G": -1, "R": -1, "I": 1, "D": 1},
+    "BILS": {"category": "Fixed Income Sectors", "name": "3-12mo Treasury Bills", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": 1, "D": 1},
     "USFR": {"category": "Fixed Income Sectors", "name": "Floating Rate Treasurys", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": 1, "D": 1},
-    "TIP":  {"category": "Fixed Income Sectors", "name": "5-10yr TIPS", "is_equity_or_crypto": False, "G": 1, "R": -1, "I": -1, "D": 1},
-    "IEF":  {"category": "Fixed Income Sectors", "name": "5-10yr Treasurys", "is_equity_or_crypto": False, "G": 1, "R": -1, "I": 1, "D": 1},
-    "TLT":  {"category": "Fixed Income Sectors", "name": "25+ Year Treasurys", "is_equity_or_crypto": False, "G": -1, "R": -1, "I": 1, "D": 1},
+    "TIP":  {"category": "Fixed Income Sectors", "name": "5-10yr TIPS", "is_equity_or_crypto": False, "G": 1, "R": -1, "I": 1, "D": 1},
+    "IEF":  {"category": "Fixed Income Sectors", "name": "5-10yr Treasurys", "is_equity_or_crypto": False, "G": 1, "R": -1, "I": -1, "D": 1},
+    "TLT":  {"category": "Fixed Income Sectors", "name": "25+ Year Treasurys", "is_equity_or_crypto": False, "G": -1, "R": -1, "I": -1, "D": 1},
     "AGG":  {"category": "Fixed Income Sectors", "name": "US Aggregate", "is_equity_or_crypto": False, "G": 1, "R": -1, "I": -1, "D": 1},
     "BIZD": {"category": "Fixed Income Sectors", "name": "BDCs", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
     "CWB":  {"category": "Fixed Income Sectors", "name": "Convertibles", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
@@ -156,11 +156,11 @@ DR_MO_56_UNIVERSE = {
     "BWX":  {"category": "Fixed Income Sectors", "name": "International Bonds", "is_equity_or_crypto": False, "G": 1, "R": -1, "I": -1, "D": 1},
     "LQD":  {"category": "Fixed Income Sectors", "name": "Investment Grade Credit", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": 1},
     "BKLN": {"category": "Fixed Income Sectors", "name": "Leveraged Loans", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
-    "MBB":  {"category": "Fixed Income Sectors", "name": "MBS", "is_equity_or_crypto": False, "G": 1, "R": -1, "I": 1, "D": 1},
+    "MBB":  {"category": "Fixed Income Sectors", "name": "MBS", "is_equity_or_crypto": False, "G": 1, "R": -1, "I": -1, "D": 1},
     "MUB":  {"category": "Fixed Income Sectors", "name": "National Muni Bonds", "is_equity_or_crypto": False, "G": 1, "R": -1, "I": -1, "D": 1},
     "PFF":  {"category": "Fixed Income Sectors", "name": "Preferreds", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
     # Bucket 5: Macro Exposures (20)
-    "DBA":      {"category": "Macro Exposures", "name": "Agriculture", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
+    "DBA":      {"category": "Macro Exposures", "name": "Agriculture", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": 1, "D": -1},
     "WEAT":     {"category": "Macro Exposures", "name": "Wheat Agriculture", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": 1, "D": -1},
     "FXA":      {"category": "Macro Exposures", "name": "Australian Dollar", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
     "DBB":      {"category": "Macro Exposures", "name": "Base Metals", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
@@ -174,10 +174,10 @@ DR_MO_56_UNIVERSE = {
     "ETH-USD":  {"category": "Macro Exposures", "name": "Ethereum Spot (ETH-USD)", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": -1, "D": -1},
     "FXE":      {"category": "Macro Exposures", "name": "Euro", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": -1},
     "GLD":      {"category": "Macro Exposures", "name": "Gold", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": 1, "D": 1},
-    "GDX":      {"category": "Macro Exposures", "name": "Gold Miners", "is_equity_or_crypto": True, "G": 1, "R": -1, "I": -1, "D": 1},
+    "GDX":      {"category": "Macro Exposures", "name": "Gold Miners", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": -1},
     "FXY":      {"category": "Macro Exposures", "name": "Japanese Yen", "is_equity_or_crypto": False, "G": -1, "R": -1, "I": -1, "D": 1},
     "SLV":      {"category": "Macro Exposures", "name": "Silver", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": 1},
-    "SIL":      {"category": "Macro Exposures", "name": "Silver Miners", "is_equity_or_crypto": True, "G": 1, "R": -1, "I": -1, "D": 1},
+    "SIL":      {"category": "Macro Exposures", "name": "Silver Miners", "is_equity_or_crypto": True, "G": 1, "R": 1, "I": 1, "D": -1},
     "SRUUF":    {"category": "Macro Exposures", "name": "Uranium", "is_equity_or_crypto": False, "G": 1, "R": 1, "I": -1, "D": 1},
     "UUP":      {"category": "Macro Exposures", "name": "US Dollar", "is_equity_or_crypto": False, "G": -1, "R": -1, "I": 1, "D": 1},
 }
@@ -275,7 +275,7 @@ class FortyTwoMacroEngine:
         ema_63 = close_clean.ewm(span=63, adjust=False).mean()
 
         curr_p = float(close_clean.iloc[-1])
-        curr_rv = float(rv_mean.iloc[-1]) if float(rv_mean.iloc[-1]) > 0.01 else 0.15
+        curr_rv = max(float(rv_mean.iloc[-1]), 0.01)
 
         p_mom_s = (
             (close_clean / ema_21 - 1.0) / (rv_mean / np.sqrt(12)) * 0.50
@@ -291,17 +291,16 @@ class FortyTwoMacroEngine:
                 return -1
             return 0
 
-        tail_n = min(30, len(close_clean))
-        bar_states = [
+        bar_states_all = [
             _classify_bar(float(p_mom_s.iloc[i]), float(vol_breakout_s.iloc[i]))
-            for i in range(len(close_clean) - tail_n, len(close_clean))
+            for i in range(len(close_clean))
         ]
-        vams_state = bar_states[-1]
-        hysteresis_confirmed = len(bar_states) >= 3 and (bar_states[-1] == bar_states[-2] == bar_states[-3])
-        vams_confirmed_3d = vams_state
-        for j in range(len(bar_states) - 1, 1, -1):
-            if bar_states[j] == bar_states[j - 1] == bar_states[j - 2]:
-                vams_confirmed_3d = bar_states[j]
+        vams_state = bar_states_all[-1]
+        hysteresis_confirmed = len(bar_states_all) >= 3 and (bar_states_all[-1] == bar_states_all[-2] == bar_states_all[-3])
+        vams_confirmed_3d = 0
+        for j in range(len(bar_states_all) - 1, 1, -1):
+            if bar_states_all[j] == bar_states_all[j - 1] == bar_states_all[j - 2]:
+                vams_confirmed_3d = bar_states_all[j]
                 break
 
         p_mom = float(p_mom_s.iloc[-1])
@@ -323,13 +322,17 @@ class FortyTwoMacroEngine:
         low_hits = fwd_5d[sample < rolling_low].dropna()
         high_hits = fwd_5d[sample > rolling_high].dropna()
 
-        fwd_21d_min = sample.iloc[::-1].rolling(21, min_periods=1).min().iloc[::-1].shift(-1)
+        fwd_21d_min = sample.iloc[::-1].rolling(21, min_periods=21).min().iloc[::-1].shift(-1)
         fwd_21d_dd = ((fwd_21d_min / sample) - 1.0) * 100.0
-        hist_mom = (sample / sample.ewm(span=21).mean()) - 1.0
+        sample_states = pd.Series(bar_states_all[-len(sample):], index=sample.index)
 
-        dd_bull = float(fwd_21d_dd[hist_mom > 0.01].mean()) if len(fwd_21d_dd[hist_mom > 0.01]) > 5 else -2.2
-        dd_bear = float(fwd_21d_dd[hist_mom < -0.01].mean()) if len(fwd_21d_dd[hist_mom < -0.01]) > 5 else -4.0
-        dd_neut = float(fwd_21d_dd[(hist_mom >= -0.01) & (hist_mom <= 0.01)].mean()) if len(fwd_21d_dd) > 5 else -3.8
+        bull_dd_s = fwd_21d_dd[sample_states == 1].dropna()
+        bear_dd_s = fwd_21d_dd[sample_states == -1].dropna()
+        neut_dd_s = fwd_21d_dd[sample_states == 0].dropna()
+
+        dd_bull = float(bull_dd_s.mean()) if len(bull_dd_s) > 5 else 0.0
+        dd_bear = float(bear_dd_s.mean()) if len(bear_dd_s) > 5 else 0.0
+        dd_neut = float(neut_dd_s.mean()) if len(neut_dd_s) > 5 else 0.0
 
         pos_pct = round(max(0.0, min(100.0, (curr_p - prob_low) / max(0.01, prob_high - prob_low) * 100.0)), 1)
         vams_decimal = round(float(np.clip(np.tanh(p_mom / 1.4), -1.0, 1.0)), 2)
@@ -381,8 +384,16 @@ class FortyTwoMacroEngine:
         def _ols_beta(col_name: str) -> Optional[float]:
             if col_name not in close_df.columns:
                 return None
-            asset_ret = pd.to_numeric(close_df[col_name], errors="coerce").dropna().pct_change().dropna()
-            aligned = pd.concat([asset_ret.rename("a"), spy_s.rename("m")], axis=1).dropna().tail(126)
+            pair_px = pd.concat(
+                [
+                    pd.to_numeric(close_df[col_name], errors="coerce").rename("a"),
+                    pd.to_numeric(close_df["SPY"], errors="coerce").rename("m"),
+                ],
+                axis=1,
+            ).dropna()
+            if len(pair_px) < 62:
+                return None
+            aligned = pair_px.pct_change().dropna().tail(126)
             if len(aligned) < 60:
                 return None
             var_m = float(aligned["m"].var(ddof=1))
@@ -499,15 +510,33 @@ class FortyTwoMacroEngine:
         confirming_counts: Dict[str, int],
         days_in_current_roro_state: int = 1,
         roro_since_date: Optional[str] = None,
+        eligible_counts: Optional[Dict[str, int]] = None,
     ) -> Dict[str, Any]:
         """
         Computes Sum and Share of Confirming Markets across the 42-market matrix,
-        Strength of Signal vs trailing 10yr peaks (G=35, R=37, I=40, D=34),
+        normalized per-regime confirmation ratios, Shannon Dispersion %,
         3-Week False-Alarm RORO Filter (<15 trading days), and CACRI.
         """
         t10yr_peaks = {"GOLDILOCKS": 35, "REFLATION": 37, "INFLATION": 40, "DEFLATION": 34}
-        total_confirmations = max(1, sum(confirming_counts.values()))
-        shares = {k: round((v / total_confirmations) * 100.0, 1) for k, v in confirming_counts.items()}
+        elig = eligible_counts or {
+            "GOLDILOCKS": sum(1 for w in GLOBAL_MACRO_RISK_MATRIX_42.values() if w.get("G", 0) != 0),
+            "REFLATION": sum(1 for w in GLOBAL_MACRO_RISK_MATRIX_42.values() if w.get("R", 0) != 0),
+            "INFLATION": sum(1 for w in GLOBAL_MACRO_RISK_MATRIX_42.values() if w.get("I", 0) != 0),
+            "DEFLATION": sum(1 for w in GLOBAL_MACRO_RISK_MATRIX_42.values() if w.get("D", 0) != 0),
+        }
+        rates_sq = {
+            k: (float(confirming_counts.get(k, 0)) / max(1, int(elig.get(k, 42)))) ** 2
+            for k in ("GOLDILOCKS", "REFLATION", "INFLATION", "DEFLATION")
+        }
+        total_sq = sum(rates_sq.values())
+        if total_sq <= 0:
+            shares = {"GOLDILOCKS": 25.0, "REFLATION": 25.0, "INFLATION": 25.0, "DEFLATION": 25.0}
+        else:
+            shares = {k: round((v / total_sq) * 100.0, 1) for k, v in rates_sq.items()}
+
+        p_vec = np.array([max(1e-9, shares[k] / 100.0) for k in ("GOLDILOCKS", "REFLATION", "INFLATION", "DEFLATION")])
+        p_vec = p_vec / p_vec.sum()
+        dispersion_pct = round(float(-np.sum(p_vec * np.log(p_vec)) / np.log(4.0)) * 100.0, 1)
 
         sorted_regimes = sorted(shares.items(), key=lambda x: x[1], reverse=True)
         top_regime, top_share = sorted_regimes[0]
@@ -522,8 +551,8 @@ class FortyTwoMacroEngine:
             if is_hybrid else top_regime
         )
 
-        risk_on_prob = round(shares.get("GOLDILOCKS", 0.0) + shares.get("REFLATION", 0.0), 1)
-        risk_off_prob = round(shares.get("INFLATION", 0.0) + shares.get("DEFLATION", 0.0), 1)
+        risk_on_prob = round(min(100.0, shares.get("GOLDILOCKS", 0.0) + shares.get("REFLATION", 0.0)), 1)
+        risk_off_prob = round(max(0.0, min(100.0, 100.0 - risk_on_prob)), 1)
         roro_days = int(days_in_current_roro_state)
 
         return {
@@ -535,6 +564,7 @@ class FortyTwoMacroEngine:
             "confirming_sums": confirming_counts,
             "t10yr_peaks": t10yr_peaks,
             "confirming_shares_pct": shares,
+            "dispersion_pct": dispersion_pct,
             "probability_risk_on_pct": risk_on_prob,
             "probability_risk_off_pct": risk_off_prob,
             "cacri_pct": risk_off_prob,
@@ -690,20 +720,32 @@ class FortyTwoMacroEngine:
             "S&P 500 3mo Ivol Correlations", "IG Credit Spreads", "Economic Policy Uncertainty"
         }
 
-        implied_crowded_bullish = {}
+        implied_crowded_bullish: Dict[str, Optional[float]] = {}
         for k, raw_pct in positioning_percentiles.items():
-            implied_crowded_bullish[k] = round(100.0 - raw_pct if k in inverted_keys else raw_pct, 1)
+            if raw_pct is None:
+                implied_crowded_bullish[k] = None
+            else:
+                v_pct = float(raw_pct)
+                implied_crowded_bullish[k] = round(100.0 - v_pct if k in inverted_keys else v_pct, 1)
 
         core_10_keys = [
             "AAII Bulls-Bears", "NAAIM Stock %", "AAII Stock %", "AAII Bond %",
             "AAII Cash %", "S&P 500 3mo Rvol", "S&P 500 3mo Ivol Correlations",
             "S&P 500 P/NTM EPS", "IG Credit Spreads", "Economic Policy Uncertainty"
         ]
-        core_vals = [implied_crowded_bullish[k] for k in core_10_keys if k in implied_crowded_bullish]
-        mean_crowding_pct = round(float(np.mean(core_vals)), 1) if core_vals else 69.0
-        median_crowding_pct = round(float(np.median(core_vals)), 1) if core_vals else 84.0
+        core_vals = [
+            implied_crowded_bullish[k]
+            for k in core_10_keys
+            if implied_crowded_bullish.get(k) is not None
+        ]
+        if not core_vals:
+            core_vals = [v for v in implied_crowded_bullish.values() if v is not None]
+        mean_crowding_pct: Optional[float] = round(float(np.mean(core_vals)), 1) if core_vals else None
+        median_crowding_pct: Optional[float] = round(float(np.median(core_vals)), 1) if core_vals else None
 
-        def risk_tier(pct: float) -> str:
+        def risk_tier(pct: Optional[float]) -> str:
+            if pct is None:
+                return "DATA_UNAVAILABLE"
             if pct < 25.0:
                 return "LOW (<25%)"
             elif pct < 50.0:
@@ -712,11 +754,15 @@ class FortyTwoMacroEngine:
                 return "REASONABLE (50-75%)"
             return "HIGH (>75%)"
 
-        st_score = float(np.mean([
-            implied_crowded_bullish.get("AAII Bulls-Bears", 24.0),
-            implied_crowded_bullish.get("NAAIM Stock %", 95.0),
-            positioning_percentiles.get("US Equities COT % OI", 25.0)
-        ]))
+        st_candidates = [
+            v for v in (
+                implied_crowded_bullish.get("AAII Bulls-Bears"),
+                implied_crowded_bullish.get("NAAIM Stock %"),
+                positioning_percentiles.get("US Equities COT % OI"),
+                implied_crowded_bullish.get("S&P 500 3mo Rvol"),
+            ) if v is not None
+        ]
+        st_score: Optional[float] = float(np.mean(st_candidates)) if st_candidates else mean_crowding_pct
 
         classified_crowding = []
         for item in crowding_etfs:
@@ -765,7 +811,8 @@ class FortyTwoMacroEngine:
         fed_somo_divestment_rate_bn: float = -282.0
     ) -> Dict[str, Any]:
         """Computes fundamental monitors from 2026 MSR / ATH / LMN reports."""
-        corp_profitability_bps = round((nominal_gdp_yoy - (ulc_yoy - productivity_yoy)) * 100.0, 0)
+        # FRED ULCNFB already nets out productivity (Comp/hr / Output/hr), so never subtract productivity_yoy twice
+        corp_profitability_bps = round((nominal_gdp_yoy - ulc_yoy) * 100.0, 0)
         fake_demand_spread_bps = round((priv_openings_rate - priv_hires_rate) * 100.0, 0)
         cutting_neutral_spread_bps = round((ois_floor_5y - effr) * 100.0, 0)
         hiking_neutral_spread_bps = round((ois_terminal_5y - effr) * 100.0, 0)
@@ -816,8 +863,8 @@ MATRIX_42_LIVE_TICKERS = {
     "SXXP (Stoxx 600)": "EZU",
     "VIX": "^VIX",
     "MOVE": "^MOVE",
-    "CVIX": "FXE",
-    "SPHB/SPLV": "SPHB",
+    "CVIX": "CVIX_SYNTH",
+    "SPHB/SPLV": "SPHB_SPLV_RATIO",
     "CO1 (Brent Crude)": "BZ=F",
     "DBA (Agriculture)": "DBA",
     "DBB (Base Metals)": "DBB",
@@ -828,27 +875,27 @@ MATRIX_42_LIVE_TICKERS = {
     "AUDUSD": "FXA",
     "EURUSD": "FXE",
     "GBPUSD": "FXB",
-    "USDCHF": "FXF",
+    "USDCHF": "CHF=X",
     "USDCNY": "CNY=X",
-    "USDJPY": "FXY",
-    "LF98OAS (US HY OAS)": "HYG",
-    "LF98YW (US HY YTW)": "JNK",
-    "LUACOAS (US IG OAS)": "LQD",
-    "LUACYW (US IG YTW)": "VCIT",
-    "USGG2YR (US 2Y)": "^IRX",
-    "USGG10YR (US 10Y)": "^TNX",
-    "USGG30YR (US 30Y)": "^TYX",
-    "USGGT10Y (10Y TIPS)": "TIP",
-    "USGGBE10 (US 10Y BE)": "RINF",
-    "USYC2Y10 (US 2s10s)": "IVOL",
+    "USDJPY": "JPY=X",
+    "LF98OAS (US HY OAS)": "FRED:BAMLH0A0HYM2",
+    "LF98YW (US HY YTW)": "FRED:BAMLH0A0HYM2EY",
+    "LUACOAS (US IG OAS)": "FRED:BAMLC0A0CM",
+    "LUACYW (US IG YTW)": "FRED:BAMLC0A0CMEY",
+    "USGG2YR (US 2Y)": "FRED:DGS2",
+    "USGG10YR (US 10Y)": "FRED:DGS10",
+    "USGG30YR (US 30Y)": "FRED:DGS30",
+    "USGGT10Y (10Y TIPS)": "FRED:DFII10",
+    "USGGBE10 (US 10Y BE)": "FRED:T10YIE",
+    "USYC2Y10 (US 2s10s)": "FRED:T10Y2Y",
     "GDBR10 (Bund 10Y)": "BNDX",
     "DEGGBE10 (DE 10Y BE)": "BWX",
     "GUKG10 (Gilt 10Y)": "IGOV",
     "UKGGBE10 (UK 10Y BE)": "WIP",
-    "GJGB10 (JGB 10Y)": "FXY",
+    "GJGB10 (JGB 10Y)": "JPY=X",
     "S0042FC (EUR 1Y1M)": "SHY",
     "S0133FC (GBP 1Y1M)": "IEF",
-    "S0141FC (USD 1Y1M)": "TLT",
+    "S0141FC (USD 1Y1M)": "FRED:DGS2",
 }
 
 
@@ -861,30 +908,31 @@ class FortyTwoMacroLiveBuilder:
         if len(s) < 16:
             return 50.0
         delta = s.diff()
-        gain = delta.clip(lower=0).rolling(14).mean()
-        loss = (-delta.clip(upper=0)).rolling(14).mean()
-        rs = gain / loss.replace(0, np.nan)
-        rsi = 100.0 - (100.0 / (1.0 + rs))
-        if not rsi.dropna().empty:
-            v = float(rsi.dropna().iloc[-1])
-            return round(v, 1) if not (np.isnan(v) or np.isinf(v)) else 50.0
-        return 50.0
+        gain = delta.clip(lower=0).ewm(alpha=1.0 / 14.0, adjust=False).mean()
+        loss = (-delta.clip(upper=0)).ewm(alpha=1.0 / 14.0, adjust=False).mean()
+        curr_g = float(gain.iloc[-1])
+        curr_l = float(loss.iloc[-1])
+        if curr_l <= 1e-12:
+            return 100.0 if curr_g > 0 else 50.0
+        rs = curr_g / curr_l
+        v = 100.0 - (100.0 / (1.0 + rs))
+        return round(v, 1) if not (np.isnan(v) or np.isinf(v)) else 50.0
 
     @staticmethod
     def _calc_flow_z_3m(close_s: pd.Series, vol_s: pd.Series) -> float:
         """Computes 63-day (3M) signed Dollar-Volume Flow Z-Score vs trailing 252-day baseline."""
         df = pd.concat([close_s, vol_s], axis=1).dropna()
-        if len(df) < 70:
+        if len(df) < 95:
             return 0.0
         df.columns = ["c", "v"]
         ret_sign = np.sign(df["c"].diff().fillna(0.0))
         signed_dvol = df["c"] * df["v"] * ret_sign
-        roll_21 = signed_dvol.rolling(21).sum().dropna()
-        if len(roll_21) < 30:
+        roll_63 = signed_dvol.rolling(63).sum().dropna().tail(252)
+        if len(roll_63) < 25:
             return 0.0
-        curr = float(roll_21.iloc[-1])
-        mean = float(roll_21.mean())
-        std = float(roll_21.std()) or 1.0
+        curr = float(roll_63.iloc[-1])
+        mean = float(roll_63.mean())
+        std = float(roll_63.std(ddof=1)) or 1.0
         return round(float(np.clip((curr - mean) / std, -6.5, 6.5)), 2)
 
     @classmethod
@@ -934,10 +982,15 @@ class FortyTwoMacroLiveBuilder:
         # 1. Batch-fetch 1Y OHLCV for all 42 Matrix proxies + Dr. Mo ETFs + KISS/Horsemen/VIX9D
         drmo_tickers = list(DR_MO_56_UNIVERSE.keys())
         extra_tickers = [
-            "^VIX", "^VIX9D", "^VVIX", "^MOVE", "SPY", "QQQ", "VT", "GLDM", "GLD", "FBTC",
+            "^VIX", "^VIX9D", "^VVIX", "^MOVE", "^COR3M", "SPY", "QQQ", "VT", "GLDM", "GLD", "FBTC",
             "BTC-USD", "USFR", "OEF", "MAGS", "ACWI", "MGK", "SMH", "SPHB", "SPLV", "IWM", "IWF", "IWD",
+            "CHF=X", "JPY=X", "SHY", "IEF", "TLT", "HYG", "LQD",
         ]
-        all_tickers = list(set(list(MATRIX_42_LIVE_TICKERS.values()) + drmo_tickers + extra_tickers))
+        ohlcv_base_tickers = [
+            tk for tk in MATRIX_42_LIVE_TICKERS.values()
+            if not str(tk).startswith("FRED:") and tk not in ("CVIX_SYNTH", "SPHB_SPLV_RATIO")
+        ]
+        all_tickers = list(set(ohlcv_base_tickers + drmo_tickers + extra_tickers))
 
         close_df, vol_df = fetch_ohlcv_Slot_with_failover(all_tickers, period="1y")
 
@@ -959,25 +1012,76 @@ class FortyTwoMacroLiveBuilder:
         if cg_spot["btc"] > 10000 and "BTC-USD" in close_df.columns and not close_df["BTC-USD"].dropna().empty:
             close_df.loc[close_df.index[-1], "BTC-USD"] = cg_spot["btc"]
 
-        as_of_today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        # Anchor RORO tracker to the actual equity market trading date (prevents weekend/holiday increments)
+        if "SPY" in close_df.columns and not close_df["SPY"].dropna().empty:
+            last_idx = close_df["SPY"].dropna().index[-1]
+            as_of_today = last_idx.strftime("%Y-%m-%d") if hasattr(last_idx, "strftime") else str(last_idx)[:10]
+        else:
+            as_of_today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+        # Synthesize composite SPHB/SPLV ratio & FX realized vol (CVIX proxy) cleanly from fetched closes
+        if "SPHB" in close_df.columns and "SPLV" in close_df.columns:
+            ratio_df = pd.concat(
+                [pd.to_numeric(close_df["SPHB"], errors="coerce"), pd.to_numeric(close_df["SPLV"], errors="coerce")],
+                axis=1,
+            ).dropna()
+            if len(ratio_df) >= 65:
+                close_df["SPHB_SPLV_RATIO"] = ratio_df.iloc[:, 0] / ratio_df.iloc[:, 1].replace(0, np.nan)
+        if "UUP" in close_df.columns and len(close_df["UUP"].dropna()) >= 85:
+            uup_r = np.log(pd.to_numeric(close_df["UUP"], errors="coerce") / pd.to_numeric(close_df["UUP"], errors="coerce").shift(1))
+            cvix_s = (uup_r.rolling(21).std() * np.sqrt(252) * 100.0).dropna()
+            if len(cvix_s) >= 65:
+                close_df["CVIX_SYNTH"] = cvix_s
+
+        # Fallback map if any FRED yield series has < 65 observations
+        fred_etf_fallback = {
+            "BAMLH0A0HYM2": ("HYG", True),
+            "BAMLH0A0HYM2EY": ("JNK", True),
+            "BAMLC0A0CM": ("LQD", True),
+            "BAMLC0A0CMEY": ("VCIT", True),
+            "DGS2": ("SHY", True),
+            "DGS10": ("^TNX", False),
+            "DGS30": ("^TYX", False),
+            "DFII10": ("TIP", True),
+            "T10YIE": ("RINF", False),
+            "T10Y2Y": ("IVOL", False),
+        }
 
         # 2. Compute Live VAMS across all 42 Markets -> Confirming Counts
         confirming_counts = {"GOLDILOCKS": 0, "REFLATION": 0, "INFLATION": 0, "DEFLATION": 0}
         reg_map = {"G": "GOLDILOCKS", "R": "REFLATION", "I": "INFLATION", "D": "DEFLATION"}
+        bond_price_etf_set = {"HYG", "JNK", "LQD", "VCIT", "SHY", "IEF", "TLT", "TIP", "BNDX", "IGOV"}
 
         for mkt_name, weights in GLOBAL_MACRO_RISK_MATRIX_42.items():
             proxy_tk = MATRIX_42_LIVE_TICKERS.get(mkt_name, "SPY")
             vams_state: Optional[int] = None
-            if proxy_tk in close_df.columns and len(close_df[proxy_tk].dropna()) >= 65:
+            if str(proxy_tk).startswith("FRED:"):
+                fred_id = str(proxy_tk).split(":", 1)[1]
+                f_ser = fetch_fred_series_live(fred_id, limit=180)
+                if f_ser is not None and len(f_ser.dropna()) >= 65:
+                    f_clean = pd.to_numeric(f_ser, errors="coerce").dropna()
+                    # Some spread/rate series can cross zero or negative; shift strictly positive for ratio EMAs if min <= 0
+                    min_v = float(f_clean.min())
+                    if min_v <= 0:
+                        f_clean = f_clean - min_v + 1.0
+                    v_info = FortyTwoMacroEngine.compute_vams_and_probable_range(f_clean)
+                    vams_state = v_info.get("vams_state")
+                elif fred_id in fred_etf_fallback:
+                    fb_tk, inv_fb = fred_etf_fallback[fred_id]
+                    if fb_tk in close_df.columns and len(close_df[fb_tk].dropna()) >= 65:
+                        v_info = FortyTwoMacroEngine.compute_vams_and_probable_range(close_df[fb_tk].dropna())
+                        vams_state = v_info.get("vams_state")
+                        if vams_state is not None and inv_fb:
+                            vams_state = -vams_state
+            elif proxy_tk in close_df.columns and len(close_df[proxy_tk].dropna()) >= 65:
                 v_info = FortyTwoMacroEngine.compute_vams_and_probable_range(close_df[proxy_tk].dropna())
                 vams_state = v_info.get("vams_state")
-                # Invert bond ETF prices when proxying yields/spreads
-                if vams_state is not None and ("OAS" in mkt_name or proxy_tk in ("HYG", "LQD", "SHY", "IEF", "TLT")):
+                if vams_state is not None and ("OAS" in mkt_name or proxy_tk in bond_price_etf_set or mkt_name == "GJGB10 (JGB 10Y)"):
                     vams_state = -vams_state
             if vams_state is None or vams_state == 0:
                 continue
             for r_short, expected_sign in weights.items():
-                if vams_state == expected_sign:
+                if expected_sign != 0 and vams_state == expected_sign:
                     confirming_counts[reg_map[r_short]] += 1
 
         if sum(confirming_counts.values()) == 0:
@@ -1006,17 +1110,23 @@ class FortyTwoMacroLiveBuilder:
         except Exception:
             pass
         try:
-            sofr_s = fetch_fred_series_live("SOFR", limit=5)
-            iorb_s = fetch_fred_series_live("IORB", limit=5)
-            if not sofr_s.dropna().empty and not iorb_s.dropna().empty:
-                sofr_iorb_bps = round((float(sofr_s.dropna().iloc[-1]) - float(iorb_s.dropna().iloc[-1])) * 100.0, 1)
+            sofr_s = fetch_fred_series_live("SOFR", limit=10)
+            iorb_s = fetch_fred_series_live("IORB", limit=10)
+            aligned_si = pd.concat(
+                [pd.to_numeric(sofr_s, errors="coerce").rename("s"), pd.to_numeric(iorb_s, errors="coerce").rename("i")],
+                axis=1,
+            ).dropna()
+            if not aligned_si.empty:
+                sofr_iorb_bps = round((float(aligned_si["s"].iloc[-1]) - float(aligned_si["i"].iloc[-1])) * 100.0, 1)
         except Exception:
             pass
         if "^VIX9D" in close_df.columns and "^VIX" in close_df.columns:
-            v9 = pd.to_numeric(close_df["^VIX9D"], errors="coerce").dropna()
-            v1 = pd.to_numeric(close_df["^VIX"], errors="coerce").dropna()
-            if not v9.empty and not v1.empty and float(v1.iloc[-1]) > 0:
-                vix9d_vix_ratio = round(float(v9.iloc[-1]) / float(v1.iloc[-1]), 3)
+            aligned_v = pd.concat(
+                [pd.to_numeric(close_df["^VIX9D"], errors="coerce").rename("v9"), pd.to_numeric(close_df["^VIX"], errors="coerce").rename("v1")],
+                axis=1,
+            ).dropna()
+            if not aligned_v.empty and float(aligned_v["v1"].iloc[-1]) > 0:
+                vix9d_vix_ratio = round(float(aligned_v["v9"].iloc[-1]) / float(aligned_v["v1"].iloc[-1]), 3)
 
         override_reasons: List[str] = []
         if hy_oas_20d_chg_bps is not None and hy_oas_20d_chg_bps > 50.0:
@@ -1121,51 +1231,73 @@ class FortyTwoMacroLiveBuilder:
             roro_since_date=matrix.get("roro_since_date"),
         )
 
-        # 4. AUDIT ITEM #2: Live 16-Indicator Positioning Percentiles & Top Crowding Signals
-        vix_s = close_df["^VIX"].dropna() if "^VIX" in close_df.columns else pd.Series([16.5])
-        spy_s = close_df["SPY"].dropna() if "SPY" in close_df.columns else pd.Series([580.0])
-        spy_rvol_3m = np.log(spy_s / spy_s.shift(1)).rolling(63).std().dropna() * np.sqrt(252) * 100.0
-        rvol_pct = (
-            round(((float(spy_rvol_3m.iloc[-1]) - float(spy_rvol_3m.min())) / max(1e-6, float(spy_rvol_3m.max()) - float(spy_rvol_3m.min()))) * 100.0, 1)
-            if len(spy_rvol_3m) > 20
-            else 52.0
-        )
+        # 4. AUDIT ITEM #2: Live 16-Indicator Positioning Percentiles (Empirical Rank + Live CFTC COT) & Crowding
+        vix_s = close_df["^VIX"].dropna() if "^VIX" in close_df.columns else pd.Series(dtype=float)
+        spy_s = close_df["SPY"].dropna() if "SPY" in close_df.columns else pd.Series(dtype=float)
 
-        ig_oas_s = fetch_fred_series_live("BAMLC0A0CM", limit=252)
-        ig_pct = (
-            round(((float(ig_oas_s.iloc[-1]) - float(ig_oas_s.min())) / max(1e-6, float(ig_oas_s.max()) - float(ig_oas_s.min()))) * 100.0, 1)
-            if len(ig_oas_s) > 20
-            else 12.0
-        )
-        epu_s = fetch_fred_series_live("USEPUINDXD", limit=252)
-        epu_pct = (
-            round(((float(epu_s.iloc[-1]) - float(epu_s.min())) / max(1e-6, float(epu_s.max()) - float(epu_s.min()))) * 100.0, 1)
-            if len(epu_s) > 20
-            else 68.0
-        )
+        def _emp_pct(ser: pd.Series) -> Optional[float]:
+            s_c = pd.to_numeric(ser, errors="coerce").dropna()
+            if len(s_c) < 20:
+                return None
+            return round(float((s_c <= float(s_c.iloc[-1])).mean()) * 100.0, 1)
 
-        # Safe lookup helper for SPY / QQQ RSI inside positioning_percentiles
-        spy_rsi_val = live_drmo_inputs.get("SPY", {}).get("rsi") or 55.0
-        qqq_rsi_val = live_drmo_inputs.get("QQQ", {}).get("rsi") or 55.0
+        spy_rvol_3m = (np.log(spy_s / spy_s.shift(1)).rolling(63).std().dropna() * np.sqrt(252) * 100.0) if len(spy_s) >= 70 else pd.Series(dtype=float)
+        rvol_pct = _emp_pct(spy_rvol_3m)
+
+        ig_oas_s = fetch_fred_series_live("BAMLC0A0CM", limit=1260)
+        ig_pct = _emp_pct(ig_oas_s)
+        epu_s = fetch_fred_series_live("USEPUINDXD", limit=1260)
+        epu_pct = _emp_pct(epu_s)
+        cor3m_pct = _emp_pct(close_df["^COR3M"]) if "^COR3M" in close_df.columns else None
+
+        # Wire real 156-week CFTC COT % OI percentile ranks from CftcSentimentClient
+        cot_eq_pct: Optional[float] = None
+        cot_tsy_pct: Optional[float] = None
+        cot_usd_pct: Optional[float] = None
+        cot_cmd_pct: Optional[float] = None
+        try:
+            try:
+                from backend.app.ingestion.cftc_sentiment_client import CftcSentimentClient
+            except ImportError:
+                from app.ingestion.cftc_sentiment_client import CftcSentimentClient
+            cftc_156 = CftcSentimentClient.get_cached_156w_summary()
+            c_items = (cftc_156 or {}).get("items") or []
+            if c_items:
+                by_tk = {str(x.get("ticker", "")).upper(): x for x in c_items}
+                if "ES" in by_tk or "SPY" in by_tk:
+                    row = by_tk.get("ES") or by_tk.get("SPY")
+                    cot_eq_pct = row.get("spec_pctile_3y")
+                tsy_vals = [float(by_tk[t]["spec_pctile_3y"]) for t in ("ZN", "ZB", "TLT", "IEF") if t in by_tk and by_tk[t].get("spec_pctile_3y") is not None]
+                if tsy_vals:
+                    cot_tsy_pct = round(float(np.mean(tsy_vals)), 1)
+                if "DX" in by_tk or "UUP" in by_tk:
+                    row = by_tk.get("DX") or by_tk.get("UUP")
+                    cot_usd_pct = row.get("spec_pctile_3y")
+                cmd_vals = [float(by_tk[t]["spec_pctile_3y"]) for t in ("GC", "CL", "HG", "GLD", "USO") if t in by_tk and by_tk[t].get("spec_pctile_3y") is not None]
+                if cmd_vals:
+                    cot_cmd_pct = round(float(np.mean(cmd_vals)), 1)
+        except Exception:
+            pass
 
         # Sort crowding_etfs by extreme RSI + Flow Z so the most actionable signals appear at top
         crowding_etfs.sort(key=lambda x: abs(x["rsi_14d"] - 50.0) + abs(x["flow_z_3m"]) * 8.0, reverse=True)
         pos_crowding = FortyTwoMacroEngine.compute_positioning_and_crowding(
             positioning_percentiles={
-                "AAII Bulls": round(min(95.0, max(10.0, spy_rsi_val * 0.85)), 1),
-                "AAII Bears": round(min(95.0, max(10.0, 100.0 - spy_rsi_val * 0.85)), 1),
-                "AAII Bulls-Bears": round(min(95.0, max(5.0, spy_rsi_val)), 1),
-                "NAAIM Stock %": round(min(98.0, max(15.0, qqq_rsi_val * 1.15)), 1),
-                "US Equities COT % OI": 54.0,
-                "US Treasurys COT % OI": 18.0,
-                "US Dollar COT % OI": 62.0,
-                "Commodities COT % OI": 48.0,
-                "AAII Stock %": 78.0,
-                "AAII Bond %": 38.0,
-                "AAII Cash %": 18.0,
+                # Paid survey / consensus series marked None (DATA_UNAVAILABLE) unless external feed supplied
+                "AAII Bulls": None,
+                "AAII Bears": None,
+                "AAII Bulls-Bears": None,
+                "NAAIM Stock %": None,
+                "US Equities COT % OI": cot_eq_pct,
+                "US Treasurys COT % OI": cot_tsy_pct,
+                "US Dollar COT % OI": cot_usd_pct,
+                "Commodities COT % OI": cot_cmd_pct,
+                "AAII Stock %": None,
+                "AAII Bond %": None,
+                "AAII Cash %": None,
                 "S&P 500 3mo Rvol": rvol_pct,
-                "S&P 500 3mo Ivol Correlations": 22.0,
-                "S&P 500 P/NTM EPS": 82.0,
+                "S&P 500 3mo Ivol Correlations": cor3m_pct,
+                "S&P 500 P/NTM EPS": None,
                 "IG Credit Spreads": ig_pct,
                 "Economic Policy Uncertainty": epu_pct,
             },
@@ -1230,14 +1362,59 @@ class FortyTwoMacroLiveBuilder:
                     "dd_21d_bear": f"{pr['mean_21d_max_dd_bearish_pct']:+.1f}%",
                 })
 
-        # Live Four Horsemen of Market Risk
-        vvix_last = float(close_df["^VVIX"].dropna().iloc[-1]) if "^VVIX" in close_df.columns and not close_df["^VVIX"].dropna().empty else 92.0
-        vix_last = float(vix_s.iloc[-1]) if not vix_s.empty else 16.5
+        # Live Four Horsemen of Market Risk (including live MAGS / ACWI concentration ratio)
+        vvix_last = float(close_df["^VVIX"].dropna().iloc[-1]) if "^VVIX" in close_df.columns and not close_df["^VVIX"].dropna().empty else None
+        vix_last = float(vix_s.iloc[-1]) if not vix_s.empty else None
+        vvix_ratio = round(vvix_last / max(1.0, vix_last), 2) if (vvix_last is not None and vix_last is not None) else None
+
+        sphb_splv = (
+            round(float(close_df["SPHB"].dropna().iloc[-1] / max(0.01, float(close_df["SPLV"].dropna().iloc[-1]))), 2)
+            if "SPHB" in close_df.columns and "SPLV" in close_df.columns and not close_df["SPHB"].dropna().empty and not close_df["SPLV"].dropna().empty
+            else None
+        )
+        iwm_oef = (
+            round(float(close_df["IWM"].dropna().iloc[-1] / max(0.01, float(close_df["OEF"].dropna().iloc[-1]))), 2)
+            if "IWM" in close_df.columns and "OEF" in close_df.columns and not close_df["IWM"].dropna().empty and not close_df["OEF"].dropna().empty
+            else None
+        )
+        mags_acwi = None
+        if "MAGS" in close_df.columns and "ACWI" in close_df.columns:
+            ma_pair = pd.concat(
+                [pd.to_numeric(close_df["MAGS"], errors="coerce"), pd.to_numeric(close_df["ACWI"], errors="coerce")],
+                axis=1,
+            ).dropna()
+            if len(ma_pair) >= 20:
+                mags_acwi = round(float(ma_pair.iloc[-1, 0]) / max(0.01, float(ma_pair.iloc[-1, 1])), 3)
+
         four_horsemen = [
-            {"indicator": "VVIX / VIX Ratio", "current": round(vvix_last / max(1.0, vix_last), 2), "threshold": "High > 8.0", "status": "ELEVATED" if (vvix_last / max(1.0, vix_last)) > 7.5 else "CONTAINED", "signal": "Vol-of-vol tail risk"},
-            {"indicator": "SPHB / SPLV (Beta Spread)", "current": round(float(close_df["SPHB"].dropna().iloc[-1] / max(0.01, close_df["SPLV"].dropna().iloc[-1])), 2) if "SPHB" in close_df.columns and "SPLV" in close_df.columns and not close_df["SPHB"].dropna().empty and not close_df["SPLV"].dropna().empty else 1.48, "threshold": "Trend Break < 1.40", "status": "BULLISH", "signal": "High beta outperforming min-vol"},
-            {"indicator": "IWM / OEF (Size Spread)", "current": round(float(close_df["IWM"].dropna().iloc[-1] / max(0.01, close_df["OEF"].dropna().iloc[-1])), 2) if "IWM" in close_df.columns and "OEF" in close_df.columns and not close_df["IWM"].dropna().empty and not close_df["OEF"].dropna().empty else 0.74, "threshold": "Breadth > 0.80", "status": "NARROW", "signal": "Mega-caps dominating index returns"},
-            {"indicator": "Mag-7 vs ACWI Weight", "current": 21.4, "threshold": "Extreme > 20%", "status": "CROWDED", "signal": "Historical concentration peak"},
+            {
+                "indicator": "VVIX / VIX Ratio",
+                "current": vvix_ratio if vvix_ratio is not None else "DATA_UNAVAILABLE",
+                "threshold": "High > 7.5",
+                "status": "DATA_UNAVAILABLE" if vvix_ratio is None else ("ELEVATED" if vvix_ratio > 7.5 else "CONTAINED"),
+                "signal": "Vol-of-vol tail risk elevated" if (vvix_ratio or 0) > 7.5 else "Vol-of-vol contained",
+            },
+            {
+                "indicator": "SPHB / SPLV (Beta Spread)",
+                "current": sphb_splv if sphb_splv is not None else "DATA_UNAVAILABLE",
+                "threshold": "Trend Break < 1.40",
+                "status": "DATA_UNAVAILABLE" if sphb_splv is None else ("RISK_OFF" if sphb_splv < 1.40 else "BULLISH"),
+                "signal": "High beta lagging min-vol (<1.40)" if (sphb_splv is not None and sphb_splv < 1.40) else "High beta outperforming min-vol",
+            },
+            {
+                "indicator": "IWM / OEF (Size Spread)",
+                "current": iwm_oef if iwm_oef is not None else "DATA_UNAVAILABLE",
+                "threshold": "Broadening > 0.80",
+                "status": "DATA_UNAVAILABLE" if iwm_oef is None else ("BROADENING" if iwm_oef > 0.80 else "NARROW"),
+                "signal": "Small caps leading breadth" if (iwm_oef is not None and iwm_oef > 0.80) else "Mega-caps dominating index returns",
+            },
+            {
+                "indicator": "Mag-7 vs ACWI Ratio (MAGS/ACWI)",
+                "current": mags_acwi if mags_acwi is not None else "DATA_UNAVAILABLE",
+                "threshold": "Live Ratio",
+                "status": "DATA_UNAVAILABLE" if mags_acwi is None else ("CROWDED" if mags_acwi >= 0.45 else "BALANCED"),
+                "signal": "Magnificent 7 relative concentration vs ACWI",
+            },
         ]
 
         # 15-Country Unified GRID Model (Uniting 42 Macro & Hedgeye Quads)
@@ -1282,19 +1459,103 @@ class FortyTwoMacroLiveBuilder:
                 {"country": "United Kingdom", "ticker": "EWU", "current_regime": "INFLATION (I)", "quad": "QUAD_3", "gdp_yoy": "0.7%", "cpi_or_pce_yoy": "3.1% (CPI)", "gdp_roc_bps": "-5 bps", "inf_roc_bps": "+15 bps", "ret_3m_pct": "-1.0%", "grid_zero": True},
             ]
 
-        # Live Net Liquidity from LiquidityEngine
-        net_liq_val = 5745.7
-        net_liq_4w = -120.0
+        # Live Net Liquidity & Accord 2.0 from LiquidityEngine + Fab-5 Recession + Fiscal True Interest
+        net_liq_val: Optional[float] = None
+        net_liq_4w: Optional[float] = None
+        accord_prob_live: Optional[float] = None
         try:
             try:
                 from backend.app.quant_engine.liquidity_engine import LiquidityEngine
             except ImportError:
                 from app.quant_engine.liquidity_engine import LiquidityEngine
             liq = LiquidityEngine.build_complete_liquidity_payload()
-            net_liq_val = float(liq.get("us_net_liquidity", {}).get("net_liquidity_usd_bn") or 5745.7)
-            net_liq_4w = float(liq.get("us_net_liquidity", {}).get("roc_4w_usd_bn") or -120.0)
+            raw_nl = (liq.get("us_net_liquidity") or {}).get("net_liquidity_usd_bn")
+            raw_4w = (liq.get("us_net_liquidity") or {}).get("roc_4w_bn")
+            net_liq_val = float(raw_nl) if raw_nl is not None else None
+            net_liq_4w = float(raw_4w) if raw_4w is not None else None
+            accord_prob_live = (liq.get("bond_stress_and_accord") or {}).get("accord_2_0_probability_pct")
         except Exception:
             pass
+
+        # Fab-5 Recession Indicators (Free FRED)
+        fab5_items: List[Dict[str, Any]] = []
+        try:
+            ccsa = fetch_fred_series_live("CCSA", limit=60)
+            clf = fetch_fred_series_live("CLF16OV", limit=24)
+            manemp = fetch_fred_series_live("MANEMP", limit=24)
+            uscons = fetch_fred_series_live("USCONS", limit=24)
+            temphelps = fetch_fred_series_live("TEMPHELPS", limit=24)
+            indpro_s = fetch_fred_series_live("INDPRO", limit=24)
+            inc_s = fetch_fred_series_live("W875RX1", limit=24)
+            sales_s = fetch_fred_series_live("CMRMTSPL", limit=24)
+
+            if len(ccsa) >= 26 and not clf.empty:
+                ccsa_rate = round((float(ccsa.iloc[-1]) / 1000.0) / max(1.0, float(clf.iloc[-1])) * 100.0, 2)
+                ccsa_yoy = round(((float(ccsa.iloc[-1]) / max(1.0, float(ccsa.iloc[-52]))) - 1.0) * 100.0, 1) if len(ccsa) >= 52 else 0.0
+                fab5_items.append({"name": "Continuing Claims % LF", "value": f"{ccsa_rate:.2f}% ({ccsa_yoy:+.1f}% YoY)", "recession_trigger": ccsa_yoy > 15.0})
+            if len(manemp) >= 13 and len(uscons) >= 13 and len(temphelps) >= 13:
+                cyc_now = float(manemp.iloc[-1]) + float(uscons.iloc[-1]) + float(temphelps.iloc[-1])
+                cyc_prev = float(manemp.iloc[-13]) + float(uscons.iloc[-13]) + float(temphelps.iloc[-13])
+                cyc_yoy = round(((cyc_now / max(1.0, cyc_prev)) - 1.0) * 100.0, 2)
+                fab5_items.append({"name": "Cyclical Employment (Mfg+Const+Temp)", "value": f"{cyc_yoy:+.2f}% YoY", "recession_trigger": cyc_yoy < 0.0})
+            for lbl, ser in (("Industrial Production", indpro_s), ("Real Income ex-Transfers", inc_s), ("Real Mfg & Trade Sales", sales_s)):
+                if len(ser) >= 13:
+                    yoy = round(((float(ser.iloc[-1]) / max(1e-6, float(ser.iloc[-13]))) - 1.0) * 100.0, 2)
+                    fab5_items.append({"name": lbl, "value": f"{yoy:+.2f}% YoY", "recession_trigger": yoy < 0.0})
+        except Exception:
+            pass
+        fab5_triggered = sum(1 for item in fab5_items if item.get("recession_trigger"))
+        fab_5_recession = {
+            "triggered_count": fab5_triggered,
+            "total_evaluated": len(fab5_items),
+            "status": "RECESSION_WARNING" if fab5_triggered >= 3 else ("WATCH" if fab5_triggered >= 1 else ("EXPANSION" if fab5_items else "DATA_UNAVAILABLE")),
+            "indicators": fab5_items,
+        }
+
+        # Fiscal True Interest Expense Share (FRED)
+        fiscal_tie: Dict[str, Any] = {"status": "DATA_UNAVAILABLE", "true_interest_pct_of_receipts": None}
+        try:
+            int_s = fetch_fred_series_live("A091RC1Q027SBEA", limit=12)
+            rec_s = fetch_fred_series_live("W006RC1Q027SBEA", limit=12)
+            if not int_s.empty and not rec_s.empty and float(rec_s.iloc[-1]) > 0:
+                tie_pct = round((float(int_s.iloc[-1]) / float(rec_s.iloc[-1])) * 100.0, 1)
+                fiscal_tie = {
+                    "status": "ok",
+                    "fed_interest_payments_bn": round(float(int_s.iloc[-1]), 1),
+                    "fed_current_tax_receipts_bn": round(float(rec_s.iloc[-1]), 1),
+                    "interest_pct_of_tax_receipts": tie_pct,
+                }
+        except Exception:
+            pass
+
+        # Dynamic Cycle Impulse Assessments (wiring classify_3m_6m_12m_impulse + live readings)
+        prof_bps = int(scouting["corporate_profitability_model_bps"])
+        growth_assess = "Positive Impulse" if prof_bps > 584 else ("Moderating Impulse" if prof_bps >= 300 else "Contracting Margin Impulse")
+
+        inf_assess = "Sticky Cyclical Vector"
+        try:
+            cpi_s = fetch_fred_series_live("CPIAUCSL", limit=18)
+            if len(cpi_s) >= 14:
+                c3 = ((float(cpi_s.iloc[-1]) / float(cpi_s.iloc[-4])) ** 4 - 1.0) * 100.0
+                c6 = ((float(cpi_s.iloc[-1]) / float(cpi_s.iloc[-7])) ** 2 - 1.0) * 100.0
+                c12 = ((float(cpi_s.iloc[-1]) / float(cpi_s.iloc[-13])) - 1.0) * 100.0
+                inf_assess = FortyTwoMacroEngine.classify_3m_6m_12m_impulse(c3, c6, c12)["condition"].title()
+        except Exception:
+            pass
+
+        cut_bps = float(scouting["ois_neutral_rate_model"]["cutting_cycle_spread_bps"])
+        mon_assess = "Accommodative vs Neutral Proxy" if cut_bps > 15 else ("Neutral Policy Stance" if cut_bps >= -15 else "Restrictive vs Neutral Proxy")
+        ntm_sup = float(scouting["ntm_marketable_treasury_supply_bn"])
+        fisc_assess = "High Supply Dilution" if ntm_sup > 9000 else "Moderate Treasury Supply"
+        liq_assess = (
+            "DATA_UNAVAILABLE" if net_liq_4w is None
+            else ("Expanding Liquidity" if net_liq_4w > 25 else ("Draining Liquidity" if net_liq_4w < -25 else "Flat Liquidity Impulse"))
+        )
+        med_crowd = pos_crowding["median_crowded_bullish_pct"]
+        pos_assess = (
+            "DATA_UNAVAILABLE" if med_crowd is None
+            else ("Crowded Risk-On Positioning" if med_crowd >= 70 else ("Light / Uncrowded Positioning" if med_crowd <= 35 else "Balanced Positioning"))
+        )
 
         # Macro Weather 6 Cycles & Outlook
         macro_weather = {
@@ -1312,12 +1573,12 @@ class FortyTwoMacroLiveBuilder:
                 {"asset": "US Dollar (UUP)", "outlook": "BEARISH" if active_regime in ("GOLDILOCKS", "REFLATION") else "BULLISH"},
             ],
             "cycles": [
-                {"cycle": "Growth Cycle", "assessment": "Positive Impulse", "detail": f"Corporate profitability running at +{int(scouting['corporate_profitability_model_bps'])} bps (above historical mean)."},
-                {"cycle": "Inflation Cycle", "assessment": "Sticky Cyclical Vector", "detail": "Commodity pass-through and services inflation keeping headline firm."},
-                {"cycle": "Monetary Policy Cycle", "assessment": "Accommodative vs OIS", "detail": f"OIS pricing neutral floor spread at +{int(scouting['ois_neutral_rate_model']['cutting_cycle_spread_bps'])} bps over EFFR."},
-                {"cycle": "Fiscal Policy Cycle", "assessment": "High Supply Dilution", "detail": f"NTM Marketable Treasury supply projected at ${scouting['ntm_marketable_treasury_supply_bn']:,}B."},
-                {"cycle": "Liquidity Cycle", "assessment": "US Net Liquidity Tracking", "detail": f"Fed Net Liquidity at ${net_liq_val:,.1f}B (4W RoC: {net_liq_4w:+,.1f}B); TGA & RRP liquidity transmission active."},
-                {"cycle": "Positioning Cycle", "assessment": "Complacent Chasing", "detail": f"16-Indicator Positioning median at {pos_crowding['median_crowded_bullish_pct']}%; tactical correction risk reasonable."},
+                {"cycle": "Growth Cycle", "assessment": growth_assess, "detail": f"Corporate profitability proxy at {prof_bps:+d} bps (vs 584 bps mean); Fab-5 Recession: {fab_5_recession['status']} ({fab5_triggered}/{len(fab5_items)})."},
+                {"cycle": "Inflation Cycle", "assessment": inf_assess, "detail": "Live 3M SAAR vs 6M SAAR vs 12M YoY CPI impulse tracking."},
+                {"cycle": "Monetary Policy Cycle", "assessment": mon_assess, "detail": f"2Y/5Y curve vs EFFR spread at {int(cut_bps):+d} bps."},
+                {"cycle": "Fiscal Policy Cycle", "assessment": fisc_assess, "detail": f"Treasury interest payments at {fiscal_tie.get('interest_pct_of_tax_receipts', 'N/A')}% of federal tax receipts; NTM supply ref ${scouting['ntm_marketable_treasury_supply_bn']:,}B."},
+                {"cycle": "Liquidity Cycle", "assessment": liq_assess, "detail": f"Fed Net Liquidity at ${net_liq_val:,.1f}B (4W RoC: {net_liq_4w:+,.1f}B)." if net_liq_val is not None and net_liq_4w is not None else "US Net Liquidity unavailable."},
+                {"cycle": "Positioning Cycle", "assessment": pos_assess, "detail": f"Positioning median at {med_crowd}% ({pos_crowding['crash_20pct_risk_3_to_12m']} crash risk)." if med_crowd is not None else "Live positioning indicators unavailable."},
             ]
         }
 
@@ -1357,13 +1618,24 @@ class FortyTwoMacroLiveBuilder:
             }
         }
 
+        live_us_quad = "DATA_UNAVAILABLE"
+        try:
+            try:
+                from backend.app.quant_engine.macro_nowcast import compute_us_quads
+            except ImportError:
+                from app.quant_engine.macro_nowcast import compute_us_quads
+            q_live = compute_us_quads()
+            live_us_quad = str(q_live.get("current_quad") or "DATA_UNAVAILABLE").upper().replace("QUAD ", "QUAD_")
+        except Exception:
+            pass
+
         project_alignment = {
             "forty_two_macro_regime": active_regime,
-            "hedgeye_us_quad": "QUAD_3",
+            "hedgeye_us_quad": live_us_quad,
             "net_liquidity_usd_bn": net_liq_val,
             "net_liquidity_4w_roc_bn": net_liq_4w,
-            "accord_2_0_prob": 72.0,
-            "synthesis_consensus": "3 of 4 Authors Cautious / Reflationary Overhang",
+            "accord_2_0_prob": accord_prob_live,
+            "synthesis_consensus": f"GRID {active_regime} / US {live_us_quad}",
             "liquidity_allocation_link": "/liquidity-allocation",
             "synthesis_link": "/synthesis",
         }
@@ -1413,6 +1685,8 @@ class FortyTwoMacroLiveBuilder:
             "four_horsemen": four_horsemen,
             "positioning_and_crowding": pos_crowding,
             "scouting_monitors": scouting,
+            "fab_5_recession_indicators": fab_5_recession,
+            "fiscal_true_interest_expense": fiscal_tie,
             "project_alignment": project_alignment,
             "defensive_rotation_and_concentration": def_rot,
         }

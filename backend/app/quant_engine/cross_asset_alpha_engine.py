@@ -304,7 +304,7 @@ def _load_options_db_context() -> Dict[str, Any]:
             "vrp_and_gamma_harvesting_suite", max_age_seconds=86400 * 3
         )
         if isinstance(suite, dict):
-            ctx["vrp_suite_signals"] = (suite.get("trade_radar") or suite.get("vrp_harvest_candidates") or [])[:5]
+            ctx["vrp_suite_signals"] = (suite.get("vrp_harvesting_trades") or suite.get("trade_radar") or suite.get("vrp_harvest_candidates") or [])[:5]
     except Exception:
         pass
     return ctx
@@ -877,11 +877,16 @@ class CrossAssetAlphaEngine:
                 "status": status,
             })
 
-        # Cyclical vs Defensive sector ratio
+        # Cyclical vs Defensive sector ratio (equal-weighted index base-100 normalized so high-price ETFs don't dominate)
         if not daily_df.empty and all(c in daily_df.columns for c in ("XLI", "XLF", "XLK", "XLU", "XLP", "XLV")):
-            cyc = (daily_df["XLI"] + daily_df["XLF"] + daily_df["XLK"]) / 3.0
-            defn = (daily_df["XLU"] + daily_df["XLP"] + daily_df["XLV"]) / 3.0
-            cd_ratio = (cyc / defn.replace(0, np.nan)).dropna()
+            norm_df = daily_df[["XLI", "XLF", "XLK", "XLU", "XLP", "XLV"]].dropna()
+            if not norm_df.empty:
+                norm_df = norm_df / norm_df.iloc[0].replace(0, np.nan)
+                cyc = (norm_df["XLI"] + norm_df["XLF"] + norm_df["XLK"]) / 3.0
+                defn = (norm_df["XLU"] + norm_df["XLP"] + norm_df["XLV"]) / 3.0
+                cd_ratio = (cyc / defn.replace(0, np.nan)).dropna()
+            else:
+                cd_ratio = pd.Series(dtype=float)
             cd_21 = _roc_pct(cd_ratio, 21)
             cd_63 = _roc_pct(cd_ratio, 63)
             cd_z = _zscore(cd_ratio, 252)
@@ -1782,7 +1787,7 @@ class CrossAssetAlphaEngine:
         z5 = round(float(np.clip(float(np.mean([spy_z, iwm_z, eem_z])), -3.0, 3.0)), 2)
         s5_score = round(float(np.clip(0.55 * throttle + 0.45 * (50.0 + rsp_spy_21 * 6.0), 10.0, 95.0)), 1)
 
-        pmi_comp = float(labor_pmi.get("composite_pmi_75_25", 51.0) or 51.0)
+        pmi_comp = float(labor_pmi.get("composite_pmi_equiv", labor_pmi.get("composite_pmi_75_25", 51.0)) or 51.0)
         vp_score = float(vp.get("macro_risk_score", 50.0) or 50.0)
         fci_val = float(sc3.get("fci_score_0_100", 50.0))
 

@@ -927,14 +927,6 @@ def _compute_live_framework_synthesis_sync(force: bool = False):
     return sanitized
 
 
-@app.get("/api/v1/synthesis")
-@app.get("/api/synthesis")
-async def get_live_framework_synthesis(force: bool = False):
-    """Resolves Audit Item #23: Returns live 4-Author Synthesis & Contradiction Resolution Matrix (DB cached <10ms)."""
-    import asyncio
-    return await asyncio.to_thread(_compute_live_framework_synthesis_sync, force)
-
-
 @app.get("/api/v1/liquidity-allocation")
 @app.get("/api/liquidity-allocation")
 @app.get("/api/v1/liquidity/dashboard")

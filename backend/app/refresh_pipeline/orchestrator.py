@@ -477,6 +477,8 @@ class RefreshPipelineOrchestrator:
                 "us_monthly_quad": current_quad,
                 "grid_regime": grid_regime,
                 "net_liquidity_usd_bn": net_liq_val,
+                "quad_2_prob": snapshot.quad_2_prob,
+                "quad_3_prob": snapshot.quad_3_prob,
                 "real_gdp_yoy": growth.get("real_gdp_yoy", 2.1),
                 "headline_cpi": inflation.get("headline_cpi_nowcast_yoy", 2.6),
                 "vol_cosigner": f"MOVE Index {live_42.get('move_index', 98.0)}",
@@ -590,9 +592,9 @@ class RefreshPipelineOrchestrator:
         result_diff = {
             "summary": structured_delta.what_changed_summary_markdown,
             "quantitative_deltas": {
-                "net_liquidity_usd_bn": math_snapshot.get("net_liquidity_usd_bn", 5745.7),
-                "quad_2_prob": 0.58,
-                "quad_3_prob": 0.10,
+                "net_liquidity_usd_bn": math_snapshot.get("net_liquidity_usd_bn"),
+                "quad_2_prob": math_snapshot.get("quad_2_prob"),
+                "quad_3_prob": math_snapshot.get("quad_3_prob"),
             },
             "top_conviction_call_outs": [
                 {"author": a.author_name, "conviction": "High", "call": a.stated_quad_or_regime or "Reflation"}

@@ -480,16 +480,17 @@ class CommoditiesAndAlternativesEngine:
     async def fetch_eia_physical_inventories_live(cls) -> Dict[str, Any]:
         """Queries EIA v2 API for commercial crude, SPR, and natural gas inventories."""
         eia_key = (settings.EIA_API_KEY or os.getenv("EIA_API_KEY", "")).strip()
-        result = {
-            "us_crude_commercial_mbbl": 428.5,
-            "us_spr_mbbl": 395.2,
-            "crude_inventory_52w_z": -1.12,
-            "natgas_working_storage_bcf": 2940.0,
-            "natgas_inventory_52w_z": 0.25,
-            "combined_oil_days_cover": 31.4,
-            "eia_source_status": "LIVE_EIA_V2_API",
+        result: Dict[str, Any] = {
+            "us_crude_commercial_mbbl": None,
+            "us_spr_mbbl": None,
+            "crude_inventory_52w_z": None,
+            "natgas_working_storage_bcf": None,
+            "natgas_inventory_52w_z": None,
+            "combined_oil_days_cover": None,
+            "eia_source_status": "DATA_UNAVAILABLE",
         }
         if not eia_key:
+            result["error"] = "EIA_API_KEY not configured"
             return result
 
         async with httpx.AsyncClient(timeout=6.0) as client:
@@ -511,9 +512,11 @@ class CommoditiesAndAlternativesEngine:
                         std_c = float(np.std(comm_vals[:52])) or 1.0
                         result["us_crude_commercial_mbbl"] = round(latest_c, 1)
                         result["crude_inventory_52w_z"] = round((latest_c - mean_c) / std_c, 2)
+                        result["eia_source_status"] = "LIVE_EIA_V2_API"
                     if spr_vals:
                         result["us_spr_mbbl"] = round(spr_vals[0], 1)
-                        result["combined_oil_days_cover"] = round((result["us_crude_commercial_mbbl"] + result["us_spr_mbbl"]) / 20.2, 1)
+                        if result["us_crude_commercial_mbbl"] is not None:
+                            result["combined_oil_days_cover"] = round((result["us_crude_commercial_mbbl"] + result["us_spr_mbbl"]) / 20.2, 1)
             except Exception as e:
                 logger.debug(f"EIA crude inventory check note: {e}")
 
@@ -534,6 +537,7 @@ class CommoditiesAndAlternativesEngine:
                         std_ng = float(np.std(ng_vals[:52])) or 1.0
                         result["natgas_working_storage_bcf"] = round(latest_ng, 1)
                         result["natgas_inventory_52w_z"] = round((latest_ng - mean_ng) / std_ng, 2)
+                        result["eia_source_status"] = "LIVE_EIA_V2_API"
             except Exception as e:
                 logger.debug(f"EIA natgas storage check note: {e}")
 
@@ -691,8 +695,8 @@ class CommoditiesAndAlternativesEngine:
         yf_map = yf_live or {}
         cftc_cot = cftc_map or {}
 
-        crude_inv_z = float((eia_live or {}).get("crude_inventory_52w_z", -1.12))
-        ng_inv_z = float((eia_live or {}).get("natgas_inventory_52w_z", 0.25))
+        crude_inv_z = (eia_live or {}).get("crude_inventory_52w_z")
+        ng_inv_z = (eia_live or {}).get("natgas_inventory_52w_z")
 
         def _get_tk(tk: str, default_p: float, default_rsi: float = 50.0, default_r52: float = 50.0):
             d = yf_map.get(tk, {})
@@ -711,10 +715,17 @@ class CommoditiesAndAlternativesEngine:
         ur_p, ur_rsi, ur_r52, ur_vams, ur_fz = _get_tk("SRUUF", 26.50, 49.0, 44.0)
         ag_p, ag_rsi, ag_r52, ag_vams, ag_fz = _get_tk("DBA", 26.40, 58.0, 78.0)
 
-        # Compute dynamic 3M forward price proxy from front vs 12M or 3M ratio if available
-        uso_p = yf_map.get("USO", {}).get("price", 72.0)
-        usl_p = yf_map.get("USL", {}).get("price", 36.0)
-        cl_f3m = round(cl_p * (usl_p / max(1.0, uso_p * 0.5)), 2) if (uso_p > 0 and usl_p > 0) else round(cl_p * 0.985, 2)
+        # Query real F1/F2 futures curve roll yield (IBKR Gateway -> Yahoo contract chain; None when unavailable)
+        roll_by_root: Dict[str, Tuple[Optional[float], str, Optional[str]]] = {}
+        try:
+            try:
+                from app.quant_engine.cta_trend_carry_engine import _fetch_commodity_f1_f2_carry
+            except ImportError:
+                from backend.app.quant_engine.cta_trend_carry_engine import _fetch_commodity_f1_f2_carry
+            for rt, sfx in (("CL", ".NYM"), ("HG", ".CMX"), ("GC", ".CMX"), ("NG", ".NYM")):
+                roll_by_root[rt] = _fetch_commodity_f1_f2_carry(rt, sfx)
+        except Exception:
+            pass
 
         complexes = [
             {
@@ -723,9 +734,10 @@ class CommoditiesAndAlternativesEngine:
                 "futures_etf": "USO",
                 "producer_vehicles": ["TPL", "XLE", "CNQ"],
                 "spot_price": cl_p,
-                "f3m_price": cl_f3m,
-                "spread_21d_change_pct": 1.4,
-                "cot_spec_pct_oi": cftc_cot.get("067651", 34.0),
+                "f3m_price": None,
+                "live_roll_yield_pct": roll_by_root.get("CL", (None, "UNAVAILABLE", None))[0],
+                "roll_source": roll_by_root.get("CL", (None, "UNAVAILABLE", None))[2],
+                "cot_spec_pct_oi": cftc_cot.get("067651"),
                 "vams_state": cl_vams,
                 "rsi_14d": cl_rsi,
                 "range_52w_pct": cl_r52,
@@ -738,14 +750,15 @@ class CommoditiesAndAlternativesEngine:
                 "futures_etf": "DBB",
                 "producer_vehicles": ["COPX", "FCX", "SCCO"],
                 "spot_price": hg_p,
-                "f3m_price": round(hg_p * 1.012, 2),
-                "spread_21d_change_pct": 0.9,
-                "cot_spec_pct_oi": cftc_cot.get("085692", 58.0),
+                "f3m_price": None,
+                "live_roll_yield_pct": roll_by_root.get("HG", (None, "UNAVAILABLE", None))[0],
+                "roll_source": roll_by_root.get("HG", (None, "UNAVAILABLE", None))[2],
+                "cot_spec_pct_oi": cftc_cot.get("085692"),
                 "vams_state": hg_vams,
                 "rsi_14d": hg_rsi,
                 "range_52w_pct": hg_r52,
                 "flow_z_3m": hg_fz,
-                "inventory_z": -1.4,
+                "inventory_z": None,
             },
             {
                 "commodity": "Gold Bullion",
@@ -753,14 +766,15 @@ class CommoditiesAndAlternativesEngine:
                 "futures_etf": "GLDM",
                 "producer_vehicles": ["WPM", "AEM", "GDX"],
                 "spot_price": gc_p,
-                "f3m_price": round(gc_p * 1.009, 2),
-                "spread_21d_change_pct": 0.2,
-                "cot_spec_pct_oi": cftc_cot.get("088691", 74.0),
+                "f3m_price": None,
+                "live_roll_yield_pct": roll_by_root.get("GC", (None, "UNAVAILABLE", None))[0],
+                "roll_source": roll_by_root.get("GC", (None, "UNAVAILABLE", None))[2],
+                "cot_spec_pct_oi": cftc_cot.get("088691"),
                 "vams_state": gc_vams,
                 "rsi_14d": gc_rsi,
                 "range_52w_pct": gc_r52,
                 "flow_z_3m": gc_fz,
-                "inventory_z": -0.8,
+                "inventory_z": None,
             },
             {
                 "commodity": "Natural Gas (Henry Hub / LNG)",
@@ -768,9 +782,10 @@ class CommoditiesAndAlternativesEngine:
                 "futures_etf": "UNG",
                 "producer_vehicles": ["EQT", "WMB", "LNG"],
                 "spot_price": ng_p,
-                "f3m_price": round(ng_p * 1.085, 2),
-                "spread_21d_change_pct": 1.8,
-                "cot_spec_pct_oi": cftc_cot.get("023651", 24.0),
+                "f3m_price": None,
+                "live_roll_yield_pct": roll_by_root.get("NG", (None, "UNAVAILABLE", None))[0],
+                "roll_source": roll_by_root.get("NG", (None, "UNAVAILABLE", None))[2],
+                "cot_spec_pct_oi": cftc_cot.get("023651"),
                 "vams_state": ng_vams,
                 "rsi_14d": ng_rsi,
                 "range_52w_pct": ng_r52,
@@ -783,14 +798,15 @@ class CommoditiesAndAlternativesEngine:
                 "futures_etf": "SRUUF",
                 "producer_vehicles": ["CCJ", "URA", "CEG"],
                 "spot_price": ur_p,
-                "f3m_price": round(ur_p * 1.008, 2),
-                "spread_21d_change_pct": 1.2,
-                "cot_spec_pct_oi": 28.0,
+                "f3m_price": None,
+                "live_roll_yield_pct": None,
+                "roll_source": None,
+                "cot_spec_pct_oi": None,
                 "vams_state": ur_vams,
                 "rsi_14d": ur_rsi,
                 "range_52w_pct": ur_r52,
                 "flow_z_3m": ur_fz,
-                "inventory_z": -1.9,
+                "inventory_z": None,
             },
             {
                 "commodity": "Agriculture Basket",
@@ -798,37 +814,44 @@ class CommoditiesAndAlternativesEngine:
                 "futures_etf": "DBA",
                 "producer_vehicles": ["NTR", "CF", "DE"],
                 "spot_price": ag_p,
-                "f3m_price": round(ag_p * 0.988, 2),
-                "spread_21d_change_pct": 1.1,
-                "cot_spec_pct_oi": 45.0,
+                "f3m_price": None,
+                "live_roll_yield_pct": None,
+                "roll_source": None,
+                "cot_spec_pct_oi": None,
                 "vams_state": ag_vams,
                 "rsi_14d": ag_rsi,
                 "range_52w_pct": ag_r52,
                 "flow_z_3m": ag_fz,
-                "inventory_z": -0.7,
+                "inventory_z": None,
             },
         ]
 
         rows = []
         for c in complexes:
-            ann_roll_yield_pct = round(float(np.log(c["spot_price"] / c["f3m_price"]) / 0.25) * 100.0, 2)
-            net_conv_yield_pct = round(ann_roll_yield_pct + sofr_rate_pct, 2)
-            is_backwardated = ann_roll_yield_pct > 0.0
+            ann_roll_yield_pct = c.pop("live_roll_yield_pct", None)
+            net_conv_yield_pct = round(ann_roll_yield_pct + sofr_rate_pct, 2) if ann_roll_yield_pct is not None else None
+            is_backwardated = (ann_roll_yield_pct > 0.0) if ann_roll_yield_pct is not None else None
 
             if c["range_52w_pct"] >= 80.0 and c["rsi_14d"] >= 65.0:
                 regime_setup = f"EXTENDED AT 52W HIGHS ({c['range_52w_pct']}% of 52W Range | RSI {c['rsi_14d']} -> Wait for Pullback)"
             elif c["range_52w_pct"] <= 48.0 and c["rsi_14d"] <= 48.0:
                 regime_setup = f"VERIFIED LOW-BASE PIVOT ({c['range_52w_pct']}% of 52W Range | RSI {c['rsi_14d']})"
-            elif is_backwardated:
+            elif is_backwardated is True:
                 regime_setup = "UN-CROWDED PHYSICAL SCARCITY (Positive Roll + Room to Add)"
             else:
                 regime_setup = "STEADY PHYSICAL ACCUMULATION (Mid-Range Compounder)"
 
             # COT Crowding flag
             cot_val = c["cot_spec_pct_oi"]
-            cot_crowd = "CROWDED SPECULATIVE LONG" if cot_val >= 70.0 else ("CAPITULATION BOTTOM" if cot_val <= 25.0 else "BALANCED")
+            cot_crowd = (
+                "DATA_UNAVAILABLE" if cot_val is None else
+                ("CROWDED SPECULATIVE LONG" if cot_val >= 70.0 else ("CAPITULATION BOTTOM" if cot_val <= 25.0 else "BALANCED"))
+            )
 
-            if ann_roll_yield_pct >= 0.0:
+            if ann_roll_yield_pct is None:
+                routed_vehicle = f"Spot Trust / Producers (${c['futures_etf']} / ${c['producer_vehicles'][0]})"
+                routing_reason = "Live F1/F2 futures curve roll unavailable upstream; monitor producer margins & spot VAMS."
+            elif ann_roll_yield_pct >= 0.0:
                 routed_vehicle = f"Direct Futures ETF (${c['futures_etf']}) + Royalty Leader (${c['producer_vehicles'][0]})"
                 routing_reason = f"Curve is backwardated ({ann_roll_yield_pct:+.1f}% ann. roll); capture positive roll yield + spot upside."
             elif ann_roll_yield_pct < -3.0:
@@ -836,13 +859,16 @@ class CommoditiesAndAlternativesEngine:
                 routing_reason = f"Front contango bleeds {ann_roll_yield_pct:.1f}%/yr; own underground reserves & free cash flow via ${c['producer_vehicles'][0]}."
             else:
                 routed_vehicle = f"Physical Trust / Producer Blend (${c['futures_etf']} + ${c['producer_vehicles'][0]})"
-                routing_reason = f"Net convenience yield (+{net_conv_yield_pct:.1f}% vs SOFR) offsets mild storage cost."
+                routing_reason = f"Net convenience yield ({net_conv_yield_pct:+.1f}% vs SOFR) offsets mild storage cost."
 
             rows.append({
                 **c,
                 "annualized_roll_yield_pct": ann_roll_yield_pct,
                 "rate_adjusted_net_convenience_yield_pct": net_conv_yield_pct,
-                "curve_state": "BACKWARDATION" if is_backwardated else "CONTANGO",
+                "curve_state": (
+                    "DATA_UNAVAILABLE" if is_backwardated is None
+                    else ("BACKWARDATION" if is_backwardated else "CONTANGO")
+                ),
                 "cot_crowding_status": cot_crowd,
                 "regime_setup": regime_setup,
                 "routed_vehicle": routed_vehicle,
@@ -1123,7 +1149,7 @@ class CommoditiesAndAlternativesEngine:
         liq_boost = float(np.clip(net_liq_4w / 10.0, -15.0, 15.0))
         risk_on_pct = round(float(np.clip(0.50 * macro_throttle + 0.50 * vp_score + liq_boost, 15.0, 92.0)), 1)
 
-        pmi_state = labor_pmi_block.get("composite_pmi_state", "")
+        pmi_state = labor_pmi_block.get("pmi_regime", labor_pmi_block.get("composite_pmi_state", ""))
         synthesis_consensus = (
             f"{active_regime} ({hedgeye_quad} -> {hedgeye_fwd_1q}) • "
             f"Net Liq 4W {net_liq_4w:+.1f}B • VP Risk {vp_score:.0f}/100"

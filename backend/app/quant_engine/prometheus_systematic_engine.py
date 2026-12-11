@@ -646,9 +646,9 @@ def score_asset_carry_trend_reversion(
         # Structural futures contango bleed partially offset by defensive convexity
         carry_score = -0.85
     else:
-        # Equities (SPY / 11 GICS Sectors): Earnings/Dividend yield proxy minus 3M cash rate
+        # Equities (SPY / 11 GICS Sectors): Higher trailing return compresses forward earnings yield (negative correlation)
         ret_12m_pct = (_etf_period_return(closes_df, ticker, 252) or 8.0)
-        eq_yield_proxy = 4.6 + float(np.clip(ret_12m_pct * 0.04, -1.2, 1.8))
+        eq_yield_proxy = 4.6 - float(np.clip(ret_12m_pct * 0.04, -1.2, 1.8))
         erp = eq_yield_proxy - dgs3m
         carry_score = float(np.clip(erp / 1.5, -2.5, 2.5))
 

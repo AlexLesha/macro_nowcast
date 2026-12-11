@@ -1568,6 +1568,11 @@ class StockLLMAnalyzer:
         hist_12q = financial_walk_12q or []
         pod2_unit_economics = SingleStockXRayEngine._compute_pod2_unit_economics_from_12q(financial_walk_12q)
         edgar_quarters_desc = financial_walk_12q
+        edgar_12q: Dict[str, Any] = {
+            "cik": (hist_12q[0].get("cik") if hist_12q else None),
+            "entity_name": (hist_12q[0].get("entity_name") if hist_12q else None),
+            "status": "LIVE_SEC_EDGAR_OK" if hist_12q else "DATA_UNAVAILABLE",
+        }
 
         # Ground target_metrics in Audited SEC EDGAR 10-Q/10-K facts whenever available
         if edgar_quarters_desc:

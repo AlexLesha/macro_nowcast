@@ -74,7 +74,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
       const [regime, quant, tradeIdeas] = await Promise.all([
         fetch(getApiUrl("/api/regime/current")).then((r) => (r.ok ? r.json() : {})),
         fetch(getApiUrl("/api/quant/signals")).then((r) => (r.ok ? r.json() : {})),
-        fetch(getApiUrl("/api/v1/trade-ideas")).then((r) => (r.ok ? r.json() : {})),
+        fetch(getApiUrl("/api/v1/trade-ideas-2")).then((r) => (r.ok ? r.json() : {})),
       ]);
 
       const payload = {
@@ -278,7 +278,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
         <div className="px-6 py-3 border-t border-slate-800 bg-slate-900/80 flex items-center justify-between">
           <span className="text-xs font-mono text-slate-500 flex items-center gap-1">
             <Cloud className="h-3.5 w-3.5 text-cyan-400" />
-            Configured for Vercel / Cloud Containerization
+            Configured for Cloudflare Pages / Render
           </span>
           <button
             onClick={onClose}
