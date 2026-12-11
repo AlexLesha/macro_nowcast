@@ -59,26 +59,22 @@ class LiquidityEngine:
 
         if walcl.empty:
             return {
-                "net_liquidity_usd_bn": 6120.0,
-                "us_net_liquidity_usd_bn": 6120.0,
-                "fed_assets_walcl_bn": 6810.0,
-                "tga_wtregen_bn": 780.0,
-                "on_rrp_bn": 95.0,
-                "reverse_repo_rrp_bn": 95.0,
-                "bank_reserves_bn": 3280.0,
-                "bank_reserves_wresbal_bn": 3280.0,
-                "roc_4w_bn": 38.5,
-                "roc_13w_bn": 92.0,
-                "roc_26w_bn": -45.0,
-                "net_liquidity_rocs": {"roc_4w_pct": 0.6, "roc_13w_pct": 1.5, "roc_26w_pct": -0.7},
-                "walcl_rocs": {"roc_4w_pct": -0.8, "roc_13w_pct": -1.9, "roc_26w_pct": -4.2},
-                "tga_rocs": {"roc_4w_pct": 3.2, "roc_13w_pct": -8.5, "roc_26w_pct": 12.4},
-                "rrp_rocs": {"roc_4w_pct": -15.4, "roc_13w_pct": -42.1, "roc_26w_pct": -78.2},
-                "rates_of_change": {"roc_4w_pct": 0.6, "roc_13w_pct": 1.5, "roc_26w_pct": -0.7},
-                "z_score_52w": 0.42,
-                "liquidity_impulse_state": "EXPANDING (+4W & +13W Net Liquidity Impulse)",
-                "liquidity_regime": "LIQUIDITY_EXPANSION",
-                "regime_description": "Fed Net Liquidity expanding on reserve stabilization.",
+                "status": "DATA_UNAVAILABLE",
+                "error": "FRED WALCL series unavailable",
+                "net_liquidity_usd_bn": None,
+                "us_net_liquidity_usd_bn": None,
+                "fed_assets_walcl_bn": None,
+                "tga_wtregen_bn": None,
+                "on_rrp_bn": None,
+                "reverse_repo_rrp_bn": None,
+                "bank_reserves_bn": None,
+                "bank_reserves_wresbal_bn": None,
+                "roc_4w_bn": None,
+                "roc_13w_bn": None,
+                "roc_26w_bn": None,
+                "rates_of_change": {},
+                "liquidity_regime": "DATA_UNAVAILABLE",
+                "liquidity_impulse_state": "DATA_UNAVAILABLE",
                 "history_26w": [],
             }
 
@@ -484,7 +480,8 @@ class LiquidityEngine:
 
         ecb_usd_tn = round((float(ecb_s.iloc[-1]) / 1e6) * eur_usd, 2) if not ecb_s.empty else 6.40
         boj_usd_tn = round((float(boj_s.iloc[-1]) * 1e8 / max(1.0, jpy_usd)) / 1e12, 2) if not boj_s.empty else 4.12
-        fed_usd_tn = round(us_net_liq.get("fed_assets_walcl_bn", 6741.5) / 1000.0, 2)
+        fed_walcl_bn = us_net_liq.get("fed_assets_walcl_bn")
+        fed_usd_tn = round(float(fed_walcl_bn) / 1000.0, 2) if fed_walcl_bn is not None else 0.0
 
         # China PBOC total assets proxied dynamically from live World Bank CHN FX reserves (~52% of PBOC BS) + CNY/USD
         chn_fx_res_tn = float(slow_meta.get("wb_chn_fx_reserves_tn", 3.42))
@@ -504,7 +501,8 @@ class LiquidityEngine:
         global_liq_tn = round(cb_total_tn + broad_m2_tn + fx_res_tn, 2)
 
         # Live Sovereign Debt-to-Domestic-Liquidity Ratios across G5 Peers
-        domestic_liq_bn = us_m2_bn + us_net_liq.get("bank_reserves_bn", 2980.0)
+        bank_res_bn = us_net_liq.get("bank_reserves_bn")
+        domestic_liq_bn = us_m2_bn + (float(bank_res_bn) if bank_res_bn is not None else 0.0)
         us_debt_to_liq_pct = round((us_debt_bn / max(1.0, domestic_liq_bn)) * 100.0, 1)
 
         def _peer_debt_to_liq(imf_k: str, wb_k: str, peer_liq_tn: float, fallback_pct: float) -> float:
@@ -562,7 +560,7 @@ class LiquidityEngine:
         jpn_bm_meta = wb_bm.get("JPN", {})
 
         central_bank_rocs = {
-            "fed_united_states": us_net_liq.get("walcl_rocs", {"roc_4w_pct": 0.0, "roc_13w_pct": 0.0, "roc_26w_pct": 0.0}),
+            "fed_united_states": us_net_liq.get("walcl_rocs") or {"roc_4w_pct": 0.0, "roc_13w_pct": 0.0, "roc_26w_pct": 0.0},
             "ecb_eurozone": _calc_series_rocs(ecb_s, {"roc_4w_pct": 0.0, "roc_13w_pct": 0.0, "roc_26w_pct": 0.0}),
             "boj_japan": _calc_monthly_rocs(boj_s, {"roc_4w_pct": 0.0, "roc_13w_pct": 0.0, "roc_26w_pct": 0.0}),
             "pboc_china": {
@@ -1013,7 +1011,8 @@ class LiquidityEngine:
         )
 
         # 1. US Net Liq Tap
-        nl_bn = float(us_nl.get("net_liquidity_usd_bn") or 6120.0)
+        raw_nl = us_nl.get("net_liquidity_usd_bn")
+        nl_bn = float(raw_nl) if raw_nl is not None else 0.0
         nl_4w_bn = float(us_nl.get("roc_4w_bn") or 0.0)
         nl_4w_pct = float((us_nl.get("rates_of_change") or {}).get("roc_4w_pct") or 0.0)
         nl_regime = str(us_nl.get("liquidity_regime") or "LIQUIDITY_NEUTRAL")
@@ -1202,6 +1201,8 @@ class LiquidityEngine:
             "BAMLH0A0HYM2": 45,
             "BAMLC0A0CM": 45,
             "TOTBKCR": 140,
+            "QCNPAM770A": 24,
+            "QXMPAM770A": 24,
         }
         min_needed = {
             "SOFR": 5,
@@ -1211,6 +1212,8 @@ class LiquidityEngine:
             "BAMLH0A0HYM2": 21,
             "BAMLC0A0CM": 5,
             "TOTBKCR": 66,
+            "QCNPAM770A": 9,
+            "QXMPAM770A": 9,
         }
         series_map: Dict[str, pd.Series] = {}
         pref = prefetched_fred or {}
@@ -1367,6 +1370,51 @@ class LiquidityEngine:
                         else:
                             impulse_status = "NEUTRAL"
 
+        # 4b. China & Eurozone BIS Credit Impulse (QCNPAM770A, QXMPAM770A quarterly % of GDP)
+        def _compute_bis_credit_impulse(
+            ser: pd.Series,
+        ) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[str]]:
+            if ser is None or ser.empty:
+                return None, None, None, None
+            s_clean = ser.dropna().sort_index()
+            s_clean = s_clean[~s_clean.index.duplicated(keep="last")]
+            if len(s_clean) < 9:
+                latest_px = round(float(s_clean.iloc[-1]), 1) if not s_clean.empty else None
+                as_of = s_clean.index[-1].strftime("%Y-%m-%d") if not s_clean.empty and hasattr(s_clean.index[-1], "strftime") else None
+                return None, None, latest_px, as_of
+            delta_4q = s_clean - s_clean.shift(4)
+            imp_4q = delta_4q - delta_4q.shift(4)
+            imp_valid = imp_4q.dropna()
+            d4_valid = delta_4q.dropna()
+            imp_val = round(float(imp_valid.iloc[-1]), 2) if not imp_valid.empty else None
+            d4_val = round(float(d4_valid.iloc[-1]), 2) if not d4_valid.empty else None
+            latest_px = round(float(s_clean.iloc[-1]), 1)
+            as_of = s_clean.index[-1].strftime("%Y-%m-%d") if hasattr(s_clean.index[-1], "strftime") else str(s_clean.index[-1])[:10]
+            return imp_val, d4_val, latest_px, as_of
+
+        china_bis_impulse, china_bis_delta_4q, china_bis_latest, china_bis_as_of = _compute_bis_credit_impulse(
+            series_map.get("QCNPAM770A", pd.Series(dtype=float))
+        )
+        eurozone_bis_impulse, eurozone_bis_delta_4q, eurozone_bis_latest, eurozone_bis_as_of = _compute_bis_credit_impulse(
+            series_map.get("QXMPAM770A", pd.Series(dtype=float))
+        )
+        gci_vals = [v for v in (credit_impulse_13w, china_bis_impulse, eurozone_bis_impulse) if v is not None]
+        if not gci_vals:
+            global_cycle_bias = "DATA_UNAVAILABLE"
+        else:
+            pos_cnt = sum(1 for v in gci_vals if v > 0.25)
+            neg_cnt = sum(1 for v in gci_vals if v < -0.25)
+            if pos_cnt >= 2 and neg_cnt == 0:
+                global_cycle_bias = "EXPANSION"
+            elif neg_cnt >= 2 and pos_cnt == 0:
+                global_cycle_bias = "CONTRACTION"
+            elif len(gci_vals) == 1 and pos_cnt == 1:
+                global_cycle_bias = "EXPANSION"
+            elif len(gci_vals) == 1 and neg_cnt == 1:
+                global_cycle_bias = "CONTRACTION"
+            else:
+                global_cycle_bias = "MIXED"
+
         # 5. VIX9D / VIX Term Structure
         vix9d_vix_ratio: Optional[float] = None
         vix9d_val: Optional[float] = None
@@ -1491,6 +1539,18 @@ class LiquidityEngine:
                 "credit_impulse_26w": credit_impulse_26w,
                 "status": impulse_status,
             },
+            "global_credit_impulse": {
+                "us_13w": credit_impulse_13w,
+                "china_bis_impulse": china_bis_impulse,
+                "china_bis_delta_4q": china_bis_delta_4q,
+                "china_bis_latest_pct_gdp": china_bis_latest,
+                "china_bis_as_of": china_bis_as_of,
+                "eurozone_bis_impulse": eurozone_bis_impulse,
+                "eurozone_bis_delta_4q": eurozone_bis_delta_4q,
+                "eurozone_bis_latest_pct_gdp": eurozone_bis_latest,
+                "eurozone_bis_as_of": eurozone_bis_as_of,
+                "global_cycle_bias": global_cycle_bias,
+            },
             "vol_term_structure": {
                 "vix9d": vix9d_val,
                 "vix": vix_val,
@@ -1523,7 +1583,7 @@ class LiquidityEngine:
             ("JPNASSETS", 30), ("DEXUSEU", 10), ("DEXJPUS", 10), ("DEXCHUS", 10), ("DEXUSAL", 10),
             ("DGS10", 180), ("DFII10", 180), ("T10YIE", 180), ("EFFR", 30), ("DFF", 60),
             ("DGS2", 180), ("BAMLH0A0HYM2", 260), ("BAMLC0A0CM", 60), ("SOFR", 40), ("IORB", 40),
-            ("TOTBKCR", 160), ("GDP", 20), ("CPIAUCSL", 15),
+            ("TOTBKCR", 160), ("QCNPAM770A", 24), ("QXMPAM770A", 24), ("GDP", 20), ("CPIAUCSL", 15),
         ]
         prefetched_fred: Dict[str, pd.Series] = {}
         prefetched_ohlcv: Optional[pd.DataFrame] = None

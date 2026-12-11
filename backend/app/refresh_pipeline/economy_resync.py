@@ -58,6 +58,7 @@ VP_AND_MACRO_EXTRA_FRED_SERIES: List[str] = [
     "CAPUTLG335S", "MNFCTRIRSA", "PCU4831114831115", "PCU484121484121", "ADXDNO", "IPG3344S",
     "WEI", "STLFSI4", "DGS30",
     "SOFR", "IORB", "GDP", "BAMLC0A0CM",
+    "QCNPAM770A", "QXMPAM770A",
 ]
 
 
@@ -286,8 +287,10 @@ class EconomyHistoricalResyncOrchestrator:
                     benchmarks=cftc_items,
                     full_historical_resync=True,
                 )
+        cftc_156w_cnt = 0
         try:
-            cftc_client.fetch_156w_master_summary(force_refresh=True, force_network=True)
+            cftc_156w_res = cftc_client.fetch_156w_master_summary(force_refresh=True, force_network=True)
+            cftc_156w_cnt = len((cftc_156w_res or {}).get("items") or [])
         except Exception as cftc_156_err:
             logger.debug(f"[EconomyResync] CFTC 156w master sync notice: {cftc_156_err}")
         try:
@@ -328,6 +331,7 @@ class EconomyHistoricalResyncOrchestrator:
             logger.debug(f"[EconomyResync] TradeIdeas2 hydrate notice: {ti2_err}")
         return {
             "cftc_contracts_written": cftc_written,
+            "cftc_156w_contracts": cftc_156w_cnt,
             "net_liquidity_usd_bn": ((gms or {}).get("liquidity") or {}).get("net_liquidity_usd_bn"),
             "prometheus_regime": ((prom_payload or {}).get("prometheus_signals") or {}).get("dominant_8_regime"),
             "cross_asset_dislocations": caa_dislocations,

@@ -175,24 +175,26 @@ class GlobalMacroStateManager:
             }
             cb_red = circuit_breaker.get("status") == "RED"
 
-            net_liq_val = float(us_liq.get("net_liquidity_usd_bn", 5800.0))
-            monthly_roc = float(us_liq.get("roc_4w_bn", 0.0))
-            roc_13w_bn = float(us_liq.get("roc_13w_bn", 0.0))
-            roc_4w_pct = float((us_liq.get("rates_of_change") or {}).get("roc_4w_pct", 0.0))
+            raw_nl = us_liq.get("net_liquidity_usd_bn")
+            net_liq_val = float(raw_nl) if raw_nl is not None else None
+            monthly_roc = float(us_liq.get("roc_4w_bn") or 0.0)
+            roc_13w_bn = float(us_liq.get("roc_13w_bn") or 0.0)
+            roc_4w_pct = float((us_liq.get("rates_of_change") or {}).get("roc_4w_pct") or 0.0)
             hist_26w = us_liq.get("history_26w") or []
             if len(hist_26w) >= 2:
+                base_nl = net_liq_val if net_liq_val is not None else 0.0
                 weekly_roc = round(
-                    float(hist_26w[-1].get("net_liquidity_bn", net_liq_val))
-                    - float(hist_26w[-2].get("net_liquidity_bn", net_liq_val)),
+                    float(hist_26w[-1].get("net_liquidity_bn", base_nl) or base_nl)
+                    - float(hist_26w[-2].get("net_liquidity_bn", base_nl) or base_nl),
                     1,
                 )
             else:
                 weekly_roc = round(monthly_roc / 4.0, 1)
 
-            tga_val = float(us_liq.get("tga_wtregen_bn", 0.0))
-            on_rrp_val = float(us_liq.get("on_rrp_bn", 0.0))
-            reserves_val = float(us_liq.get("bank_reserves_bn", 0.0))
-            fed_assets_val = float(us_liq.get("fed_assets_walcl_bn", 0.0))
+            tga_val = float(us_liq.get("tga_wtregen_bn") or 0.0)
+            on_rrp_val = float(us_liq.get("on_rrp_bn") or 0.0)
+            reserves_val = float(us_liq.get("bank_reserves_bn") or 0.0)
+            fed_assets_val = float(us_liq.get("fed_assets_walcl_bn") or 0.0)
             debt_to_liq = float(glob_liq.get("us_debt_to_liquidity_pct", 114.0))
             liquidity_regime = str(us_liq.get("liquidity_regime", "LIQUIDITY_NEUTRAL"))
             liquidity_impulse_state = str(us_liq.get("liquidity_impulse_state", ""))
@@ -266,7 +268,7 @@ class GlobalMacroStateManager:
             tbill_share = float(bond_stress.get("tbill_issuance_share_pct", 22.0))
             effr_pct = float(bond_stress.get("effr_pct", 3.9))
 
-            accord_2_watch = (real_rate_share > 70.0 and move_val > 105.0) or (accord_prob >= 55.0) or (net_liq_val < 5700.0)
+            accord_2_watch = (real_rate_share > 70.0 and move_val > 105.0) or (accord_prob >= 55.0) or (net_liq_val is not None and net_liq_val < 5700.0)
 
             # 5. Options Microstructure & OpEx Calendar
             opex_cal = calculate_opex_calendar()
@@ -291,7 +293,7 @@ class GlobalMacroStateManager:
                     "macro_verdict": macro_verdict,
                 },
                 "liquidity": {
-                    "net_liquidity_usd_bn": round(net_liq_val, 1),
+                    "net_liquidity_usd_bn": round(net_liq_val, 1) if net_liq_val is not None else None,
                     "weekly_roc_bn": round(weekly_roc, 1),
                     "monthly_roc_bn": round(monthly_roc, 1),
                     "roc_13w_bn": round(roc_13w_bn, 1),

@@ -372,8 +372,8 @@ export const FinancialTooltip: React.FC<FinancialTooltipProps> = ({
     align === "left"
       ? "left-0 translate-x-0"
       : align === "right"
-      ? "right-0 translate-x-0"
-      : "left-1/2 -translate-x-1/2";
+        ? "right-0 translate-x-0"
+        : "left-1/2 -translate-x-1/2";
 
   const [coords, setCoords] = useState<{ top: number; left: number; placeAbove: boolean } | null>(null);
 
@@ -658,6 +658,14 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
   "CREDIT IMPULSE": {
     formula: "Total Commercial Bank Credit (TOTBKCR) 13W & 26W Annualized Rate (%)",
     explanation: "Measures private-sector commercial bank credit creation velocity. Negative 13W impulse warns that private credit contraction is draining risk-asset liquidity.",
+  },
+  "CHINA CREDIT IMPULSE": {
+    formula: "BIS China Private Non-Financial Credit % GDP (QCNPAM770A): 2nd Derivative (Δ4Q_t − Δ4Q_{t-4})",
+    explanation: "Tracks acceleration/deceleration in China's credit cycle, historically leading global industrial commodities (Gold $MGC, Copper $MHG, Oil $MCL) and EM/cyclical equities by 6–9 months.",
+  },
+  "EUROZONE CREDIT IMPULSE": {
+    formula: "BIS Euro Area Private Non-Financial Credit % GDP (QXMPAM770A): 2nd Derivative (Δ4Q_t − Δ4Q_{t-4})",
+    explanation: "Measures Eurozone credit-to-GDP momentum, providing a 6–9 month lead indicator for European cyclicals, global trade, and commodity demand alongside $MGC/$MHG/$MCL.",
   },
   "CIRCUIT BREAKER": {
     formula: "Early Risk-Off Composite (SOFR-IORB, Reserves/GDP, HY OAS 20D, Credit Impulse, VIX9D/VIX)",
@@ -1652,7 +1660,7 @@ export function RankMedal({
 }
 
 export function calculateDynamicRanks(
-  items: Array<{ ticker: string; [key: string]: any }>,
+  items: Array<{ ticker: string;[key: string]: any }>,
   field: string,
   higherIsBetter: boolean = true
 ): Record<string, number> {

@@ -254,9 +254,10 @@ class EtfHoldingsClient:
         # Register FCTE snapshot
         fcte_id = f"fcte-{now.strftime('%Y%m%d')}"
         delta_fcte = db.query(IntelligenceDelta).filter_by(id=fcte_id).first()
+        top_allocs = ", ".join(f"{h['ticker']} ({h['weight_pct']}%)" for h in fcte[:5])
         summary_text = (
             f"**Warren Pies (3Fourteen Research) Active Portfolio**: Top {len(fcte)} systematic equity holdings. "
-            f"Top allocations: {', '.join([f'{h['ticker']} ({h['weight_pct']}%)' for h in fcte[:5]])}."
+            f"Top allocations: {top_allocs}."
         )
 
         if not delta_fcte:

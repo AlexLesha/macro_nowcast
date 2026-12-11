@@ -1588,13 +1588,17 @@ def get_synthesis_dashboard(db: Session = Depends(get_db)):
 @api_router.get("/v1/trade-ideas")
 @api_router.get("/trade-ideas")
 def get_trade_ideas_api(force: bool = False):
-    """Unified Trade Ideas API endpoint."""
+    """Legacy Trade Ideas API alias routed cleanly to canonical TradeIdeas2Engine."""
     try:
-        from backend.app.quant_engine.trade_ideas_engine import TradeIdeasEngine
+        from backend.app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
     except ImportError:
-        from app.quant_engine.trade_ideas_engine import TradeIdeasEngine
+        from app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
 
-    return TradeIdeasEngine.build_trade_ideas_payload(force_refresh=force)
+    if not force:
+        cached = TradeIdeas2Engine.get_cached_payload(False)
+        if cached is not None:
+            return cached
+    return TradeIdeas2Engine.build_payload(force_refresh=force, force_network=False)
 
 
 @api_router.get("/v1/reversals/scan")

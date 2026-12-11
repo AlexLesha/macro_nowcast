@@ -482,6 +482,10 @@ export default function UnifiedNowcastDashboard() {
           const imp13 = fp?.private_credit_impulse?.credit_impulse_13w;
           const imp26 = fp?.private_credit_impulse?.credit_impulse_26w;
           const totYoy = fp?.private_credit_impulse?.totbkcr_yoy_pct;
+          const gci = fp?.global_credit_impulse;
+          const chinaBisImp = gci?.china_bis_impulse;
+          const euroBisImp = gci?.eurozone_bis_impulse;
+          const globalCycleBias = String(gci?.global_cycle_bias || "DATA_UNAVAILABLE").toUpperCase();
           const vixRatio = fp?.vol_term_structure?.vix9d_vix_ratio;
           const cftcExtremes = execData.cftc_extremes_count;
 
@@ -608,6 +612,57 @@ export default function UnifiedNowcastDashboard() {
                   </div>
                   <div className="text-[10px] text-slate-400 mt-0.5">
                     26W {imp26 !== null && imp26 !== undefined ? `${Number(imp26) > 0 ? "+" : ""}${Number(imp26).toFixed(2)}%` : "DATA_UNAVAILABLE"} &bull; YoY {totYoy !== null && totYoy !== undefined ? `${Number(totYoy).toFixed(2)}%` : "DATA_UNAVAILABLE"}
+                  </div>
+                  <div className="mt-1.5 pt-1 border-t border-slate-800/80 flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
+                      <MetricTip term="CHINA CREDIT IMPULSE">CN BIS</MetricTip>:{" "}
+                      <strong
+                        className={
+                          chinaBisImp === null || chinaBisImp === undefined
+                            ? "text-slate-400"
+                            : Number(chinaBisImp) > 0.25
+                              ? "text-emerald-400"
+                              : Number(chinaBisImp) < -0.25
+                                ? "text-rose-400"
+                                : "text-amber-300"
+                        }
+                      >
+                        {chinaBisImp !== null && chinaBisImp !== undefined
+                          ? `${Number(chinaBisImp) > 0 ? "+" : ""}${Number(chinaBisImp).toFixed(2)}pp`
+                          : "DATA_UNAVAILABLE"}
+                      </strong>
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
+                      <MetricTip term="EUROZONE CREDIT IMPULSE">EZ BIS</MetricTip>:{" "}
+                      <strong
+                        className={
+                          euroBisImp === null || euroBisImp === undefined
+                            ? "text-slate-400"
+                            : Number(euroBisImp) > 0.25
+                              ? "text-emerald-400"
+                              : Number(euroBisImp) < -0.25
+                                ? "text-rose-400"
+                                : "text-amber-300"
+                        }
+                      >
+                        {euroBisImp !== null && euroBisImp !== undefined
+                          ? `${Number(euroBisImp) > 0 ? "+" : ""}${Number(euroBisImp).toFixed(2)}pp`
+                          : "DATA_UNAVAILABLE"}
+                      </strong>
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded border font-semibold ${
+                        globalCycleBias === "EXPANSION"
+                          ? "bg-emerald-950/60 border-emerald-700/60 text-emerald-300"
+                          : globalCycleBias === "CONTRACTION"
+                            ? "bg-rose-950/60 border-rose-700/60 text-rose-300"
+                            : globalCycleBias === "MIXED"
+                              ? "bg-amber-950/60 border-amber-700/60 text-amber-300"
+                              : "bg-slate-900 border-slate-700 text-slate-400"
+                      }`}
+                    >
+                      {globalCycleBias}
+                    </span>
                   </div>
                 </div>
               </div>

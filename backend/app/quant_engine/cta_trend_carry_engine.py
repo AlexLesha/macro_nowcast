@@ -24,12 +24,14 @@ Signals:
 
 import logging
 import math
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+import httpx
 import numpy as np
 import pandas as pd
 import yfinance as yf
@@ -109,11 +111,97 @@ def _get_latest_fred_values(series_ids: List[str]) -> Dict[str, Optional[float]]
     return out
 
 
+def _fetch_ibkr_gateway_f1_f2_carry(root: str) -> Optional[Tuple[Optional[float], str, Optional[str]]]:
+    """
+    Optional IBKR Client Portal / TWS Gateway hook (IBKR_GATEWAY_URL).
+    Attempts F1/F2 futures contract lookup + market data snapshot with a strict 3s timeout;
+    returns None so callers fall back cleanly to Yahoo Finance when unset or unreachable.
+    """
+    gw = (os.getenv("IBKR_GATEWAY_URL") or "").strip().rstrip("/")
+    if not gw:
+        return None
+    try:
+        today_str = datetime.now(timezone.utc).strftime("%Y%m%d")
+        with httpx.Client(timeout=3.0, verify=False) as client:
+            tr_res = client.get(f"{gw}/v1/api/trsrv/futures", params={"symbols": root})
+            if tr_res.status_code != 200:
+                return None
+            tr_json = tr_res.json() or {}
+            raw_list = tr_json.get(root) or []
+            active: List[Tuple[str, int, date, str]] = []
+            for c in raw_list:
+                exp_s = str(c.get("expirationDate") or "")[:8]
+                conid = c.get("conid")
+                if len(exp_s) == 8 and exp_s >= today_str and conid is not None:
+                    try:
+                        exp_dt = date(int(exp_s[:4]), int(exp_s[4:6]), int(exp_s[6:8]))
+                        sym = str(c.get("symbol") or f"{root}_{exp_s}")
+                        active.append((exp_s, int(conid), exp_dt, sym))
+                    except Exception:
+                        continue
+            active.sort(key=lambda item: item[0])
+            if len(active) < 2:
+                return None
+            f1_exp_s, f1_conid, f1_dt, f1_sym = active[0]
+            f2_exp_s, f2_conid, f2_dt, f2_sym = active[1]
+
+            snap_res = client.get(
+                f"{gw}/v1/api/iserver/marketdata/snapshot",
+                params={"conids": f"{f1_conid},{f2_conid}", "fields": "31,84,86"},
+            )
+            if snap_res.status_code != 200:
+                return None
+            snap_rows = snap_res.json() or []
+            px_by_conid: Dict[int, float] = {}
+            for row in snap_rows:
+                cid = row.get("conid")
+                if cid is None:
+                    continue
+                px_val: Optional[float] = None
+                raw_last = str(row.get("31") or "").lstrip("CH")
+                try:
+                    if raw_last:
+                        px_val = float(raw_last)
+                except Exception:
+                    px_val = None
+                if px_val is None or px_val <= 0:
+                    try:
+                        bid = float(str(row.get("84") or "").lstrip("CH"))
+                        ask = float(str(row.get("86") or "").lstrip("CH"))
+                        if bid > 0 and ask > 0:
+                            px_val = (bid + ask) / 2.0
+                    except Exception:
+                        px_val = None
+                if px_val is not None and px_val > 0:
+                    px_by_conid[int(cid)] = px_val
+
+            f1_px = px_by_conid.get(f1_conid)
+            f2_px = px_by_conid.get(f2_conid)
+            if not f1_px or not f2_px:
+                return None
+            dte_spread = max(15, (f2_dt - f1_dt).days)
+            roll_ann = ((f1_px - f2_px) / max(1e-6, f2_px)) * (365.0 / dte_spread) * 100.0
+            if math.isnan(roll_ann) or math.isinf(roll_ann) or abs(roll_ann) > 250.0:
+                return None
+            return (
+                round(roll_ann, 2),
+                "LIVE",
+                f"IBKR {f1_sym}({f1_exp_s})={f1_px:.2f} vs {f2_sym}({f2_exp_s})={f2_px:.2f} ({dte_spread}d)",
+            )
+    except Exception:
+        return None
+
+
 def _fetch_commodity_f1_f2_carry(root: str, exch_suffix: str) -> Tuple[Optional[float], str, Optional[str]]:
     """
-    Pulls front-month (F1) and second-month (F2) closes via Yahoo futures chain.
-    Returns (carry_ann_pct, carry_status, source_note).
+    Pulls front-month (F1) and second-month (F2) closes.
+    Tries optional IBKR Client Portal / TWS Gateway first when `IBKR_GATEWAY_URL` is configured,
+    falling back seamlessly to Yahoo Finance futures chain, or returning UNAVAILABLE if neither resolves F2.
     """
+    ibkr_res = _fetch_ibkr_gateway_f1_f2_carry(root)
+    if ibkr_res is not None and ibkr_res[1] == "LIVE":
+        return ibkr_res
+
     today = datetime.now(timezone.utc).date()
     candidates: List[Tuple[str, date]] = []
     # Check next 5 calendar months to locate two valid active futures contracts

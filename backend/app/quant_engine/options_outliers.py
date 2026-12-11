@@ -1124,14 +1124,6 @@ CANDIDATE_UNIVERSE: List[Dict[str, Any]] = [
     },
 ]
 
-DEFAULT_CANDIDATE_PRICES: Dict[str, float] = {
-    "BTC-USD": 67500.0, "USO": 74.20, "DBA": 24.80, "EQT": 38.50, "XLF": 46.20,
-    "XLV": 148.50, "TLT": 91.80, "ANET": 412.00, "KWEB": 31.40, "WPM": 62.40,
-    "AVUV": 94.20, "IVOL": 20.80, "EWJ": 71.50, "XLI": 132.80, "VNQ": 88.50,
-    "CCJ": 54.20, "COPX": 44.80, "XLE": 91.20, "EEM": 43.50, "CEG": 272.00,
-    "SPY": 585.00, "GC=F": 2740.0, "CL=F": 71.20, "HG=F": 4.38
-}
-
 _LIVE_SCANNER_CACHE: Dict[str, Any] = {"ts": 0.0, "payload": None}
 
 
@@ -1145,17 +1137,6 @@ def _calc_rsi(series: pd.Series, period: int = 14) -> float:
     rs = gain / loss.replace(0, np.nan)
     rsi = 100.0 - (100.0 / (1.0 + rs))
     return round(float(rsi.iloc[-1]), 1) if not rsi.dropna().empty else 50.0
-
-
-def _generate_fallback_series(ticker: str, n_days: int = 1260) -> pd.Series:
-    """Generates a realistic historical price series for fallback resilience."""
-    base = DEFAULT_CANDIDATE_PRICES.get(ticker, 100.0)
-    rng = np.random.default_rng(abs(hash(ticker)) % (2**32))
-    returns = rng.normal(0.0003, 0.015, n_days)
-    prices = base * np.exp(np.cumsum(returns))
-    prices = prices / prices[-1] * base
-    dates = pd.date_range(end=datetime.now(), periods=n_days, freq="B")
-    return pd.Series(prices, index=dates)
 
 
 def _compute_horizon_specific_metrics(
@@ -1322,9 +1303,9 @@ def get_multi_horizon_actionable_ideas(force_refresh: bool = False) -> Dict[str,
         logger.warning(f"yfinance download encountered error: {e}")
 
     spy_series = (
-        close_df["SPY"]
-        if isinstance(close_df, pd.DataFrame) and "SPY" in close_df.columns
-        else _generate_fallback_series("SPY")
+        close_df["SPY"].dropna()
+        if isinstance(close_df, pd.DataFrame) and "SPY" in close_df.columns and not close_df["SPY"].dropna().empty
+        else pd.Series(dtype=float)
     )
 
     # Compute live Gold/Oil and Copper/Gold ratios for 3+ Year Secular context
@@ -1362,14 +1343,15 @@ def get_multi_horizon_actionable_ideas(force_refresh: bool = False) -> Dict[str,
         },
     }
 
+    skipped_tickers: List[Dict[str, str]] = []
     for cand in CANDIDATE_UNIVERSE:
         tk = cand["ticker"]
         h_key = cand["horizon"]
-        series = (
-            close_df[tk]
-            if isinstance(close_df, pd.DataFrame) and tk in close_df.columns and not close_df[tk].dropna().empty
-            else _generate_fallback_series(tk)
-        )
+        if isinstance(close_df, pd.DataFrame) and tk in close_df.columns and not close_df[tk].dropna().empty:
+            series = close_df[tk]
+        else:
+            skipped_tickers.append({"ticker": tk, "status": "DATA_UNAVAILABLE"})
+            continue
 
         override = live_btc if tk == "BTC-USD" else None
         m = _compute_horizon_specific_metrics(series, spy_series, h_key, live_spot_override=override)
@@ -1515,6 +1497,7 @@ def get_multi_horizon_actionable_ideas(force_refresh: bool = False) -> Dict[str,
         "live_btc_spot_usd": live_btc,
         "live_gold_oil_ratio": gold_oil_ratio,
         "horizons": horizons_out,
+        "skipped_tickers": skipped_tickers,
     }
     _LIVE_SCANNER_CACHE["ts"] = now
     _LIVE_SCANNER_CACHE["payload"] = payload

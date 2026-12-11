@@ -577,12 +577,15 @@ class RefreshPipelineOrchestrator:
             if db:
                 db.close()
 
-        # Synchronize Trade Ideas & Idiosyncratic Reversals (capped to top 75 liquid tickers for rapid execution)
+        # Synchronize Trade Ideas 2.0 (uses cached universes & refreshed CTA / Revisions / IBKR inputs)
         try:
-            from app.quant_engine.trade_ideas_engine import TradeIdeasEngine
-            TradeIdeasEngine.build_trade_ideas_payload(force_refresh=True)
+            try:
+                from app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
+            except ImportError:
+                from backend.app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
+            TradeIdeas2Engine.build_payload(force_refresh=True, force_network=False)
         except Exception as ti_err:
-            logger.warning(f"[Orchestrator] TradeIdeasEngine refresh notice: {ti_err}")
+            logger.warning(f"[Orchestrator] TradeIdeas2Engine refresh notice: {ti_err}")
 
         result_diff = {
             "summary": structured_delta.what_changed_summary_markdown,

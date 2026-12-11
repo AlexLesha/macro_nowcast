@@ -335,13 +335,17 @@ async def get_commodities_alternatives_dashboard(force: bool = False):
 @app.get("/api/v1/trade-ideas")
 @app.get("/api/trade-ideas")
 def get_trade_ideas(force: bool = False):
-    """Returns the Unified Multi-Horizon Trade Ideas dataset combining Outliers, Speculation, Macro Regimes, and DB caching."""
+    """Legacy Trade Ideas alias routed cleanly to canonical TradeIdeas2Engine."""
     try:
-        from backend.app.quant_engine.trade_ideas_engine import TradeIdeasEngine
+        from backend.app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
     except ImportError:
-        from app.quant_engine.trade_ideas_engine import TradeIdeasEngine
+        from app.quant_engine.trade_ideas_2_engine import TradeIdeas2Engine
 
-    return TradeIdeasEngine.build_trade_ideas_payload(force_refresh=force)
+    if not force:
+        cached = TradeIdeas2Engine.get_cached_payload(False)
+        if cached is not None:
+            return cached
+    return TradeIdeas2Engine.build_payload(force_refresh=force, force_network=False)
 
 
 @app.get("/api/v1/trade-ideas-2")
@@ -408,7 +412,7 @@ async def run_daily_cron_scan(
         logger.warning(f"[Cron] AdaptiveDataRefresher notice: {e}")
         results["warmup"] = {"error": str(e)}
 
-    # 2. Trigger Global Refresh Pipeline (already recomputes TradeIdeasEngine in Stage 5)
+    # 2. Trigger Global Refresh Pipeline (already recomputes TradeIdeas2Engine in Stage 5)
     try:
         try:
             from backend.app.refresh_pipeline.orchestrator import refresh_orchestrator
