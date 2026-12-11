@@ -329,6 +329,14 @@ class EconomyHistoricalResyncOrchestrator:
             ti2_total = ((ti2_res or {}).get("counts") or {}).get("total", 0)
         except Exception as ti2_err:
             logger.debug(f"[EconomyResync] TradeIdeas2 hydrate notice: {ti2_err}")
+        try:
+            try:
+                from app.quant_engine.command_summary_engine import CommandSummaryEngine
+            except ImportError:
+                from backend.app.quant_engine.command_summary_engine import CommandSummaryEngine
+            CommandSummaryEngine.invalidate_cache()
+        except Exception:
+            pass
         return {
             "cftc_contracts_written": cftc_written,
             "cftc_156w_contracts": cftc_156w_cnt,

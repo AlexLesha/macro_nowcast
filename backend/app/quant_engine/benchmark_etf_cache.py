@@ -48,6 +48,7 @@ BENCHMARK_ETF_REGISTRY: Dict[str, str] = {
     "QQQ": "Invesco QQQ Trust (Mega-Cap Tech)",
     # Macro, Treasury, Inflation, Commodities & Vol Benchmarks
     "SPY": "SPDR S&P 500 ETF Trust (Market Beta)",
+    "VT": "Vanguard Total World Stock ETF (Global Equities Core)",
     "TLT": "iShares 20+ Year Treasury Bond ETF",
     "IEF": "iShares 7-10 Year Treasury Bond ETF",
     "SHY": "iShares 1-3 Year Treasury Bond ETF",

@@ -848,6 +848,18 @@ async def get_live_executive_summary(force: bool = False):
     return await asyncio.to_thread(_compute_live_executive_summary_sync, force)
 
 
+@app.get("/api/v1/command-summary")
+@app.get("/api/command-summary")
+async def get_command_summary(force: bool = False):
+    """Unified 6-Band Executive Command Center aggregator (cache-first <150ms DB-hydrated read)."""
+    import asyncio
+    try:
+        from app.quant_engine.command_summary_engine import CommandSummaryEngine
+    except ImportError:
+        from backend.app.quant_engine.command_summary_engine import CommandSummaryEngine
+    return _sanitize_floats(await asyncio.to_thread(CommandSummaryEngine.build_command_summary, force))
+
+
 def _compute_live_framework_synthesis_sync(force: bool = False):
     """Synchronous worker for 4-Author Framework Synthesis & Contradiction Matrix."""
     if not force:

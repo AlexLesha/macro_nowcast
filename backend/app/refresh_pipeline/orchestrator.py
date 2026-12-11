@@ -589,6 +589,16 @@ class RefreshPipelineOrchestrator:
         except Exception as ti_err:
             logger.warning(f"[Orchestrator] TradeIdeas2Engine refresh notice: {ti_err}")
 
+        # Invalidate CommandSummaryEngine L1/Band-5 RAM caches so "/" immediately reads refreshed DB snapshots
+        try:
+            try:
+                from app.quant_engine.command_summary_engine import CommandSummaryEngine
+            except ImportError:
+                from backend.app.quant_engine.command_summary_engine import CommandSummaryEngine
+            CommandSummaryEngine.invalidate_cache()
+        except Exception as cs_err:
+            logger.debug(f"[Orchestrator] CommandSummaryEngine cache invalidation notice: {cs_err}")
+
         result_diff = {
             "summary": structured_delta.what_changed_summary_markdown,
             "quantitative_deltas": {

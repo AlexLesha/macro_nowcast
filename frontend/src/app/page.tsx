@@ -1,60 +1,80 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  Calendar,
+  CheckCircle2,
+  ChevronRight,
   Compass,
-  TrendingUp,
-  TrendingDown,
-  DollarSign,
+  Database,
   Globe,
-  PieChart,
-  ShieldAlert,
-  ArrowRight,
-  Zap,
   Layers,
+  Radar,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Target,
-  ExternalLink,
-  ChevronRight,
-  BarChart3,
-  Scale,
-  Radar,
-  Database,
-  AlertTriangle,
-  RefreshCw,
-  CheckCircle2,
+  TrendingUp,
 } from "lucide-react";
-import { IntelligenceFeed } from "@/components/IntelligenceFeed";
-import { MacroNowcastCard } from "@/components/MacroNowcastCard";
-import { LaborPmiScorecard } from "@/components/LaborPmiScorecard";
-import { FcteHoldingsTable } from "@/components/FcteHoldingsTable";
 import { MetricTip } from "@/components/FinancialTooltip";
 import { getApiUrl } from "@/lib/api";
 
-export default function UnifiedNowcastDashboard() {
-  const [regime, setRegime] = useState<any>(null);
-  const [quantSignals, setQuantSignals] = useState<any>(null);
-  const [liquidity, setLiquidity] = useState<any>(null);
-  const [deltas, setDeltas] = useState<any[]>([]);
-  const [execData, setExecData] = useState<any>(null);
-  const [vpRadar, setVpRadar] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [isSyncingHoldings, setIsSyncingHoldings] = useState(false);
-  const [summaryKissMode, setSummaryKissMode] = useState<"lite" | "standard">("lite");
+function toneStyles(tone?: string) {
+  switch ((tone || "").toUpperCase()) {
+    case "GREEN":
+    case "EMERALD":
+      return {
+        border: "border-emerald-500/45",
+        bg: "bg-emerald-950/35",
+        text: "text-emerald-300",
+        pill: "bg-emerald-500/15 border-emerald-500/50 text-emerald-300",
+        bar: "bg-emerald-500",
+      };
+    case "RED":
+    case "ROSE":
+      return {
+        border: "border-rose-500/50",
+        bg: "bg-rose-950/35",
+        text: "text-rose-300",
+        pill: "bg-rose-500/15 border-rose-500/50 text-rose-300",
+        bar: "bg-rose-500",
+      };
+    case "AMBER":
+      return {
+        border: "border-amber-500/45",
+        bg: "bg-amber-950/35",
+        text: "text-amber-300",
+        pill: "bg-amber-500/15 border-amber-500/50 text-amber-300",
+        bar: "bg-amber-500",
+      };
+    default:
+      return {
+        border: "border-cyan-500/40",
+        bg: "bg-cyan-950/25",
+        text: "text-cyan-300",
+        pill: "bg-cyan-500/15 border-cyan-500/45 text-cyan-300",
+        bar: "bg-cyan-500",
+      };
+  }
+}
 
-  const handleCftcSync = async () => {
-    setIsSyncingHoldings(true);
-    try {
-      await fetch(getApiUrl("/api/v1/liquidity-allocation?force=true"), { cache: "no-store" });
-      await fetchDashboardData(true);
-    } catch (err) {
-      console.error("Error syncing CFTC COT:", err);
-    } finally {
-      setIsSyncingHoldings(false);
-    }
-  };
+function fmtSigned(val: any, suffix = "", digits = 2): string {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return "N/A";
+  const num = Number(val);
+  return `${num >= 0 ? "+" : ""}${num.toFixed(digits)}${suffix}`;
+}
+
+export default function CommandCenterHomepage() {
+  const [summary, setSummary] = useState<any>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
   const [showEconomyConfirm, setShowEconomyConfirm] = useState(false);
   const [economyResyncState, setEconomyResyncState] = useState<{
     status: "IDLE" | "RUNNING" | "COMPLETED" | "FAILED";
@@ -65,61 +85,27 @@ export default function UnifiedNowcastDashboard() {
     error?: string;
   }>({ status: "IDLE" });
 
-  const handleHoldingsSync = async () => {
-    setIsSyncingHoldings(true);
+  const fetchCommandSummary = useCallback(async (force: boolean = false) => {
+    setError(null);
     try {
-      await fetch(getApiUrl("/api/intelligence/ingest-holdings"), { method: "POST" });
-      const res = await fetch(getApiUrl("/api/intelligence/deltas"));
-      if (res.ok) {
-        setDeltas(await res.json());
+      const res = await fetch(getApiUrl(`/api/v1/command-summary${force ? "?force=true" : ""}`), {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => "");
+        throw new Error(`HTTP ${res.status}${txt ? `: ${txt.slice(0, 160)}` : ""}`);
       }
-    } catch (err) {
-      console.error("Error triggering holdings sync:", err);
-    } finally {
-      setIsSyncingHoldings(false);
-    }
-  };
-
-
-  const fetchDashboardData = async (force: boolean = false) => {
-    try {
-      const [regimeRes, quantRes, liqRes, deltasRes, execRes, vpRes] = await Promise.allSettled([
-        fetch(getApiUrl("/api/regime/current")),
-        fetch(getApiUrl("/api/quant/signals?ticker=SPY")),
-        fetch(getApiUrl("/api/liquidity/us-net")),
-        fetch(getApiUrl("/api/intelligence/deltas")),
-        fetch(getApiUrl(`/api/v1/executive-summary${force ? "?force=true" : ""}`)),
-        fetch(getApiUrl("/api/v1/vp-radar/snapshot")),
-      ]);
-
-      if (regimeRes.status === "fulfilled" && regimeRes.value.ok) {
-        setRegime(await regimeRes.value.json());
-      }
-      if (quantRes.status === "fulfilled" && quantRes.value.ok) {
-        setQuantSignals(await quantRes.value.json());
-      }
-      if (liqRes.status === "fulfilled" && liqRes.value.ok) {
-        setLiquidity(await liqRes.value.json());
-      }
-      if (deltasRes.status === "fulfilled" && deltasRes.value.ok) {
-        setDeltas(await deltasRes.value.json());
-      }
-      if (execRes.status === "fulfilled" && execRes.value.ok) {
-        setExecData(await execRes.value.json());
-      }
-      if (vpRes.status === "fulfilled" && vpRes.value.ok) {
-        const vpJson = await vpRes.value.json();
-        if (vpJson?.macro_risk) setVpRadar(vpJson);
-      }
-    } catch (err) {
-      console.error("Dashboard fetch error:", err);
+      const json = await res.json();
+      setSummary(json);
+    } catch (err: any) {
+      setError(err?.message || "Failed to fetch /api/v1/command-summary");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchDashboardData(false);
+    fetchCommandSummary(false);
     fetch(getApiUrl("/api/v1/refresh/economy-history/status"), { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((st) => {
@@ -127,12 +113,12 @@ export default function UnifiedNowcastDashboard() {
       })
       .catch(() => {});
 
-    const handleGlobalRefresh = () => {
-      fetchDashboardData(false);
+    const onGlobalRefresh = () => {
+      fetchCommandSummary(false);
     };
-    window.addEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
-    return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
-  }, []);
+    window.addEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
+    return () => window.removeEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
+  }, [fetchCommandSummary]);
 
   useEffect(() => {
     if (economyResyncState.status !== "RUNNING") return;
@@ -144,7 +130,7 @@ export default function UnifiedNowcastDashboard() {
           setEconomyResyncState(st);
           if (st.status === "COMPLETED") {
             window.dispatchEvent(new CustomEvent("macro-nowcast-global-refresh"));
-            fetchDashboardData(false);
+            fetchCommandSummary(false);
           }
         }
       } catch {
@@ -152,7 +138,7 @@ export default function UnifiedNowcastDashboard() {
       }
     }, 2500);
     return () => clearInterval(timer);
-  }, [economyResyncState.status]);
+  }, [economyResyncState.status, fetchCommandSummary]);
 
   const handleTriggerEconomyResync = async () => {
     setShowEconomyConfirm(false);
@@ -163,12 +149,9 @@ export default function UnifiedNowcastDashboard() {
       message: "Starting Economy Historical Data Resync...",
     });
     try {
-      const res = await fetch(getApiUrl("/api/v1/refresh/economy-history"), {
-        method: "POST",
-      });
+      const res = await fetch(getApiUrl("/api/v1/refresh/economy-history"), { method: "POST" });
       if (res.ok) {
-        const st = await res.json();
-        setEconomyResyncState(st);
+        setEconomyResyncState(await res.json());
       } else {
         setEconomyResyncState({
           status: "FAILED",
@@ -183,835 +166,819 @@ export default function UnifiedNowcastDashboard() {
     }
   };
 
-  // Baseline values synchronized across Executive Summary, Regime Snapshot, and 42 Macro Live Engine
-  const rawMonthlyQuad = String(
-    execData?.kpi_1_us_quad?.active_quad || regime?.us_monthly_quad || "SYNCING"
-  )
-    .toUpperCase()
-    .replace("QUAD ", "QUAD_");
-  const monthlyQuad = rawMonthlyQuad;
-  const quarterlyQuad = String(
-    regime?.us_quarterly_quad || execData?.kpi_1_us_quad?.active_quad || "SYNCING"
-  )
-    .toUpperCase()
-    .replace("QUAD ", "QUAD_");
+  const band1 = summary?.band_1_macro_command || {};
+  const band2 = summary?.band_2_vol_gate || {};
+  const band3 = summary?.band_3_horizon_allocation || {};
+  const band4 = summary?.band_4_capital_flows || {};
+  const band5 = summary?.band_5_countries_12m || {};
+  const band6 = summary?.band_6_top_opportunities || {};
+  const warnings: string[] = Array.isArray(summary?.upstream_warnings) ? summary.upstream_warnings : [];
 
-  const quadDeltaLabel =
-    monthlyQuad === "QUAD_1"
-      ? "ΔG+ ΔI-"
-      : monthlyQuad === "QUAD_2"
-        ? "ΔG+ ΔI+"
-        : monthlyQuad === "QUAD_3"
-          ? "ΔG- ΔI+"
-          : "ΔG- ΔI-";
-
-  const quadDeltaColor =
-    monthlyQuad === "QUAD_1" || monthlyQuad === "QUAD_2"
-      ? "text-emerald-400"
-      : monthlyQuad === "QUAD_3"
-        ? "text-amber-400"
-        : "text-rose-400";
-
-  const gridRegime =
-    execData?.kpi_2_grid_regime?.primary_regime ||
-    quantSignals?.market_grid?.prevailing_regime ||
-    regime?.grid_regime ||
-    "DEFLATION";
-
-  const execConfirmingShares = execData?.kpi_2_grid_regime?.confirming_shares_pct;
-  const quantShares = quantSignals?.market_grid?.regime_shares;
-  const gridShares = execConfirmingShares
-    ? {
-      goldilocks_pct: Number(execConfirmingShares.GOLDILOCKS ?? 14.6),
-      reflation_pct: Number(execConfirmingShares.REFLATION ?? 16.7),
-      inflation_pct: Number(execConfirmingShares.INFLATION ?? 31.2),
-      deflation_pct: Number(execConfirmingShares.DEFLATION ?? 37.5),
-    }
-    : quantShares
-      ? {
-        goldilocks_pct: Number(((quantShares.GOLDILOCKS ?? 0.146) * 100).toFixed(1)),
-        reflation_pct: Number(((quantShares.REFLATION ?? 0.167) * 100).toFixed(1)),
-        inflation_pct: Number(((quantShares.INFLATION ?? 0.312) * 100).toFixed(1)),
-        deflation_pct: Number(((quantShares.DEFLATION ?? 0.375) * 100).toFixed(1)),
-      }
-      : {
-        goldilocks_pct: 14.6,
-        reflation_pct: 16.7,
-        inflation_pct: 31.2,
-        deflation_pct: 37.5,
-      };
-
-  const netLiquidityBn =
-    execData?.kpi_4_us_net_liquidity?.net_liquidity_usd_bn ??
-    liquidity?.net_liquidity_usd_bn ??
-    regime?.net_liquidity_usd_bn ??
-    6150.4;
-  const netLiq4wImpulse =
-    execData?.kpi_4_us_net_liquidity?.rates_of_change?.roc_4w_pct ??
-    liquidity?.rates_of_change?.roc_4w_pct ??
-    1.8;
-  const globalTap =
-    execData?.kpi_4_us_net_liquidity?.global_liquidity_tap ??
-    liquidity?.global_liquidity_tap ??
-    null;
-
-  // KISS weights synchronized with live 42 Macro KISS-Lite (0% Crypto) or Standard KISS Portfolio
-  const liveKissExp =
-    summaryKissMode === "lite"
-      ? (execData?.card_a_kiss_lite_portfolio?.actual_exposures_pct || execData?.card_a_kiss_portfolio?.actual_exposures_pct)
-      : execData?.card_a_kiss_portfolio?.actual_exposures_pct;
-  const kissAlloc = liveKissExp
-    ? {
-        spy_equities_pct: Number(liveKissExp.VT ?? liveKissExp.SPY ?? 0),
-        gld_gold_pct: Number(liveKissExp.GLDM ?? liveKissExp.GLD ?? 0),
-        ibit_bitcoin_pct: Number(liveKissExp.FBTC ?? liveKissExp.IBIT ?? 0),
-        usfr_tbil_cash_pct: Number(liveKissExp.USFR ?? 100),
-      }
-    : quantSignals?.portfolios?.kiss_model || {
-        spy_equities_pct: 0.0,
-        gld_gold_pct: 0.0,
-        ibit_bitcoin_pct: 0.0,
-        usfr_tbil_cash_pct: 100.0,
-      };
-
-  // Option Overlay
-  const kspyOverlay = quantSignals?.risk_ranges?.kspy_overlay_regime || "PUT_SPREAD_COLLAR";
-  const kspyDesc =
-    quantSignals?.risk_ranges?.kspy_overlay_description ||
-    "Near top of Risk Range in Bullish Trend: Sell OTM Call to finance 1x2 OTM Put Spread (zero-cost downside protection).";
+  const cb = band1?.clock_a_circuit_breaker || {};
+  const traj = band1?.clock_b_regime_trajectory || {};
+  const gci = traj?.global_credit_impulse || {};
+  const barbell = band1?.ibkr_barbell || {};
+  const cbStyle = toneStyles(cb?.status);
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-300">
-      {/* 1. TOP KPI BANNER */}
-      <div className="bg-[#0e1626]/90 border border-slate-800 rounded-2xl p-6 shadow-2xl relative overflow-hidden backdrop-blur-md">
-        <div className="absolute top-0 right-0 -mr-24 -mt-24 w-96 h-96 rounded-full bg-cyan-600/10 blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-0 -ml-24 -mb-24 w-96 h-96 rounded-full bg-indigo-600/10 blur-3xl pointer-events-none" />
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 relative z-10">
-          {/* KPI 1: Current US & Global Quad */}
-          <div className="border-b md:border-b-0 md:border-r border-slate-800/80 pr-4 pb-4 md:pb-0 space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-mono text-cyan-400 font-semibold uppercase tracking-wider">
-              <Compass className="h-4 w-4" />
-              <span>US &amp; GLOBAL QUADS</span>
-            </div>
-            <div className="flex items-baseline gap-2 pt-1">
-              <span className="text-base font-black font-mono text-slate-100">{monthlyQuad.replace("_", " ")}</span>
-              <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-400 border border-emerald-800 font-bold">
-                MONTHLY
-              </span>
-            </div>
-            <div className="text-xs font-mono text-slate-400 flex items-center justify-between pt-1">
-              <span>Quarterly: <strong>{quarterlyQuad.replace("_", " ")}</strong></span>
-              <span className={`${quadDeltaColor} font-semibold`}>{quadDeltaLabel}</span>
-            </div>
-          </div>
-
-          {/* KPI 2: 42 Macro GRID Score Bar */}
-          <div className="border-b md:border-b-0 md:border-r border-slate-800/80 pr-4 pb-4 md:pb-0 space-y-2">
-            <div className="flex items-center justify-between text-xs font-mono">
-              <span className="text-cyan-400 font-semibold uppercase tracking-wider flex items-center gap-1">
-                <BarChart3 className="h-4 w-4" />
-                <span>42 MACRO GRID</span>
-              </span>
-              <span
-                className={`text-xs font-bold font-mono ${gridRegime.includes("DEFLATION") || gridRegime.includes("INFLATION")
-                    ? "text-amber-400"
-                    : "text-emerald-400"
-                  }`}
-              >
-                {gridRegime}
-              </span>
-            </div>
-            <div className="w-full bg-slate-900 rounded-full h-2.5 flex overflow-hidden border border-slate-800">
-              <div
-                style={{ width: `${gridShares.goldilocks_pct}%` }}
-                className="bg-cyan-400 h-full"
-                title={`Goldilocks: ${gridShares.goldilocks_pct}%`}
-              />
-              <div
-                style={{ width: `${gridShares.reflation_pct}%` }}
-                className="bg-emerald-500 h-full"
-                title={`Reflation: ${gridShares.reflation_pct}%`}
-              />
-              <div
-                style={{ width: `${gridShares.inflation_pct}%` }}
-                className="bg-amber-500 h-full"
-                title={`Inflation: ${gridShares.inflation_pct}%`}
-              />
-              <div
-                style={{ width: `${gridShares.deflation_pct}%` }}
-                className="bg-rose-500 h-full"
-                title={`Deflation: ${gridShares.deflation_pct}%`}
-              />
-            </div>
-            <div className="flex items-center justify-between text-xs font-mono text-slate-400">
-              <span>Gold: {gridShares.goldilocks_pct}%</span>
-              <span>Refl: {gridShares.reflation_pct}%</span>
-              <span>Infl: {gridShares.inflation_pct}%</span>
-              <span>Defl: {gridShares.deflation_pct}%</span>
-            </div>
-          </div>
-
-          {/* KPI 4: US Net Liquidity ($Bn & 4W Impulse) */}
-          <div className="border-b md:border-b-0 md:border-r border-slate-800/80 pr-4 pb-4 md:pb-0 space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-mono text-cyan-400 font-semibold uppercase tracking-wider">
-              <DollarSign className="h-4 w-4" />
-              <span>US NET LIQUIDITY</span>
-            </div>
-            <div className="flex items-baseline gap-2 pt-1">
-              <span className="text-base font-black font-mono text-emerald-400">
-                ${netLiquidityBn.toLocaleString()}B
-              </span>
-            </div>
-            <div className="text-xs font-mono text-slate-400 flex items-center gap-1 pt-0.5">
-              <TrendingUp className="h-3 w-3 text-emerald-400" />
-              <span>4W Impulse: </span>
-              <span className={Number(netLiq4wImpulse) >= 0 ? "text-emerald-400 font-bold" : "text-rose-400 font-bold"}>
-                {Number(netLiq4wImpulse) >= 0 ? "+" : ""}{netLiq4wImpulse}%
-              </span>
-            </div>
-          </div>
-
-          {/* KPI 5: 3Fourteen MOVE vs. VIX Co-Signer Status */}
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-mono text-cyan-400 font-semibold uppercase tracking-wider">
-              <Activity className="h-4 w-4" />
-              <span>MOVE / VIX CO-SIGNER</span>
-            </div>
-            <div className="flex items-baseline gap-2 pt-1">
-              <span className="text-sm font-bold font-mono text-emerald-300 px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-800/80">
-                {execData?.kpi_5_move_vix_cosigner?.cosigner_state || "BULLISH CO-SIGN"}
-              </span>
-            </div>
-            <div className="text-xs font-mono text-slate-400 pt-1">
-              MOVE: <strong className="text-slate-200">{execData?.kpi_5_move_vix_cosigner?.move_index ?? 94.2}</strong> ({execData?.kpi_5_move_vix_cosigner?.move_1y_pct ?? 25}th pct) &bull; VIX:{" "}
-              <strong className="text-slate-200">{execData?.kpi_5_move_vix_cosigner?.vix_index ?? 15.8}</strong>
-            </div>
-          </div>
+    <div className="space-y-6 pb-8">
+      {/* TOP THIN STATUS BAR */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#0c121e] border border-slate-800 text-xs font-mono">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 font-bold text-slate-100">
+            <Compass className="h-4 w-4 text-cyan-400" />
+            <span>EXECUTIVE COMMAND CENTER</span>
+          </span>
+          <span className="text-slate-600">|</span>
+          <span className="text-slate-400">
+            As of: <strong className="text-slate-200">{summary?.as_of_utc || (loading ? "Loading..." : "Unavailable")}</strong>
+          </span>
+          {summary?.compute_time_ms !== undefined && (
+            <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-300 text-[11px]">
+              {summary._cache_tier || "db"} · {summary.compute_time_ms}ms
+            </span>
+          )}
         </div>
 
-        {/* 4-PILL ZULAUF GLOBAL LIQUIDITY TAP BAR */}
-        {globalTap && (
-          <div className="relative z-10 mt-4 pt-3 border-t border-slate-800/80 space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-              <span className="text-cyan-400 font-bold uppercase tracking-wider">
-                <MetricTip term="GLOBAL LIQUIDITY TAP">Global Liquidity Tap (Zulauf 4-Pillar Flow)</MetricTip>
-              </span>
-              <span
-                className={`font-bold ${
-                  globalTap.tap_tone === "rose"
-                    ? "text-rose-400"
-                    : globalTap.tap_tone === "amber"
-                      ? "text-amber-300"
-                      : "text-emerald-400"
-                }`}
-              >
-                {String(globalTap.tap_status || "").replace(/_/g, " ")}
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs font-mono">
-              <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
-                <div className="text-[10px] text-slate-400">
-                  <MetricTip term="NET LIQUIDITY">1. US Net Liq</MetricTip>
-                </div>
-                <div className="text-xs font-bold text-white whitespace-normal break-words">
-                  ${Number(globalTap.us_net_liq?.net_liquidity_bn ?? netLiquidityBn).toLocaleString()}B{" "}
-                  <span className={Number(globalTap.us_net_liq?.roc_4w_pct ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}>
-                    ({Number(globalTap.us_net_liq?.roc_4w_pct ?? 0) >= 0 ? "+" : ""}
-                    {globalTap.us_net_liq?.roc_4w_pct ?? netLiq4wImpulse}% 4W)
-                  </span>
-                </div>
-              </div>
-              <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
-                <div className="text-[10px] text-slate-400">
-                  <MetricTip term="2Y VS FED FUNDS">2. 2Y vs. Fed Funds</MetricTip>
-                </div>
-                <div
-                  className={`text-xs font-bold whitespace-normal break-words ${
-                    globalTap.two_year_vs_fed_funds?.tone === "rose"
-                      ? "text-rose-400"
-                      : globalTap.two_year_vs_fed_funds?.tone === "amber"
-                        ? "text-amber-300"
-                        : "text-slate-200"
-                  }`}
-                >
-                  {globalTap.two_year_vs_fed_funds?.label || "—"}
-                </div>
-              </div>
-              <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
-                <div className="text-[10px] text-slate-400">
-                  <MetricTip term="YEN CARRY TAP">3. Yen Carry Tap</MetricTip>
-                </div>
-                <div
-                  className={`text-xs font-bold whitespace-normal break-words ${
-                    globalTap.yen_carry_tap?.tone === "rose"
-                      ? "text-rose-400"
-                      : globalTap.yen_carry_tap?.tone === "amber"
-                        ? "text-amber-300"
-                        : "text-emerald-400"
-                  }`}
-                >
-                  USD/JPY {Number(globalTap.yen_carry_tap?.chg_20d_pct ?? 0) >= 0 ? "+" : ""}
-                  {globalTap.yen_carry_tap?.chg_20d_pct ?? 0}% (20d) &bull; {globalTap.yen_carry_tap?.label || "Carry Open"}
-                </div>
-              </div>
-              <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
-                <div className="text-[10px] text-slate-400">
-                  <MetricTip term="HY CREDIT STRESS">4. HY Credit Stress</MetricTip>
-                </div>
-                <div
-                  className={`text-xs font-bold whitespace-normal break-words ${
-                    globalTap.hy_credit_stress?.tone === "rose"
-                      ? "text-rose-400"
-                      : globalTap.hy_credit_stress?.tone === "amber"
-                        ? "text-amber-300"
-                        : "text-emerald-400"
-                  }`}
-                >
-                  OAS {globalTap.hy_credit_stress?.hy_oas_pct ?? "—"}% ({Number(globalTap.hy_credit_stress?.chg_20d_bps ?? 0) >= 0 ? "+" : ""}
-                  {globalTap.hy_credit_stress?.chg_20d_bps ?? 0} bps) &bull; {globalTap.hy_credit_stress?.label || "Calm"}
-                </div>
-              </div>
-            </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/risk-ledger"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-500/60 text-slate-200 transition"
+          >
+            <Activity className="h-3.5 w-3.5 text-emerald-400" />
+            <span>
+              Signal Ledger Settled:{" "}
+              <strong>
+                {barbell?.signal_ledger_settled_count ?? 0} / {barbell?.signal_ledger_total_count ?? 0}
+              </strong>
+            </span>
+          </Link>
+
+          {warnings.length > 0 && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/60 border border-amber-500/50 text-amber-200">
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+              <span>CACHE_EMPTY / DATA_UNAVAILABLE: {warnings.join(", ")}</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* EXPLICIT ERROR BANNER */}
+      {error && (
+        <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-500/60 flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-rose-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+            <span>Command Summary Error: {error}</span>
           </div>
-        )}
+          <button
+            type="button"
+            onClick={() => fetchCommandSummary(false)}
+            className="px-3 py-1 rounded bg-rose-900/70 hover:bg-rose-800 border border-rose-400/50 text-white font-bold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
-        {/* MODULE 1 • FUNDING PLUMBING & RISK-OFF CIRCUIT BREAKER */}
-        {execData && (() => {
-          const fp = execData.funding_plumbing;
-          const cb = execData.early_risk_off_circuit_breaker || fp?.early_risk_off_circuit_breaker;
-          const cbStatus = String(cb?.status || "DATA_UNAVAILABLE").toUpperCase();
-          const cbTone =
-            cbStatus === "RED"
-              ? "bg-rose-950/80 border-rose-600 text-rose-300"
-              : cbStatus === "AMBER"
-                ? "bg-amber-950/80 border-amber-600 text-amber-300"
-                : cbStatus === "GREEN"
-                  ? "bg-emerald-950/80 border-emerald-600 text-emerald-300"
-                  : "bg-slate-900 border-slate-700 text-slate-400";
-
-          const sofrIorb = fp?.repo_stress?.sofr_iorb_bps;
-          const sofrMa5 = fp?.repo_stress?.sofr_iorb_5d_ma_bps;
-          const resGdp = fp?.bank_reserves_lclor?.reserves_to_gdp_pct;
-          const lclorThresh = fp?.bank_reserves_lclor?.lclor_threshold_pct;
-          const hyChg20 = fp?.credit_spread_velocity?.hy_oas_chg_20d_bps;
-          const hyOas = fp?.credit_spread_velocity?.hy_oas_bps;
-          const igOas = fp?.credit_spread_velocity?.ig_oas_bps;
-          const imp13 = fp?.private_credit_impulse?.credit_impulse_13w;
-          const imp26 = fp?.private_credit_impulse?.credit_impulse_26w;
-          const totYoy = fp?.private_credit_impulse?.totbkcr_yoy_pct;
-          const gci = fp?.global_credit_impulse;
-          const chinaBisImp = gci?.china_bis_impulse;
-          const euroBisImp = gci?.eurozone_bis_impulse;
-          const globalCycleBias = String(gci?.global_cycle_bias || "DATA_UNAVAILABLE").toUpperCase();
-          const vixRatio = fp?.vol_term_structure?.vix9d_vix_ratio;
-          const cftcExtremes = execData.cftc_extremes_count;
-
-          return (
-            <div className="relative z-10 mt-4 pt-3 border-t border-slate-800/80 space-y-3 font-mono">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex flex-wrap items-center gap-2 text-slate-300">
-                  <ShieldAlert className="h-3.5 w-3.5 text-cyan-400" />
-                  <span className="font-bold text-cyan-300 tracking-wide">
-                    MODULE 1 &bull; FUNDING PLUMBING &amp; RISK-OFF CIRCUIT BREAKER
-                  </span>
-                  <MetricTip term="CIRCUIT BREAKER">
-                    <span className={`px-2 py-0.5 rounded border font-bold ${cbTone}`}>
-                      {cb?.label || cbStatus}
-                    </span>
-                  </MetricTip>
-                  <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
-                    CFTC 156w Extremes:{" "}
-                    <strong className="text-cyan-300">
-                      {cftcExtremes !== null && cftcExtremes !== undefined ? cftcExtremes : "DATA_UNAVAILABLE"}
-                    </strong>
-                  </span>
-                  {vixRatio !== null && vixRatio !== undefined && (
-                    <span className="text-slate-400">
-                      VIX9D/VIX: <strong className={Number(vixRatio) >= 1.0 ? "text-amber-300" : "text-slate-200"}>{Number(vixRatio).toFixed(3)}x</strong>
-                    </span>
-                  )}
-                </div>
-                <Link href="/liquidity-allocation" className="text-cyan-400 hover:text-cyan-300 font-semibold flex items-center gap-1">
-                  <span>Inspect Plumbing</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Link>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
-                  <div className="text-[10px] text-slate-400">
-                    <MetricTip term="SOFR-IORB">1. SOFR &minus; IORB Spread</MetricTip>
-                  </div>
-                  <div
-                    className={`text-sm font-bold ${
-                      sofrIorb === null || sofrIorb === undefined
-                        ? "text-slate-400"
-                        : Number(sofrIorb) >= 15
-                          ? "text-rose-400"
-                          : Number(sofrIorb) >= 5
-                            ? "text-amber-300"
-                            : "text-emerald-400"
-                    }`}
-                  >
-                    {sofrIorb !== null && sofrIorb !== undefined
-                      ? `${Number(sofrIorb) > 0 ? "+" : ""}${Number(sofrIorb).toFixed(1)} bps`
-                      : "DATA_UNAVAILABLE"}
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    5D MA: {sofrMa5 !== null && sofrMa5 !== undefined ? `${Number(sofrMa5) > 0 ? "+" : ""}${Number(sofrMa5).toFixed(1)} bps` : "DATA_UNAVAILABLE"} &bull; {fp?.repo_stress?.status || "DATA_UNAVAILABLE"}
-                  </div>
-                </div>
-
-                <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
-                  <div className="text-[10px] text-slate-400">
-                    <MetricTip term="RESERVES / GDP">2. Bank Reserves / GDP</MetricTip>
-                  </div>
-                  <div
-                    className={`text-sm font-bold ${
-                      resGdp === null || resGdp === undefined
-                        ? "text-slate-400"
-                        : Number(resGdp) < 9.0
-                          ? "text-rose-400"
-                          : Number(resGdp) < 10.5
-                            ? "text-amber-300"
-                            : "text-emerald-400"
-                    }`}
-                  >
-                    {resGdp !== null && resGdp !== undefined ? `${Number(resGdp).toFixed(2)}%` : "DATA_UNAVAILABLE"}
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    <MetricTip term="LCLOR">LCLoR</MetricTip>: {lclorThresh !== null && lclorThresh !== undefined ? `${Number(lclorThresh).toFixed(1)}%` : "DATA_UNAVAILABLE"} &bull; {fp?.bank_reserves_lclor?.status || "DATA_UNAVAILABLE"}
-                  </div>
-                </div>
-
-                <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
-                  <div className="text-[10px] text-slate-400">
-                    <MetricTip term="HY OAS 20D">3. HY OAS 20D &Delta;</MetricTip>
-                  </div>
-                  <div
-                    className={`text-sm font-bold ${
-                      hyChg20 === null || hyChg20 === undefined
-                        ? "text-slate-400"
-                        : Number(hyChg20) >= 50
-                          ? "text-rose-400"
-                          : Number(hyChg20) >= 20
-                            ? "text-amber-300"
-                            : "text-emerald-400"
-                    }`}
-                  >
-                    {hyChg20 !== null && hyChg20 !== undefined
-                      ? `${Number(hyChg20) > 0 ? "+" : ""}${Number(hyChg20).toFixed(1)} bps`
-                      : "DATA_UNAVAILABLE"}
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    HY {hyOas !== null && hyOas !== undefined ? `${Number(hyOas).toFixed(0)}` : "DATA_UNAVAILABLE"} / IG {igOas !== null && igOas !== undefined ? `${Number(igOas).toFixed(0)} bps` : "DATA_UNAVAILABLE"} &bull; {fp?.credit_spread_velocity?.status || "DATA_UNAVAILABLE"}
-                  </div>
-                </div>
-
-                <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 min-w-0">
-                  <div className="text-[10px] text-slate-400">
-                    <MetricTip term="CREDIT IMPULSE">4. Private Credit Impulse (13W)</MetricTip>
-                  </div>
-                  <div
-                    className={`text-sm font-bold ${
-                      imp13 === null || imp13 === undefined
-                        ? "text-slate-400"
-                        : Number(imp13) < -0.5
-                          ? "text-rose-400"
-                          : Number(imp13) < 0
-                            ? "text-amber-300"
-                            : "text-emerald-400"
-                    }`}
-                  >
-                    {imp13 !== null && imp13 !== undefined
-                      ? `${Number(imp13) > 0 ? "+" : ""}${Number(imp13).toFixed(2)}%`
-                      : "DATA_UNAVAILABLE"}
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    26W {imp26 !== null && imp26 !== undefined ? `${Number(imp26) > 0 ? "+" : ""}${Number(imp26).toFixed(2)}%` : "DATA_UNAVAILABLE"} &bull; YoY {totYoy !== null && totYoy !== undefined ? `${Number(totYoy).toFixed(2)}%` : "DATA_UNAVAILABLE"}
-                  </div>
-                  <div className="mt-1.5 pt-1 border-t border-slate-800/80 flex flex-wrap items-center gap-1.5 text-[10px]">
-                    <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
-                      <MetricTip term="CHINA CREDIT IMPULSE">CN BIS</MetricTip>:{" "}
-                      <strong
-                        className={
-                          chinaBisImp === null || chinaBisImp === undefined
-                            ? "text-slate-400"
-                            : Number(chinaBisImp) > 0.25
-                              ? "text-emerald-400"
-                              : Number(chinaBisImp) < -0.25
-                                ? "text-rose-400"
-                                : "text-amber-300"
-                        }
-                      >
-                        {chinaBisImp !== null && chinaBisImp !== undefined
-                          ? `${Number(chinaBisImp) > 0 ? "+" : ""}${Number(chinaBisImp).toFixed(2)}pp`
-                          : "DATA_UNAVAILABLE"}
-                      </strong>
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
-                      <MetricTip term="EUROZONE CREDIT IMPULSE">EZ BIS</MetricTip>:{" "}
-                      <strong
-                        className={
-                          euroBisImp === null || euroBisImp === undefined
-                            ? "text-slate-400"
-                            : Number(euroBisImp) > 0.25
-                              ? "text-emerald-400"
-                              : Number(euroBisImp) < -0.25
-                                ? "text-rose-400"
-                                : "text-amber-300"
-                        }
-                      >
-                        {euroBisImp !== null && euroBisImp !== undefined
-                          ? `${Number(euroBisImp) > 0 ? "+" : ""}${Number(euroBisImp).toFixed(2)}pp`
-                          : "DATA_UNAVAILABLE"}
-                      </strong>
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded border font-semibold ${
-                        globalCycleBias === "EXPANSION"
-                          ? "bg-emerald-950/60 border-emerald-700/60 text-emerald-300"
-                          : globalCycleBias === "CONTRACTION"
-                            ? "bg-rose-950/60 border-rose-700/60 text-rose-300"
-                            : globalCycleBias === "MIXED"
-                              ? "bg-amber-950/60 border-amber-700/60 text-amber-300"
-                              : "bg-slate-900 border-slate-700 text-slate-400"
-                      }`}
-                    >
-                      {globalCycleBias}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800/90 text-xs space-y-1">
-                {cb?.triggers_fired && cb.triggers_fired.length > 0 && (
-                  <div className="text-amber-300 font-semibold">
-                    Active Triggers: {cb.triggers_fired.join(" | ")}
-                  </div>
-                )}
-                <div className="text-slate-300">
-                  {cb?.summary || "DATA_UNAVAILABLE"}
-                </div>
-                <div className="text-cyan-300">
-                  <strong>Actionable Verdict:</strong>{" "}
-                  <span className="text-slate-200 font-normal">{cb?.actionable_verdict || "DATA_UNAVAILABLE"}</span>
-                </div>
-                <div className="text-emerald-300">
-                  <strong>Next Trade Advisor:</strong>{" "}
-                  <span className="text-slate-200 font-normal">{cb?.next_trade_advisor || "DATA_UNAVAILABLE"}</span>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* PROMETHEUS DAILY FCTI & SYSTEMATIC SIGNALS STRIP */}
-        {execData?.prometheus_signals && (() => {
-          const ps = execData.prometheus_signals;
-          const liqState = String(ps.liquidity_state || "NEUTRAL").toUpperCase();
-          const fctiZ = Number(ps.fcti_z ?? 0);
-          return (
-            <div className="relative z-10 mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-              <div className="flex flex-wrap items-center gap-2 text-slate-300">
-                <span className="flex items-center gap-1.5 text-amber-400 font-bold">
-                  <Activity className="h-3.5 w-3.5" />
-                  PROMETHEUS DAILY FCTI:
-                </span>
-                <span
-                  className={`px-2 py-0.5 rounded border font-bold ${
-                    liqState === "TIGHTENING"
-                      ? "bg-rose-950/70 border-rose-700 text-rose-300"
-                      : liqState === "EASING"
-                        ? "bg-emerald-950/70 border-emerald-700 text-emerald-300"
-                        : "bg-slate-900 border-slate-700 text-cyan-300"
-                  }`}
-                >
-                  {fctiZ >= 0 ? "+" : ""}{fctiZ.toFixed(2)}σ &bull; {liqState}
-                </span>
-                <span className="text-slate-400">
-                  8-Regime: <strong className="text-slate-200">{ps.compressed_5_regime || ps.dominant_8_regime}</strong>
-                </span>
-                {ps.derisk_triggered && (
-                  <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-700 text-rose-300 font-bold">
-                    SYSTEMATIC DE-RISK WARNING (Net β {Number(ps.net_equity_beta ?? 0).toFixed(2)})
-                  </span>
-                )}
-              </div>
-              <Link href="/liquidity-allocation" className="text-amber-300 hover:text-amber-200 font-semibold flex items-center gap-1">
-                <span>Systematic Portfolio</span>
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-          );
-        })()}
-
-        {/* VP MACRO RISK CROSS-CHECK PILL STRIP */}
-        {vpRadar?.macro_risk && (
-          <div className="relative z-10 mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-            <div className="flex flex-wrap items-center gap-2.5 text-slate-300">
-              <span className="flex items-center gap-1.5 text-cyan-400 font-bold">
-                <Radar className="h-3.5 w-3.5" />
-                VP REGIME CROSS-CHECK:
-              </span>
-              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-bold text-white">
-                Macro Risk {Number(vpRadar.macro_risk.score).toFixed(1)}/100 ({String(vpRadar.macro_risk.regime).replace("_", " ")})
-              </span>
-              <span>
-                Mehrling: <strong className="text-cyan-300">{vpRadar.liquidity?.mehrling_multiplier}σ</strong>
-              </span>
-              <span>&bull;</span>
-              <span>
-                BIS BCFI: <strong className="text-emerald-300">{vpRadar.liquidity?.bcfi?.bcfi_easing_pct}% Easing</strong>
-              </span>
-              {vpRadar.breadth_squeeze?.narrow_breadth_warning && (
-                <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-700 text-amber-300 font-bold">
-                  NARROW BREADTH ALERT
-                </span>
-              )}
-            </div>
-            <Link href="/vp-radar" className="text-cyan-400 hover:text-cyan-300 font-semibold flex items-center gap-1">
-              <span>Inspect VP Radar</span>
+      {/* BAND 1: TWO-CLOCK MACRO COMMAND & IBKR BARBELL */}
+      <section className="rounded-2xl bg-[#0c121e] border border-slate-800 p-5 space-y-4 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className={`h-5 w-5 ${cbStyle.text}`} />
+            <h1 className="text-base font-mono font-bold text-white uppercase tracking-wide">
+              Band 1 · Two-Clock Macro Command &amp; IBKR Barbell
+            </h1>
+          </div>
+          <div className="flex items-center gap-3 text-xs font-mono">
+            <Link href="/42-macro" className="text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1">
+              <span>42 Macro / Liquidity</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
+            <Link href="/risk-ledger" className="text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1">
+              <span>Risk Ledger</span>
               <ChevronRight className="h-3.5 w-3.5" />
             </Link>
           </div>
+        </div>
+
+        <p className="text-xs text-slate-300 leading-relaxed">
+          {band1?.plain_english_summary ||
+            "Separates fast funding-plumbing stress checks (Clock A) from slow 6–12 month global credit direction (Clock B) to size your IBKR T-Bill vs. KISS-Lite portfolio split."}
+        </p>
+
+        {band1?.status === "CACHE_EMPTY" ? (
+          <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-500/40 text-xs font-mono text-amber-200">
+            CACHE_EMPTY: {band1.message}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Clock A: Immediate Circuit Breaker */}
+            <div className={`lg:col-span-5 rounded-xl border p-4 space-y-3 ${cbStyle.bg} ${cbStyle.border}`}>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                    Clock A · Immediate Circuit Breaker (1W–1M)
+                  </div>
+                  <div className={`text-lg font-mono font-extrabold ${cbStyle.text}`}>
+                    {cb?.label || cb?.status || "DATA_UNAVAILABLE"}
+                  </div>
+                </div>
+                <span className={`px-2.5 py-1 rounded-full border text-xs font-mono font-bold ${cbStyle.pill}`}>
+                  {cb?.status || "UNKNOWN"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+                <div className="p-2 rounded-lg bg-slate-950/70 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">
+                    <MetricTip term="SOFR-IORB">SOFR−IORB</MetricTip>
+                  </div>
+                  <div className="font-bold text-slate-100 mt-0.5">
+                    {cb?.sofr_iorb_bps !== null && cb?.sofr_iorb_bps !== undefined ? `${fmtSigned(cb.sofr_iorb_bps, " bps", 1)}` : "N/A"}
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/70 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">
+                    <MetricTip term="WRESBAL/GDP">WRESBAL/GDP</MetricTip>
+                  </div>
+                  <div className="font-bold text-slate-100 mt-0.5">
+                    {cb?.reserves_to_gdp_pct !== null && cb?.reserves_to_gdp_pct !== undefined ? `${cb.reserves_to_gdp_pct}%` : "N/A"}
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/70 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">
+                    <MetricTip term="HY OAS">HY OAS 20D Δ</MetricTip>
+                  </div>
+                  <div className="font-bold text-slate-100 mt-0.5">
+                    {cb?.hy_oas_chg_20d_bps !== null && cb?.hy_oas_chg_20d_bps !== undefined ? `${fmtSigned(cb.hy_oas_chg_20d_bps, " bps", 1)}` : "N/A"}
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-950/70 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">
+                    <MetricTip term="VIX9D/VIX">VIX9D/VIX</MetricTip>
+                  </div>
+                  <div className="font-bold text-slate-100 mt-0.5">
+                    {cb?.vix9d_vix_ratio !== null && cb?.vix9d_vix_ratio !== undefined ? `${cb.vix9d_vix_ratio}x` : "N/A"}
+                  </div>
+                </div>
+              </div>
+
+              <p className="text-xs font-mono text-slate-200 leading-relaxed">
+                {cb?.plain_english_trigger}
+              </p>
+            </div>
+
+            {/* Clock B: Forward 6-12M Regime Trajectory */}
+            <div className="lg:col-span-4 rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                    Clock B · 6–12M Regime Trajectory
+                  </div>
+                  <div className="text-base font-mono font-bold text-cyan-300">
+                    <MetricTip term="CREDIT IMPULSE">Global Cycle</MetricTip>: {gci?.global_cycle_bias || "DATA_UNAVAILABLE"}
+                  </div>
+                </div>
+                <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-mono text-slate-300">
+                  {traj?.active_regime_label || "N/A"} · {traj?.hedgeye_quad || "N/A"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">US 13W Credit Impulse</div>
+                  <div className="font-bold text-slate-100 mt-0.5">
+                    {gci?.us_13w !== null && gci?.us_13w !== undefined ? fmtSigned(gci.us_13w, "%", 2) : "DATA_UNAVAILABLE"}
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">China BIS Impulse</div>
+                  <div className="font-bold text-slate-100 mt-0.5">
+                    {gci?.china_bis_impulse !== null && gci?.china_bis_impulse !== undefined ? fmtSigned(gci.china_bis_impulse, "%", 2) : "N/A"}
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Eurozone BIS Impulse</div>
+                  <div className="font-bold text-slate-100 mt-0.5">
+                    {gci?.eurozone_bis_impulse !== null && gci?.eurozone_bis_impulse !== undefined ? fmtSigned(gci.eurozone_bis_impulse, "%", 2) : "N/A"}
+                  </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">
+                    <MetricTip term="OECD CLI">OECD G10 CLI</MetricTip>
+                  </div>
+                  <div className="font-bold text-cyan-300 mt-0.5">
+                    {traj?.oecd_g10_cli_diffusion_pct !== null && traj?.oecd_g10_cli_diffusion_pct !== undefined
+                      ? `${traj.oecd_g10_cli_diffusion_pct}% rising`
+                      : "N/A"}
+                  </div>
+                </div>
+              </div>
+              <div className="text-[11px] font-mono text-slate-400">
+                Forward 1Q Context: <strong className="text-slate-200">{traj?.forward_1q_quad || "N/A"}</strong> · Macro Throttle:{" "}
+                <strong className="text-slate-200">{traj?.macro_throttle_pct ?? "N/A"}%</strong>
+              </div>
+            </div>
+
+            {/* IBKR Barbell Posture */}
+            <div className="lg:col-span-3 rounded-xl bg-slate-950/70 border border-slate-800 p-4 flex flex-col justify-between space-y-3">
+              <div>
+                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                  Default IBKR Barbell Split
+                </div>
+                <div className="text-sm font-mono font-bold text-white mt-0.5">
+                  <MetricTip term="KISS-LITE">KISS-Lite</MetricTip> {barbell?.kiss_lite_pct ?? "N/A"}% / T-Bills{" "}
+                  {barbell?.tbill_collateral_pct ?? "N/A"}%
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="w-full h-3 rounded-full overflow-hidden bg-slate-900 border border-slate-800 flex">
+                  <div
+                    className="bg-emerald-500 h-full"
+                    style={{ width: `${Number(barbell?.kiss_lite_pct || 0)}%` }}
+                    title={`KISS-Lite Core ($VT/$GLDM): ${barbell?.kiss_lite_pct || 0}%`}
+                  />
+                  <div
+                    className="bg-cyan-500 h-full"
+                    style={{ width: `${Number(barbell?.tbill_collateral_pct || 0)}%` }}
+                    title={`T-Bill Margin Collateral ($SGOV/$USFR): ${barbell?.tbill_collateral_pct || 0}%`}
+                  />
+                </div>
+                <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                  <span className="text-emerald-300">Core $VT/$GLDM (0% Crypto)</span>
+                  <span className="text-cyan-300">$SGOV/$USFR Collateral</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-[11px] font-mono pt-1 border-t border-slate-800">
+                <div>
+                  <span className="text-slate-400 block text-[10px]">Max Risk / Trade</span>
+                  <strong className="text-white">{barbell?.max_risk_per_trade_pct ?? 1.0}% NAV</strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px]">RORO Days</span>
+                  <strong className="text-white">{barbell?.roro_days_in_state ?? "N/A"}d</strong>
+                </div>
+              </div>
+            </div>
+          </div>
         )}
-      </div>
+      </section>
 
-      {/* 2. LIVE ALLOCATION SHOWDOWN (KISS vs. 3FOURTEEN RAA vs. KSPY OPTION OVERLAY) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Card A: 42 Macro KISS 60/30/10 Model */}
-        <div className="p-6 rounded-2xl bg-[#0c121e] border border-slate-800 hover:border-cyan-500/30 transition shadow-xl space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
-            <div className="flex items-center gap-2">
-              <div className="p-2 rounded-lg bg-cyan-950/80 border border-cyan-800/40 text-cyan-400">
-                <PieChart className="h-4 w-4" />
-              </div>
-              <div>
-                <h3 className="text-base font-mono font-bold text-slate-100">
-                  {summaryKissMode === "lite" ? "KISS-LITE 65/35 MODEL" : "KISS 60/30/10 MODEL"}
-                </h3>
-                <p className="text-xs font-mono text-slate-400">
-                  {summaryKissMode === "lite" ? "Crypto-Free IBKR Sleeve (0% BTC)" : "Standard Vol-Targeted & VAMS-Scaled"}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1 text-[10px] font-mono">
-              <button
-                type="button"
-                onClick={() => setSummaryKissMode("lite")}
-                className={`px-2 py-0.5 rounded border transition ${summaryKissMode === "lite" ? "bg-cyan-600 text-white border-cyan-500" : "bg-slate-900 text-slate-400 border-slate-700"}`}
-              >
-                Lite
-              </button>
-              <button
-                type="button"
-                onClick={() => setSummaryKissMode("standard")}
-                className={`px-2 py-0.5 rounded border transition ${summaryKissMode === "standard" ? "bg-blue-600 text-white border-blue-500" : "bg-slate-900 text-slate-400 border-slate-700"}`}
-              >
-                Std
-              </button>
-            </div>
-          </div>
-
-          {/* Allocation Weights */}
-          <div className="space-y-3 font-mono text-sm">
-            <div>
-              <div className="flex justify-between text-slate-300 mb-1">
-                <span className="font-semibold text-cyan-400">$VT (Global Equities)</span>
-                <span>{kissAlloc.spy_equities_pct}% (Max: {summaryKissMode === "lite" ? "65%" : "60%"})</span>
-              </div>
-              <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
-                <div className="bg-cyan-500 h-full rounded-full" style={{ width: `${kissAlloc.spy_equities_pct}%` }} />
-              </div>
-            </div>
-
-            <div>
-              <div className="flex justify-between text-slate-300 mb-1">
-                <span className="font-semibold text-amber-400">$GLDM (Physical Gold)</span>
-                <span>{kissAlloc.gld_gold_pct}% (Max: {summaryKissMode === "lite" ? "35%" : "30%"})</span>
-              </div>
-              <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
-                <div className="bg-amber-500 h-full rounded-full" style={{ width: `${kissAlloc.gld_gold_pct}%` }} />
-              </div>
-            </div>
-
-            <div>
-              <div className="flex justify-between text-slate-300 mb-1">
-                <span className="font-semibold text-indigo-400">$FBTC (Bitcoin Digital Gold)</span>
-                <span>{kissAlloc.ibit_bitcoin_pct}% (Max: {summaryKissMode === "lite" ? "0%" : "10%"})</span>
-              </div>
-              <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
-                <div className="bg-indigo-500 h-full rounded-full" style={{ width: `${kissAlloc.ibit_bitcoin_pct}%` }} />
-              </div>
-            </div>
-
-            <div>
-              <div className="flex justify-between text-slate-300 mb-1">
-                <span className="font-semibold text-emerald-400">$USFR / $TBIL (Cash Reserve)</span>
-                <span>{kissAlloc.usfr_tbil_cash_pct}% (Tactical Buffer)</span>
-              </div>
-              <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
-                <div className="bg-emerald-500 h-full rounded-full" style={{ width: `${kissAlloc.usfr_tbil_cash_pct}%` }} />
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-2 text-xs font-mono text-slate-400 border-t border-slate-800/80">
-            Systematic rule: VAMS momentum scaling scales risk assets; unallocated capital parks in ultra-short Treasuries.
-          </div>
-        </div>
-
-        {/* Card B: 3Fourteen RAA Portfolio */}
-        <div className="p-6 rounded-2xl bg-[#0c121e] border border-slate-800 hover:border-indigo-500/30 transition shadow-xl space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
-            <div className="flex items-center gap-2">
-              <div className="p-2 rounded-lg bg-indigo-950/80 border border-indigo-800/40 text-indigo-400">
-                <Scale className="h-4 w-4" />
-              </div>
-              <div>
-                <h3 className="text-base font-mono font-bold text-slate-100">3FOURTEEN RAA MODEL</h3>
-                <p className="text-xs font-mono text-slate-400">Regime Adaptive Asset Allocation</p>
-              </div>
-            </div>
-            <span className="text-xs font-mono px-2 py-0.5 rounded bg-indigo-950 text-indigo-400 border border-indigo-800">
-              WARREN PIES
-            </span>
-          </div>
-
-          <div className="space-y-3 font-mono text-sm">
-            <div>
-              <div className="flex justify-between text-slate-300 mb-1">
-                <span className="font-semibold text-indigo-400">Equities Bucket</span>
-                <span>{execData?.card_b_3fourteen_raa?.equities_pct ?? 41.0}%</span>
-              </div>
-              <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
-                <div className="bg-indigo-500 h-full rounded-full" style={{ width: `${execData?.card_b_3fourteen_raa?.equities_pct ?? 41.0}%` }} />
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">Tilt: High FCTE Quality &bull; Top: {(execData?.card_b_3fourteen_raa?.top_holdings || ["SPY", "PDBC", "GLDM"]).slice(0, 4).join(", ")}</p>
-            </div>
-
-            <div>
-              <div className="flex justify-between text-slate-300 mb-1">
-                <span className="font-semibold text-blue-400">Fixed Income Bucket</span>
-                <span>{execData?.card_b_3fourteen_raa?.fixed_income_pct ?? 29.3}%</span>
-              </div>
-              <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
-                <div className="bg-blue-500 h-full rounded-full" style={{ width: `${execData?.card_b_3fourteen_raa?.fixed_income_pct ?? 29.3}%` }} />
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">Focus: Short-to-Intermediate durations ($SHY / $IEF / $SCHQ)</p>
-            </div>
-
-            <div>
-              <div className="flex justify-between text-slate-300 mb-1">
-                <span className="font-semibold text-amber-400">Alternatives &amp; Commodities</span>
-                <span>{execData?.card_b_3fourteen_raa?.alternatives_pct ?? 29.7}%</span>
-              </div>
-              <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
-                <div className="bg-amber-500 h-full rounded-full" style={{ width: `${execData?.card_b_3fourteen_raa?.alternatives_pct ?? 29.7}%` }} />
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">Focus: Bullion ($GLDM), Commodities ($PDBC), Crypto ($IBIT)</p>
-            </div>
-          </div>
-
-          <div className="pt-2 text-xs font-mono text-slate-400 border-t border-slate-800/80">
-            RAA dynamically weights factors based on 2Y/10Y Fair Value modeling and speculative capitulation triggers.
-          </div>
-        </div>
-
-        {/* Card C: Hedgeye KSPY Option Overlay */}
-        <div className="p-6 rounded-2xl bg-[#0c121e] border border-slate-800 hover:border-cyan-500/30 transition shadow-xl space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
-            <div className="flex items-center gap-2">
-              <div className="p-2 rounded-lg bg-emerald-950/80 border border-emerald-800/40 text-emerald-400">
-                <ShieldAlert className="h-4 w-4" />
-              </div>
-              <div>
-                <h3 className="text-base font-mono font-bold text-slate-100">KSPY OPTION OVERLAY</h3>
-                <p className="text-xs font-mono text-slate-400">Hedgeye Dynamic Collar Engine</p>
-              </div>
-            </div>
-            <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-bold">
-              ACTIVE
-            </span>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
-            <div className="text-xs font-mono text-slate-400 uppercase">Regime Designation:</div>
-            <div className="text-base font-bold font-mono text-cyan-400 tracking-wide">
-              {(execData?.card_c_kspy_option_overlay?.kspy_overlay_regime || kspyOverlay).replace(/_/g, " ")}
-            </div>
-            <p className="text-sm text-slate-300 font-mono leading-relaxed">
-              {execData?.card_c_kspy_option_overlay?.plain_english_verdict || kspyDesc}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 text-sm font-mono">
-            <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
-              <span className="text-slate-400 text-xs block">Put Wall</span>
-              <strong className="text-slate-100">
-                ${execData?.card_c_kspy_option_overlay?.put_wall_strike ? Number(execData.card_c_kspy_option_overlay.put_wall_strike).toFixed(1) : "540.0"}
-              </strong>
-            </div>
-            <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
-              <span className="text-slate-400 text-xs block">Gamma Flip</span>
-              <strong className="text-slate-100">
-                ${execData?.card_c_kspy_option_overlay?.gamma_flip_price ? Number(execData.card_c_kspy_option_overlay.gamma_flip_price).toFixed(1) : "581.0"}
-              </strong>
-            </div>
-            <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800">
-              <span className="text-slate-400 text-xs block">Call Wall</span>
-              <strong className="text-slate-100">
-                ${execData?.card_c_kspy_option_overlay?.call_wall_strike ? Number(execData.card_c_kspy_option_overlay.call_wall_strike).toFixed(1) : "595.0"}
-              </strong>
-            </div>
-          </div>
-
-          <div className="pt-2 text-xs font-mono text-slate-400 border-t border-slate-800/80">
-            Net GEX: <strong className="text-cyan-400">{execData?.card_c_kspy_option_overlay?.net_gex_bn ? `${execData.card_c_kspy_option_overlay.net_gex_bn > 0 ? "+" : ""}${execData.card_c_kspy_option_overlay.net_gex_bn}B` : "+4.2B"}</strong> &bull; Systematic overlay finances zero-cost tail protection when S&amp;P 500 pushes into top of risk range.
-          </div>
-        </div>
-      </div>
-
-      {/* 3. CORE NOWCASTING & MODEL INTELLIGENCE */}
-      <MacroNowcastCard />
-
-      {/* 3B. GRANULAR LABOR WATERFALL & SERVICE-WEIGHTED PMI */}
-      <LaborPmiScorecard />
-
-      {/* 4. LATEST VERIFIED INTELLIGENCE FEED */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
+      {/* BAND 2: OPTIONS & VOL GATE + NEXT 10-DAY BINARY CATALYSTS */}
+      <section className="rounded-2xl bg-[#0c121e] border border-slate-800 p-5 space-y-4 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-cyan-400" />
-            <h2 className="text-base font-mono font-bold text-slate-100">
-              LATEST VERIFIED INTELLIGENCE DELTAS
+            <Radar className="h-5 w-5 text-cyan-400" />
+            <h2 className="text-base font-mono font-bold text-white uppercase tracking-wide">
+              Band 2 · Options &amp; Vol Gate + Next 10-Day Binary Catalysts
             </h2>
           </div>
-          <Link
-            href="/synthesis"
-            className="text-sm font-mono text-cyan-400 hover:text-cyan-300 flex items-center gap-1 transition"
-          >
-            <span>Explore 4-Framework Synthesis Matrix</span>
+          <Link href="/options-lab" className="text-xs font-mono text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1">
+            <span>Open Options Lab</span>
             <ChevronRight className="h-3.5 w-3.5" />
           </Link>
         </div>
-        <IntelligenceFeed
-          deltas={deltas}
-          onTriggerHoldingsSync={handleHoldingsSync}
-          onTriggerCftcSync={handleCftcSync}
-          isSyncing={isSyncingHoldings}
-        />
-      </div>
 
-      {/* 5. 3FOURTEEN FCTE CORE 20 HOLDINGS */}
-      <div className="space-y-4 pt-2">
-        <FcteHoldingsTable />
-      </div>
+        <p className="text-xs text-slate-300 leading-relaxed">
+          {band2?.plain_english_summary ||
+            "Checks whether index and bond volatility are cheap, fair, or in crisis backwardation—and warns when FOMC, CPI, NFP, QRA, or OPEX catalysts fall within 10 trading days."}
+        </p>
 
-      {/* 6. ECONOMY HISTORICAL DATA RESYNC (BOTTOM CENTERED MAINTENANCE CONTROL) */}
-      <div className="pt-4 pb-2 flex flex-col items-center justify-center text-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5 font-mono text-xs">
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+              <div className="text-[10px] text-slate-400">
+                <MetricTip term="VRP Z">VRP Z (252D)</MetricTip>
+              </div>
+              <div className="text-base font-bold text-slate-100 mt-1">
+                {band2?.vrp_30d_z_252d !== null && band2?.vrp_30d_z_252d !== undefined
+                  ? `${fmtSigned(band2.vrp_30d_z_252d, "σ", 2)}`
+                  : "CACHE_EMPTY"}
+              </div>
+              <div className="text-[10px] text-slate-400">
+                Spread: {band2?.vrp_30d !== null && band2?.vrp_30d !== undefined ? fmtSigned(band2.vrp_30d, " pts", 2) : "N/A"}
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+              <div className="text-[10px] text-slate-400">
+                <MetricTip term="VIX9D/VIX">VIX9D/VIX</MetricTip>
+              </div>
+              <div className={`text-base font-bold mt-1 ${band2?.term_structure_state === "BACKWARDATION" ? "text-rose-300" : "text-emerald-300"}`}>
+                {band2?.vix9d_vix_ratio !== null && band2?.vix9d_vix_ratio !== undefined ? `${band2.vix9d_vix_ratio}x` : "N/A"}
+              </div>
+              <div className="text-[10px] text-slate-400">{band2?.term_structure_state || "N/A"}</div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+              <div className="text-[10px] text-slate-400">
+                <MetricTip term="^MOVE">^MOVE Bond Vol</MetricTip>
+              </div>
+              <div className="text-base font-bold text-slate-100 mt-1">
+                {band2?.move_index !== null && band2?.move_index !== undefined ? band2.move_index : "N/A"}
+              </div>
+              <div className="text-[10px] text-slate-400">
+                1Y Pctile: {band2?.move_pctile_1y !== null && band2?.move_pctile_1y !== undefined ? `${band2.move_pctile_1y}%` : "N/A"}
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+              <div className="text-[10px] text-slate-400">
+                <MetricTip term="SPOT-VOL CORR">20D Spot-Vol Corr</MetricTip>
+              </div>
+              <div className="text-base font-bold text-slate-100 mt-1">
+                {band2?.spot_vol_corr_20d !== null && band2?.spot_vol_corr_20d !== undefined ? band2.spot_vol_corr_20d : "N/A"}
+              </div>
+              <div className="text-[10px] text-slate-400 truncate" title={band2?.spot_vol_regime_flag}>
+                25Δ Skew: {band2?.rr_25d ?? "N/A"} ({band2?.rr_25d_status || "N/A"})
+              </div>
+            </div>
+          </div>
+
+          {/* Permitted Options Posture Callout */}
+          <div className={`lg:col-span-4 rounded-xl border p-4 space-y-2 ${toneStyles(band2?.payoff_recommendation?.tone).bg} ${toneStyles(band2?.payoff_recommendation?.tone).border}`}>
+            <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              Permitted IBKR Options Posture
+            </div>
+            <div className="text-sm font-mono font-extrabold text-white">
+              {String(band2?.permitted_options_posture || "DATA_UNAVAILABLE").replace(/_/g, " ")}
+            </div>
+            <div className="text-xs font-mono text-cyan-200 font-semibold">
+              {band2?.payoff_recommendation?.structure || "N/A"}
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {band2?.payoff_recommendation?.rationale || "Waiting on options surface telemetry."}
+            </p>
+          </div>
+
+          {/* Next 10-Trading-Day Binary Catalysts */}
+          <div className="lg:col-span-3 rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 inline-flex items-center gap-1">
+                <Calendar className="h-3.5 w-3.5 text-amber-400" />
+                <span>Next 10-Day Catalysts</span>
+              </span>
+              {band2?.event_vol_warning && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400 text-amber-200 text-[10px] font-mono font-bold">
+                  EVENT VOL &le;3D
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+              {(band2?.upcoming_catalysts || []).length === 0 ? (
+                <div className="text-xs font-mono text-slate-400">No major scheduled macro/OPEX catalysts within 10 trading days.</div>
+              ) : (
+                (band2.upcoming_catalysts || []).map((cat: any) => (
+                  <div
+                    key={`${cat.date}-${cat.category}`}
+                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono ${
+                      cat.trading_days_away <= 3
+                        ? "bg-amber-950/40 border-amber-500/50 text-amber-100"
+                        : "bg-slate-900/70 border-slate-800 text-slate-200"
+                    }`}
+                  >
+                    <div className="truncate">
+                      <span className="font-bold">{cat.event}</span>
+                      <span className="text-slate-400 ml-1.5">({cat.date})</span>
+                    </div>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 font-bold shrink-0">
+                      {cat.t_minus_label}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="text-[10px] font-mono text-slate-500">Source: Scheduled Calendar</div>
+          </div>
+        </div>
+      </section>
+
+      {/* BAND 3: 3-HORIZON UNCONSTRAINED IBKR ALLOCATION MATRIX */}
+      <section className="rounded-2xl bg-[#0c121e] border border-slate-800 p-5 space-y-4 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Layers className="h-5 w-5 text-emerald-400" />
+            <h2 className="text-base font-mono font-bold text-white uppercase tracking-wide">
+              Band 3 · 3-Horizon Unconstrained IBKR Allocation Matrix
+            </h2>
+          </div>
+          <span className="text-xs font-mono text-slate-400">
+            Includes <MetricTip term="CHANDELIER STOP">Chandelier Stop</MetricTip> &amp;{" "}
+            <MetricTip term="CAPITAL CYCLE 3.0">Capital Cycle 3.0</MetricTip>
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-300 leading-relaxed">
+          {band3?.plain_english_summary}
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {(band3?.horizons || []).map((hz: any) => {
+            const st = toneStyles(hz.tone);
+            return (
+              <div key={hz.horizon_id} className="rounded-xl bg-slate-950/75 border border-slate-800 p-4 flex flex-col justify-between space-y-3">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-mono font-bold text-white">{hz.horizon_label}</div>
+                      <div className="text-[11px] font-mono text-slate-400">{hz.window}</div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${st.pill}`}>
+                      {hz.posture_badge}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-slate-300 leading-relaxed">{hz.active_posture}</p>
+
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {(hz.ibkr_instruments || []).map((inst: string) => (
+                      <span key={inst} className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-mono text-cyan-200">
+                        {inst}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-slate-800 text-[11px] font-mono">
+                  <div>
+                    <span className="text-slate-400">Structure: </span>
+                    <span className="text-slate-200">{hz.preferred_structure}</span>
+                  </div>
+                  <div className="text-rose-300/90">
+                    <span className="text-slate-400">Kill-Switch: </span>
+                    <span>{hz.kill_switch}</span>
+                  </div>
+                  <Link href={hz.deep_link || "/trade-ideas-2"} className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300 font-bold">
+                    <span>Inspect Horizon Engine</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* BAND 4: 6-12M CROSS-ASSET CAPITAL FLOW RADAR & "WHO IS LYING?" STRIP */}
+      <section className="rounded-2xl bg-[#0c121e] border border-slate-800 p-5 space-y-4 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="h-5 w-5 text-cyan-400" />
+            <h2 className="text-base font-mono font-bold text-white uppercase tracking-wide">
+              Band 4 · 6–12M Cross-Asset Capital Flow Radar &amp; &ldquo;Who Is Lying?&rdquo; Strip
+            </h2>
+          </div>
+          <Link href="/cross-asset-alpha" className="text-xs font-mono text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1">
+            <span>Open Cross-Asset Gap Radar</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+
+        <p className="text-xs text-slate-300 leading-relaxed">{band4?.plain_english_summary}</p>
+
+        {/* Macro Waterfall Preference Bar */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+            <span className="text-slate-300 font-bold uppercase">
+              Macro Waterfall (Credit Impulse × DFII10 60D Δ{" "}
+              {band4?.macro_waterfall?.dfii10_chg_60d_bps !== null && band4?.macro_waterfall?.dfii10_chg_60d_bps !== undefined
+                ? fmtSigned(band4.macro_waterfall.dfii10_chg_60d_bps, " bps", 0)
+                : "N/A"}
+              )
+            </span>
+            <span className="text-slate-400">Real 10Y TIPS: {band4?.macro_waterfall?.real_10y_yield_pct ?? "N/A"}%</span>
+          </div>
+
+          {band4?.macro_waterfall?.status === "DATA_UNAVAILABLE" ? (
+            <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/40 text-xs font-mono text-amber-200">
+              DATA_UNAVAILABLE: Missing Credit Impulse and DFII10 real yield series.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              {(band4?.macro_waterfall?.ranked_assets || []).map((item: any) => {
+                const st = toneStyles(
+                  item.preference === "OVERWEIGHT" ? "EMERALD" : item.preference === "UNDERWEIGHT" ? "ROSE" : "CYAN"
+                );
+                return (
+                  <div key={item.asset_class} className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5 font-mono">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-bold text-white">#{item.rank} {item.asset_class}</span>
+                      <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${st.pill}`}>
+                        {item.preference}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-cyan-300">{item.proxy_etfs}</div>
+                    <p className="text-[11px] font-sans text-slate-400 leading-snug">{item.rationale}</p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-1">
+          {/* "Who Is Lying?" PCA Strip + Fair-Value Gaps */}
+          <div className="lg:col-span-7 rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-mono font-bold text-amber-300">
+                &ldquo;Who Is Lying?&rdquo; <MetricTip term="PCA GAP">PCA Gap</MetricTip> Diagnostics
+              </div>
+              {band4?.who_is_lying?.lying_asset_class && (
+                <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/50 text-amber-200 text-[11px] font-mono font-bold">
+                  Outlier: {band4.who_is_lying.lying_asset_class} ({band4.who_is_lying.max_deviation_sigma ?? "--"}σ)
+                </span>
+              )}
+            </div>
+
+            {band4?.who_is_lying?.diagnosis_headline && (
+              <p className="text-xs text-slate-300">{band4.who_is_lying.diagnosis_headline}</p>
+            )}
+
+            {(band4?.top_fair_value_gaps || []).length === 0 ? (
+              <div className="text-xs font-mono text-slate-400">
+                {band4?.who_is_lying?.status === "CACHE_EMPTY"
+                  ? "CACHE_EMPTY: Cross-Asset Alpha cache not built yet."
+                  : "No assets currently deviate >= 1.5σ from cross-asset PCA fair value."}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-xs">
+                {(band4.top_fair_value_gaps || []).slice(0, 6).map((g: any) => {
+                  const isLong = g.gap_z_score < 0;
+                  return (
+                    <div key={g.ticker} className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-white">${g.ticker}</div>
+                        <div className="text-[10px] text-slate-400">
+                          Spot ${g.actual_price} vs FV ${g.fair_value_price} (R² {g.r_squared})
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className={`font-bold ${isLong ? "text-emerald-300" : "text-rose-300"}`}>
+                          {fmtSigned(g.gap_z_score, "σ", 2)}
+                        </div>
+                        <div className="text-[10px] text-slate-400">{fmtSigned(g.gap_pct, "%", 1)}</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* CTA Trend x Carry Flows */}
+          <div className="lg:col-span-5 rounded-xl bg-slate-950/70 border border-slate-800 p-4 space-y-3">
+            <div className="text-xs font-mono font-bold text-cyan-300">
+              Top Systematic <MetricTip term="CTA CARRY">CTA Trend × Carry</MetricTip> Flows (|Trend| &ge; 0.35)
+            </div>
+            {(band4?.cta_flows || []).length === 0 ? (
+              <div className="text-xs font-mono text-slate-400">
+                {band4?.cta_status === "CACHE_EMPTY"
+                  ? "CACHE_EMPTY: CTA Trend+Carry cache not populated yet."
+                  : "No CTA futures trends exceed 0.35 threshold."}
+              </div>
+            ) : (
+              <div className="space-y-2 font-mono text-xs">
+                {(band4.cta_flows || []).map((f: any) => (
+                  <div key={f.symbol} className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">
+                        ${f.symbol} <span className="text-slate-400 font-normal">({f.etf_proxy})</span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {f.name} · {String(f.cta_signal || "").replace(/_/g, " ")}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className={`font-bold ${f.is_short ? "text-rose-300" : "text-emerald-300"}`}>
+                        Trend {fmtSigned(f.trend_score, "", 2)}
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        Carry:{" "}
+                        {f.carry_ann_pct !== null && f.carry_ann_pct !== undefined
+                          ? fmtSigned(f.carry_ann_pct, "% ann", 2)
+                          : f.carry_status || "UNAVAILABLE"}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* BAND 5: GLOBAL COUNTRIES 12-MONTH ALLOCATION (TOP 5 LONGS / BOTTOM 5 SHORTS ONLY) */}
+      <section className="rounded-2xl bg-[#0c121e] border border-slate-800 p-5 space-y-4 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Globe className="h-5 w-5 text-emerald-400" />
+            <h2 className="text-base font-mono font-bold text-white uppercase tracking-wide">
+              Band 5 · Global Countries 12-Month Allocation (Top 5 Longs &amp; Bottom 5 Shorts)
+            </h2>
+          </div>
+          <Link href="/global-grid" className="text-xs font-mono text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1">
+            <span>Full Global GRID ({band5?.universe_scored_count ?? 0} scored)</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+
+        <p className="text-xs text-slate-300 leading-relaxed">
+          {band5?.plain_english_summary}
+        </p>
+
+        {band5?.status === "CACHE_EMPTY" ? (
+          <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-500/40 text-xs font-mono text-amber-200">
+            CACHE_EMPTY: {band5.message}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Top 5 Longs */}
+            <div className="rounded-xl bg-emerald-950/15 border border-emerald-500/35 p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-mono">
+                <span className="font-bold text-emerald-300 inline-flex items-center gap-1.5">
+                  <ArrowUpRight className="h-4 w-4" />
+                  <span>TOP 5 COUNTRY LONGS</span>
+                </span>
+                <span className="text-slate-400">vs {band5?.benchmark_used || "VT"}</span>
+              </div>
+              <div className="space-y-2 font-mono text-xs">
+                {(band5?.top_5_longs || []).map((row: any) => (
+                  <div key={row.ticker} className="p-2.5 rounded-lg bg-slate-950/75 border border-slate-800 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-white">
+                        #{row.rank} ${row.ticker} <span className="text-slate-400 font-normal">· {row.country}</span>
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        6M vs VT: <span className="text-emerald-300">{fmtSigned(row.excess_6m_pct, "%", 1)}</span> · 12M:{" "}
+                        <span className="text-emerald-300">{fmtSigned(row.excess_12m_pct, "%", 1)}</span> · RSI {row.rsi_14 ?? "--"}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-bold">
+                        {row.composite_score}/100
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">{row.oecd_phase || row.quad || "LIVE"}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Bottom 5 Shorts with IBKR Borrow Fee Check */}
+            <div className="rounded-xl bg-rose-950/15 border border-rose-500/35 p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-mono">
+                <span className="font-bold text-rose-300 inline-flex items-center gap-1.5">
+                  <ArrowDownRight className="h-4 w-4" />
+                  <span>BOTTOM 5 COUNTRY SHORTS</span>
+                </span>
+                <span className="text-slate-400">
+                  <MetricTip term="IBKR BORROW">IBKR Borrow Gate</MetricTip> (&ge;10% Block)
+                </span>
+              </div>
+              <div className="space-y-2 font-mono text-xs">
+                {(band5?.bottom_5_shorts || []).map((row: any) => (
+                  <div key={row.ticker} className="p-2.5 rounded-lg bg-slate-950/75 border border-slate-800 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5 font-bold text-white">
+                        <span>
+                          #{row.rank} ${row.ticker} <span className="text-slate-400 font-normal">· {row.country}</span>
+                        </span>
+                        {row.short_blocked_high_borrow && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-600/30 border border-rose-400 text-rose-200 text-[9px] font-bold">
+                            HIGH BORROW BLOCK
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        12M vs VT: <span className="text-rose-300">{fmtSigned(row.excess_12m_pct, "%", 1)}</span> · Borrow:{" "}
+                        <span className={row.short_blocked_high_borrow ? "text-rose-300 font-bold" : "text-slate-200"}>
+                          {row.fee_rate_pct !== null && row.fee_rate_pct !== undefined ? `${row.fee_rate_pct}%` : "N/A"}
+                        </span>{" "}
+                        · Avail: {row.available_shares !== null && row.available_shares !== undefined ? row.available_shares.toLocaleString() : "N/A"}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/40 text-rose-300 font-bold">
+                        {row.composite_score}/100
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">{row.borrow_status}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* BAND 6: TOP 5 ASYMMETRIC OPPORTUNITIES + ACTIONABLE VERDICT & NEXT TRADE ADVISOR */}
+      <section className="rounded-2xl bg-[#0c121e] border border-slate-800 p-5 space-y-4 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Target className="h-5 w-5 text-cyan-400" />
+            <h2 className="text-base font-mono font-bold text-white uppercase tracking-wide">
+              Band 6 · Top 5 Asymmetric Opportunities Right Now &amp; Next Trade Advisor
+            </h2>
+          </div>
+          <Link href="/trade-ideas-2" className="text-xs font-mono text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1">
+            <span>Open Full Trade Ideas 2.0</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+
+        <p className="text-xs text-slate-300 leading-relaxed">{band6?.plain_english_summary}</p>
+
+        {band6?.status === "CACHE_EMPTY" ? (
+          <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-500/40 text-xs font-mono text-amber-200">
+            CACHE_EMPTY: {band6.actionable_verdict}
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-slate-800">
+            <table className="w-full text-left font-mono text-xs">
+              <thead className="bg-slate-950/90 text-slate-400 text-[10px] uppercase border-b border-slate-800">
+                <tr>
+                  <th className="px-3 py-2.5">Rank / Ticker</th>
+                  <th className="px-3 py-2.5">Engine Sleeve</th>
+                  <th className="px-3 py-2.5">Direction</th>
+                  <th className="px-3 py-2.5">Conviction</th>
+                  <th className="px-3 py-2.5">IBKR Execution Structure</th>
+                  <th className="px-3 py-2.5">
+                    <MetricTip term="IBKR BORROW">IBKR Borrow</MetricTip>
+                  </th>
+                  <th className="px-3 py-2.5 text-right">Inspect</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/80 bg-slate-950/40">
+                {(band6?.opportunities || []).map((op: any) => (
+                  <tr key={`${op.ticker}-${op.engine_source}`} className="hover:bg-slate-900/50 transition">
+                    <td className="px-3 py-2.5">
+                      <div className="font-bold text-white">#{op.rank} ${op.ticker}</div>
+                      <div className="text-[10px] text-slate-400 truncate max-w-[180px]">{op.name}</div>
+                    </td>
+                    <td className="px-3 py-2.5 text-cyan-300">{op.engine_source}</td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`px-2 py-0.5 rounded border text-[10px] font-bold ${
+                          op.direction === "SHORT"
+                            ? "bg-rose-500/15 border-rose-500/50 text-rose-300"
+                            : "bg-emerald-500/15 border-emerald-500/50 text-emerald-300"
+                        }`}
+                      >
+                        {op.direction}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 font-bold text-white">{op.conviction_score}/100</td>
+                    <td className="px-3 py-2.5 text-slate-200 max-w-[260px]">{op.ibkr_structure}</td>
+                    <td className="px-3 py-2.5 text-slate-300">
+                      {op.ibkr_borrow_fee_pct !== null && op.ibkr_borrow_fee_pct !== undefined
+                        ? `${op.ibkr_borrow_fee_pct}%`
+                        : "N/A"}
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <Link
+                        href={op.deep_link || "/trade-ideas-2"}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900 border border-slate-700 hover:border-cyan-400 text-cyan-300 text-[10px] font-bold"
+                      >
+                        <span>Open</span>
+                        <ChevronRight className="h-3 w-3" />
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Actionable Verdict + Where & What to Look Next */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
+          <div className="rounded-xl bg-slate-950/80 border border-cyan-500/35 p-4 space-y-2">
+            <div className="flex items-center gap-2 text-xs font-mono font-bold text-cyan-300 uppercase">
+              <ShieldCheck className="h-4 w-4" />
+              <span>Actionable Verdict (Posture &amp; Range of Outcomes)</span>
+            </div>
+            <p className="text-xs text-slate-200 leading-relaxed">{band6?.actionable_verdict}</p>
+          </div>
+
+          <div className="rounded-xl bg-slate-950/80 border border-emerald-500/35 p-4 space-y-2">
+            <div className="flex items-center gap-2 text-xs font-mono font-bold text-emerald-300 uppercase">
+              <Sparkles className="h-4 w-4" />
+              <span>Where &amp; What to Look Next (Next Trade Advisor)</span>
+            </div>
+            <ul className="space-y-1.5 text-xs text-slate-200 leading-relaxed list-disc pl-4">
+              {(band6?.next_trade_advisor || []).map((line: string, i: number) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      {/* ECONOMY HISTORICAL DATA RESYNC (BOTTOM CENTERED MAINTENANCE CONTROL) */}
+      <div className="pt-2 pb-2 flex flex-col items-center justify-center text-center">
         <div className="w-full max-w-2xl p-6 rounded-2xl bg-[#0c121e] border border-amber-500/30 shadow-xl flex flex-col items-center text-center space-y-4">
           <div className="flex items-center justify-center gap-2 text-amber-300 font-mono text-xs uppercase tracking-wider font-bold">
             <Database className="h-4 w-4 text-amber-400" />
@@ -1028,9 +995,7 @@ export default function UnifiedNowcastDashboard() {
               {economyResyncState.status === "RUNNING" ? (
                 <>
                   <RefreshCw className="h-4 w-4 animate-spin text-amber-300" />
-                  <span>
-                    Resyncing Economy History ({economyResyncState.progress_pct ?? 0}%)...
-                  </span>
+                  <span>Resyncing Economy History ({economyResyncState.progress_pct ?? 0}%)...</span>
                 </>
               ) : (
                 <>
@@ -1084,9 +1049,7 @@ export default function UnifiedNowcastDashboard() {
           {economyResyncState.status === "COMPLETED" && (
             <div className="inline-flex items-center justify-center gap-2 text-xs font-mono text-emerald-300 bg-emerald-950/40 border border-emerald-700/50 rounded-lg px-3.5 py-2">
               <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-              <span>
-                {economyResyncState.message || "Economy historical data resync completed (Options Replay excluded)."}
-              </span>
+              <span>{economyResyncState.message || "Economy historical data resync completed (Options Replay excluded)."}</span>
             </div>
           )}
 

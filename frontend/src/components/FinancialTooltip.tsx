@@ -1375,6 +1375,38 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "Dollar Volume ($M) ÷ 20-Day Average Daily Dollar Volume (ADV)",
     explanation: "Identifies Weak (<80% ADV, dealers pin price), Usual (80-125% ADV), or Strong (>125% ADV, institutional cash flow overrides GEX walls) liquidity regimes.",
   },
+  "WRESBAL/GDP": {
+    formula: "Fed Bank Reserve Balances (WRESBAL) ÷ Nominal US GDP (%)",
+    explanation: "Lowest Comfortable Level of Reserves (LCLoR) threshold at ~9.5% of GDP. Falling below 9.5% indicates scarce commercial bank liquidity buffers and higher funding fragility.",
+  },
+  "HY OAS": {
+    formula: "ICE BofA US High Yield Option-Adjusted Credit Spread (bps & 20D Δ)",
+    explanation: "Measures high-yield corporate borrowing stress vs. Treasuries. Rapid 20-day widening (>= +75 bps) signals acute risk-off credit deterioration.",
+  },
+  "VRP Z": {
+    formula: "(ATM 30D Implied Vol − 20D Zero-Mean Realized Vol) Standardized vs. 252D History",
+    explanation: "Shows whether SPY options are statistically overpriced (> +1.5σ -> harvest defined-risk credit spreads) or cheap (< -1.0σ -> buy convexity/debit spreads).",
+  },
+  "VIX9D/VIX": {
+    formula: "9-Day CBOE VIX ÷ 30-Day CBOE VIX",
+    explanation: "Short-term fear term-structure slope. < 1.00x contango signals orderly markets; > 1.05x backwardation triggers Circuit Breaker short-vol halts.",
+  },
+  "^MOVE": {
+    formula: "ICE BofA MOVE Index (1-Month US Treasury Implied Volatility)",
+    explanation: "Treasury bond-vol co-signer. Calm ^MOVE validates equity rallies; ^MOVE spiking above its upper 1Y percentile warns rates volatility will spill into equities.",
+  },
+  "PCA GAP": {
+    formula: "Standardized Z-Score Residual vs. Cross-Asset Factor Fair Value (|Z| ≥ 1.5σ Actionable)",
+    explanation: "Identifies which asset class is 'lying' relative to Equities, Bonds, Credit, Commodities, and FX in PCA macro space so you can trade catch-up convergence.",
+  },
+  "CTA CARRY": {
+    formula: "Annualized Futures Roll Yield (F1/F2), FX Short-Rate Differential, or Curve Roll-Down (%)",
+    explanation: "Combines multi-horizon Vol-Normalized Trend with structural futures/FX carry; positive trend + positive carry offers the strongest institutional risk-adjusted tailwind.",
+  },
+  "IBKR BORROW": {
+    formula: "Interactive Brokers USA Shortable Stock Annualized Fee Rate % & Available Shares",
+    explanation: "Short-sale feasibility filter from IBKR FTP data. Fee >= 10% blocks naive country shorts to avoid crowded short-squeeze borrow drag; >= 15% blocks single-stock shorts.",
+  },
 };
 
 export interface MetricTipProps {
