@@ -417,10 +417,77 @@ export default function CommandCenterHomepage() {
                   <strong className="text-white">{barbell?.max_risk_per_trade_pct ?? 1.0}% NAV</strong>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px]">RORO Days</span>
+                  <span className="text-slate-400 block text-[10px]">
+                    <MetricTip term="RORO">RORO Days</MetricTip>
+                  </span>
                   <strong className="text-white">{barbell?.roro_days_in_state ?? "N/A"}d</strong>
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* SYNTHETIC LEADING INDICATORS PULSE STRIP (6 DB-Synthesized Leading Indicators) */}
+        {Array.isArray(band1?.leading_pulse?.indicators) && band1.leading_pulse.indicators.length > 0 && (
+          <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-indigo-300 uppercase">
+                  <MetricTip term="LEADING COMPOSITE">Synthetic Leading Indicators Pulse</MetricTip>
+                </span>
+                <span className="px-2 py-0.5 rounded bg-indigo-950/70 border border-indigo-500/50 text-indigo-200 font-bold">
+                  Composite: {band1.leading_pulse.master_leading_composite ?? "N/A"}/100 ({band1.leading_pulse.master_state || "N/A"})
+                </span>
+                <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                  Fwd Tilt: <strong className="text-cyan-300">{band1.leading_pulse.dominant_forward_quad || "N/A"}</strong>
+                </span>
+                {band1.leading_pulse.spy_divergence_warning && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400 text-amber-200 font-bold inline-flex items-center gap-1">
+                    <AlertTriangle className="h-3 w-3" /> SPY INTERNAL DIVERGENCE (&gt;1.25σ)
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-slate-400">2–4Q Macro Lead → 5–20D Vol Fragility</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 font-mono text-xs">
+              {band1.leading_pulse.indicators.map((ind: any) => {
+                const isStressMetric = ind.id === "VOL_TAIL_LEAD" || ind.id === "COT_UNWIND_LEAD";
+                const toneKey =
+                  ind.state === "STRESS"
+                    ? "ROSE"
+                    : ind.state === "WARNING"
+                      ? "AMBER"
+                      : ind.state === "EXPANSION" || ind.state === "CALM"
+                        ? "EMERALD"
+                        : "CYAN";
+                const st = toneStyles(toneKey);
+                return (
+                  <div
+                    key={ind.id}
+                    className={`p-2.5 rounded-xl border space-y-1 ${st.bg} ${st.border}`}
+                    title={`${ind.plain_english_summary} | ${ind.what_change_means}`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-bold text-slate-200 truncate">
+                        <MetricTip term={ind.id}>{ind.id.replace("_SCORE", "").replace("_", " ")}</MetricTip>
+                      </span>
+                      <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${st.pill}`}>
+                        {ind.state}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between">
+                      <span className={`text-sm font-extrabold ${st.text}`}>
+                        {ind.score_0_100 !== null && ind.score_0_100 !== undefined ? `${ind.score_0_100}/100` : "N/A"}
+                      </span>
+                      <span className="text-[10px] text-slate-400">{ind.lead_horizon}</span>
+                    </div>
+                    <p className="text-[10px] font-sans text-slate-300 leading-snug line-clamp-2">
+                      {isStressMetric ? ind.what_change_means : ind.plain_english_summary}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -492,15 +559,22 @@ export default function CommandCenterHomepage() {
                 {band2?.spot_vol_corr_20d !== null && band2?.spot_vol_corr_20d !== undefined ? band2.spot_vol_corr_20d : "N/A"}
               </div>
               <div className="text-[10px] text-slate-400 truncate" title={band2?.spot_vol_regime_flag}>
-                25Δ Skew: {band2?.rr_25d ?? "N/A"} ({band2?.rr_25d_status || "N/A"})
+                <MetricTip term="25D SKEW">25Δ Skew</MetricTip>: {band2?.rr_25d ?? "N/A"} ({band2?.rr_25d_status || "N/A"})
               </div>
             </div>
           </div>
 
           {/* Permitted Options Posture Callout */}
           <div className={`lg:col-span-4 rounded-xl border p-4 space-y-2 ${toneStyles(band2?.payoff_recommendation?.tone).bg} ${toneStyles(band2?.payoff_recommendation?.tone).border}`}>
-            <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
-              Permitted IBKR Options Posture
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                Permitted IBKR Options Posture
+              </div>
+              {band2?.vol_tail_lead?.score_0_100 !== null && band2?.vol_tail_lead?.score_0_100 !== undefined && (
+                <span className="px-1.5 py-0.5 rounded bg-slate-950/80 border border-slate-700 text-[10px] font-mono text-amber-200">
+                  <MetricTip term="VOL_TAIL_LEAD">Tail Lead</MetricTip>: {band2.vol_tail_lead.score_0_100} ({band2.vol_tail_lead.state})
+                </span>
+              )}
             </div>
             <div className="text-sm font-mono font-extrabold text-white">
               {String(band2?.permitted_options_posture || "DATA_UNAVAILABLE").replace(/_/g, " ")}
@@ -643,7 +717,7 @@ export default function CommandCenterHomepage() {
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
             <span className="text-slate-300 font-bold uppercase">
-              Macro Waterfall (Credit Impulse × DFII10 60D Δ{" "}
+              Macro Waterfall (Credit Impulse × <MetricTip term="DFII10">DFII10</MetricTip> 60D Δ{" "}
               {band4?.macro_waterfall?.dfii10_chg_60d_bps !== null && band4?.macro_waterfall?.dfii10_chg_60d_bps !== undefined
                 ? fmtSigned(band4.macro_waterfall.dfii10_chg_60d_bps, " bps", 0)
                 : "N/A"}
@@ -712,7 +786,7 @@ export default function CommandCenterHomepage() {
                       <div>
                         <div className="font-bold text-white">${g.ticker}</div>
                         <div className="text-[10px] text-slate-400">
-                          Spot ${g.actual_price} vs FV ${g.fair_value_price} (R² {g.r_squared})
+                          Spot ${g.actual_price} vs FV ${g.fair_value_price} (<MetricTip term="R-SQUARED">R²</MetricTip> {g.r_squared})
                         </div>
                       </div>
                       <div className="text-right">
@@ -813,7 +887,7 @@ export default function CommandCenterHomepage() {
                       </div>
                       <div className="text-[10px] text-slate-400">
                         6M vs VT: <span className="text-emerald-300">{fmtSigned(row.excess_6m_pct, "%", 1)}</span> · 12M:{" "}
-                        <span className="text-emerald-300">{fmtSigned(row.excess_12m_pct, "%", 1)}</span> · RSI {row.rsi_14 ?? "--"}
+                        <span className="text-emerald-300">{fmtSigned(row.excess_12m_pct, "%", 1)}</span> · <MetricTip term="RSI">RSI</MetricTip> {row.rsi_14 ?? "--"}
                       </div>
                     </div>
                     <div className="text-right shrink-0">

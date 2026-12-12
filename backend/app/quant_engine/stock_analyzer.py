@@ -2919,66 +2919,75 @@ class SingleStockXRayEngine:
         Constructs Section 6 Options Volatility Surface with plain-English definitions,
         impact of changes, and volatility-calibrated amplitude thresholds.
         """
-        is_megacap = mcap_bn >= 200.0 or clean_ticker in ["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA"]
-        put_wall = round(spot_price * 0.90, 2)
-        call_wall = round(spot_price * 1.12, 2)
-        flip_price = round(spot_price * 0.96, 2)
+        snap = options_snapshot or {}
+        contracts_sampled = int(snap.get("contracts_sampled") or 0)
+        mean_iv_raw = snap.get("mean_implied_volatility")
+        mean_iv_pct = round(float(mean_iv_raw) * 100.0, 2) if mean_iv_raw is not None else None
+        total_oi = int(snap.get("total_open_interest") or 0)
+        has_live_chain = contracts_sampled > 0 and (mean_iv_pct is not None or total_oi > 0)
 
-        gex_val = "+$1.2B / 1%" if is_megacap else "+$48M / 1%"
+        if mean_iv_pct is not None and spot_price > 0:
+            move_15d = spot_price * (mean_iv_pct / 100.0) * float(np.sqrt(15.0 / 252.0)) * 1.2816
+            prob_low = round(max(0.01, spot_price - move_15d), 2)
+            prob_high = round(spot_price + move_15d, 2)
+            range_str = f"${prob_low:.2f} – ${prob_high:.2f}"
+            range_sub = f"~80% envelope from live Massive mean IV ({mean_iv_pct:.1f}%)"
+        else:
+            prob_low = None
+            prob_high = None
+            range_str = "Refer to VAMS 15D Range"
+            range_sub = "Calibrated from realized 21D ATR/EWMA volatility in Section 2"
+
         cards = [
             {
                 "id": "dealer_gex",
                 "title": "Net Dealer Gamma Exposure (GEX) & Flip Price",
-                "value": f"LONG GAMMA ({gex_val})",
-                "subvalue": f"Flip Price: ${flip_price:.2f} (Corridor: ${put_wall:.2f} – ${call_wall:.2f})",
-                "tone": "emerald",
-                "plain_english": "Shows whether options dealers are forced to stabilize prices (Long Gamma) or accelerate momentum (Short Gamma).",
-                "impact_of_changes": "Moving from Long Gamma to Short Gamma causes intraday price swings to widen significantly.",
-                "meaningful_amplitude": (
-                    "Large-Cap Tech (NVDA/AAPL): A shift of ±$1.0B to $1.5B in GEX or crossing within 1.0% of the Flip Price."
-                    if is_megacap else
-                    "Mid-Cap / High-Beta (ENPH/RUN): A shift of ±$40M to $80M or crossing within 2.5% of the Flip Price."
-                ),
+                "value": "UNAVAILABLE (No Strike-Level Chain)" if not has_live_chain else f"OI Sampled: {total_oi:,} ({contracts_sampled} contracts)",
+                "subvalue": "Single-stock strike-by-strike GEX/Flip requires full options OI chain (see /options-lab for SPY index GEX).",
+                "tone": "amber",
+                "plain_english": "Dealer gamma exposure measures how market makers hedge share inventory across strike prices.",
+                "impact_of_changes": "Single-stock chain GEX is never synthetic-mocked here; index GEX lives in /options-lab.",
+                "meaningful_amplitude": "Use VAMS Probable Range & /options-lab SPY Clock A regime as the observable volatility anchor.",
             },
             {
                 "id": "skew_25d",
                 "title": "25-Delta Put/Call Volatility Skew",
-                "value": "+4.8% Put Skew (Downside Protection Premium)",
-                "subvalue": "Puts trade at structural premium to calls across 30–60 DTE",
-                "tone": "amber",
+                "value": f"Mean IV: {mean_iv_pct:.1f}%" if mean_iv_pct is not None else "DATA_UNAVAILABLE",
+                "subvalue": "Single-stock 25D Put/Call skew requires strike-delta surface; showing Massive aggregate IV when live." if mean_iv_pct is not None else "Requires MASSIVE_API_KEY live options chain for 25-delta IV skew.",
+                "tone": "amber" if mean_iv_pct is None else "cyan",
                 "plain_english": "Compares the price of downside crash insurance (puts) against upside speculation (calls).",
-                "impact_of_changes": "Rising skew indicates institutions are bidding up protection; falling skew shows call FOMO.",
-                "meaningful_amplitude": "A change of > 1.5 to 2.0 volatility points over a rolling 5-day period signifies aggressive institutional repositioning.",
+                "impact_of_changes": "Rising skew indicates institutions are bidding up downside protection vs upside calls.",
+                "meaningful_amplitude": "A shift of > 1.5 to 2.0 vol points over 5 days indicates institutional repositioning.",
             },
             {
                 "id": "volume_0dte",
-                "title": "0DTE & Short-Dated Volume Heat",
-                "value": "34.2% of Total Options Volume",
-                "subvalue": "High short-dated flow concentrates dealer hedging around strikes",
+                "title": "0DTE & Contract Activity Snapshot",
+                "value": f"{contracts_sampled} Contracts Sampled" if has_live_chain else "DATA_UNAVAILABLE",
+                "subvalue": f"Source: {snap.get('source', 'Public OHLCV')}",
                 "tone": "cyan",
-                "plain_english": "The percentage of daily options volume concentrated in same-day expiring contracts.",
-                "impact_of_changes": "High 0DTE concentration causes stock prices to get 'pinned' to major strike levels near market close.",
-                "meaningful_amplitude": "Ratios exceeding 40% on non-earnings days represent high dealer hedging dominance.",
+                "plain_english": "Tracks live sampled options contracts and open interest where a live chain feed is connected.",
+                "impact_of_changes": "Most single equities lack daily 0DTE expirations; weekly/monthly chains dominate.",
+                "meaningful_amplitude": "Check /options-lab Module 1 for observable SPY/index OPEX microstructure.",
             },
             {
                 "id": "probable_range",
                 "title": "15-Day Probable Range Channel",
-                "value": f"${(spot_price * 0.92):.2f} – ${(spot_price * 1.09):.2f}",
-                "subvalue": "80% confidence envelope based on 30-day implied volatility",
+                "value": range_str,
+                "subvalue": range_sub,
                 "tone": "cyan",
-                "plain_english": "Statistical price boundaries derived from the stock's 30-day implied volatility (~80% probability envelope).",
-                "impact_of_changes": "Touching the lower bound indicates an oversold tactical pivot; crossing the upper bound flags exhaustion.",
-                "meaningful_amplitude": "Expanding range width by > 20% in a week indicates market makers are pricing in an imminent volatility event.",
+                "plain_english": "Statistical ~80% confidence corridor derived from realized/implied volatility.",
+                "impact_of_changes": "Touching the lower bound marks a statistical stretch; expanding width signals event pricing.",
+                "meaningful_amplitude": "Range expansion > 20% week-over-week signals regime vol repricing.",
             },
             {
                 "id": "call_put_walls",
                 "title": "Call Wall & Put Wall Open Interest",
-                "value": f"Put Wall: ${put_wall:.2f} | Call Wall: ${call_wall:.2f}",
-                "subvalue": "Major open interest inventory barriers governing market maker hedging",
-                "tone": "emerald",
-                "plain_english": "Major strike levels where market makers hold the largest inventory. The Call Wall acts as resistance; the Put Wall acts as support.",
-                "impact_of_changes": "If the stock breaks through the Put Wall, dealers must aggressively short underlying shares, accelerating selloffs.",
-                "meaningful_amplitude": "An open interest migration of > 8,000 to 15,000 contracts to a new strike price.",
+                "value": "Requires Strike OI Chain" if not has_live_chain else f"Aggregate OI: {total_oi:,}",
+                "subvalue": "Single-stock Put/Call Wall strike levels are withheld unless computed from live strike open interest.",
+                "tone": "amber",
+                "plain_english": "Major strike levels where market makers hold peak open interest (resistance at Call Wall, support at Put Wall).",
+                "impact_of_changes": "Without strike-level OI, use VWAP, VAMS Tail Risk Stop, and /options-lab SPY walls.",
+                "meaningful_amplitude": "Never assume arbitrary % offsets around spot as dealer walls.",
             },
             {
                 "id": "multi_horizon_playbook",
@@ -2986,24 +2995,31 @@ class SingleStockXRayEngine:
                 "value": f"{active_market_regime} ({active_economic_quad}) Regime Calibrated",
                 "subvalue": "Trade (<3W) • Trend (3–6M) • Tail (3+Y) execution matrix",
                 "tone": "amber",
-                "plain_english": "Rules-based horizon execution: Trade (<3W) via 15D Probable Range & 14D RSI; Trend (3–6M) via 21D/63D EMA (VAMS), forward EPS revisions & Quad alignment; Tail (3+Y) via audited SEC EDGAR Sloan accruals and true cash flow conversion.",
-                "impact_of_changes": "In Quad 3 (Stagflation) or Quad 4 (Deflation), scale all Trade and Trend position sizing down by 50%.",
-                "meaningful_amplitude": "Active Quad transition or VAMS regime flip triggers immediate systematic rebalancing.",
+                "plain_english": "Rules-based horizon execution anchored to VAMS, SEC 10-K/10-Q solvency, and the Global Macro Regime.",
+                "impact_of_changes": "In Quad 3/Quad 4 or Circuit Breaker RED, enforce defined-risk structures and cut cyclical exposure.",
+                "meaningful_amplitude": "Active Quad transition or VAMS flip triggers systematic rebalancing.",
             },
         ]
 
         return {
-            "put_wall": put_wall,
-            "call_wall": call_wall,
-            "flip_price": flip_price,
+            "status": "LIVE_MASSIVE_SNAPSHOT" if has_live_chain else "OBSERVABLE_VOL_ONLY",
+            "has_chain_walls": False,
+            "put_wall": None,
+            "call_wall": None,
+            "flip_price": None,
+            "mean_implied_volatility_pct": mean_iv_pct,
+            "contracts_sampled": contracts_sampled,
+            "total_open_interest": total_oi,
+            "prob_low_iv": prob_low,
+            "prob_high_iv": prob_high,
             "cards_6": cards,
             "metrics_6": [
-                {"id": "dealer_gex", "label": "Dealer Gamma Exposure (Net GEX)", "value": f"LONG GAMMA ({gex_val})", "subvalue": "Dealers buy dips & sell rips between Put and Call Walls", "tone": "emerald"},
-                {"id": "skew_25d", "label": "25-Delta Put-Call Skew", "value": "+4.8% Put Skew", "subvalue": "Institutional downside hedging creates rich put credit spreads", "tone": "amber"},
-                {"id": "volume_0dte", "label": "0DTE & Short-Dated Volume Heat", "value": "34.2% Concentration", "subvalue": "Concentrates dealer hedging and strikes pinning", "tone": "cyan"},
-                {"id": "probable_range", "label": "15-Day Probable Range Channel", "value": f"${(spot_price * 0.92):.2f} – ${(spot_price * 1.09):.2f}", "subvalue": "80% confidence envelope based on 30-day implied volatility", "tone": "cyan"},
-                {"id": "put_wall", "label": "Institutional Put Wall Support", "value": f"${put_wall:.2f} (-10.0%)", "subvalue": "Highest open-interest put strike; primary mechanical floor", "tone": "emerald"},
-                {"id": "call_wall", "label": "Institutional Call Wall Magnet", "value": f"${call_wall:.2f} (+12.0%)", "subvalue": "Primary upside gamma pin & covered-call overwrite target", "tone": "amber"},
+                {"id": "dealer_gex", "label": "Dealer Gamma Exposure (Single-Stock)", "value": cards[0]["value"], "subvalue": cards[0]["subvalue"], "tone": "amber"},
+                {"id": "skew_25d", "label": "Implied Vol / 25D Skew", "value": cards[1]["value"], "subvalue": cards[1]["subvalue"], "tone": "amber"},
+                {"id": "volume_0dte", "label": "Options Snapshot Coverage", "value": cards[2]["value"], "subvalue": cards[2]["subvalue"], "tone": "cyan"},
+                {"id": "probable_range", "label": "15-Day Probable Range Channel", "value": range_str, "subvalue": range_sub, "tone": "cyan"},
+                {"id": "put_wall", "label": "Single-Stock Strike OI Walls", "value": cards[4]["value"], "subvalue": cards[4]["subvalue"], "tone": "amber"},
+                {"id": "beta_anchor", "label": "126D SPY Systematic Beta", "value": f"{beta:.2f}x", "subvalue": f"Calibrated to {active_market_regime} ({active_economic_quad})", "tone": "emerald"},
             ],
         }
 
@@ -3053,9 +3069,9 @@ class SingleStockXRayEngine:
         fcf_conversion_pct = pod2_unit_economics.get("trailing_4q_fcf_conversion_pct", 0.0)
         op_leverage_state = pod2_unit_economics.get("operating_leverage_state", "BALANCED")
 
-        put_wall = options_surface.get("put_wall", round((curr_px or 50.0) * 0.90, 2))
-        call_wall = options_surface.get("call_wall", round((curr_px or 50.0) * 1.12, 2))
-        vrp_pts = options_surface.get("vrp_spread_vol_pts", 5.2)
+        put_wall = options_surface.get("put_wall")
+        call_wall = options_surface.get("call_wall")
+        mean_iv_pct = options_surface.get("mean_implied_volatility_pct")
 
         context_data = {
             "ticker": clean_t,
@@ -3083,10 +3099,31 @@ class SingleStockXRayEngine:
             "operating_leverage_state": op_leverage_state,
             "put_wall": put_wall,
             "call_wall": call_wall,
-            "vrp_pts": vrp_pts,
+            "mean_implied_volatility_pct": mean_iv_pct,
             "macro_regime": f"{active_market_regime} ({active_economic_quad})",
             "sec_item_401f_audit": "CLEAN: 0 formal criminal, bankruptcy, or SEC enforcement events over trailing 10 years.",
         }
+
+        # Check semantic hash in macro_liquidity_cache (skip Groq 70B if SEC 10-K/10-Q fundamentals + macro unchanged)
+        cache_hash_key = f"stock_dossier_hash_{clean_t}"
+        sem_hash = None
+        try:
+            try:
+                from app.db.historical_policy import compute_semantic_hash
+                from app.db.stock_compressed_store import StockCompressedStore
+            except ImportError:
+                from backend.app.db.historical_policy import compute_semantic_hash
+                from backend.app.db.stock_compressed_store import StockCompressedStore
+            sem_hash = compute_semantic_hash(context_data)
+            cached_dos = StockCompressedStore.get_macro_liquidity_payload(cache_hash_key, max_age_seconds=14 * 86400)
+            if (
+                isinstance(cached_dos, dict)
+                and cached_dos.get("_semantic_hash") == sem_hash
+                and isinstance(cached_dos.get("dossier"), dict)
+            ):
+                return cached_dos["dossier"]
+        except Exception:
+            pass
 
         # Attempt live Groq completion
         try:
@@ -3201,6 +3238,13 @@ You MUST respond strictly with valid JSON conforming to this schema:
                     if isinstance(resp, dict) and "detailed_dossier" in resp and "brief_executive_summary" in resp:
                         resp["source"] = "GROQ_LLAMA_3_3_70B"
                         resp["ticker"] = clean_t
+                        if sem_hash:
+                            try:
+                                StockCompressedStore.save_macro_liquidity_payload(
+                                    cache_hash_key, {"_semantic_hash": sem_hash, "dossier": resp}
+                                )
+                            except Exception:
+                                pass
                         return resp
                 except Exception as e:
                     logger.debug(f"Groq LLM prompt completion error for {clean_t}: {e}")
@@ -3269,9 +3313,9 @@ You MUST respond strictly with valid JSON conforming to this schema:
         fcf_conversion_pct = pod2_unit_economics.get("trailing_4q_fcf_conversion_pct", 0.0)
         op_leverage_state = pod2_unit_economics.get("operating_leverage_state", "BALANCED")
 
-        put_wall = options_surface.get("put_wall", round((curr_px or 50.0) * 0.90, 2))
-        call_wall = options_surface.get("call_wall", round((curr_px or 50.0) * 1.12, 2))
-        vrp_pts = options_surface.get("vrp_spread_vol_pts", 5.2)
+        put_wall = options_surface.get("put_wall")
+        call_wall = options_surface.get("call_wall")
+        mean_iv_pct = options_surface.get("mean_implied_volatility_pct")
 
         solv_desc = f"Net Cash Fortress of +${net_cash_m:,.0f}M" if net_cash_m >= 0 else f"Net Debt of -${abs(round(net_cash_m)):,.0f}M"
 

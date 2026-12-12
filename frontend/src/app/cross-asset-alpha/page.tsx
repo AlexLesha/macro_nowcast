@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
 
 interface AdvisorBlock {
   plain_english_summary: string;
@@ -194,6 +195,7 @@ export default function CrossAssetAlphaPage() {
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100">
       <div className="max-w-7xl mx-auto px-4 md:px-6 py-5 space-y-6">
+        <GlobalMacroRibbon compact />
         {/* TOP PROJECT-GLOBAL MACRO ALIGNMENT HEADER */}
         <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 shadow-xl space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800/80 pb-4">

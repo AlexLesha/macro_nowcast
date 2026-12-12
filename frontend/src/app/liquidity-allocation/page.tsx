@@ -21,6 +21,8 @@ import {
 import { LiquidityEngineCard } from "@/components/LiquidityEngineCard";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 
 export default function LiquidityAllocationPage() {
   const [horizonTab, setHorizonTab] = useState<"now" | "intermediate" | "long">("now");
@@ -230,6 +232,7 @@ export default function LiquidityAllocationPage() {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
+      <GlobalMacroRibbon compact />
       {/* Title Header */}
       <div className="border-b border-slate-800/80 pb-4">
         <div className="flex items-center gap-2 text-cyan-400 text-xs font-mono uppercase tracking-wider font-semibold mb-1">
@@ -279,7 +282,7 @@ export default function LiquidityAllocationPage() {
                   : "bg-emerald-950/80 border-emerald-800 text-emerald-300"
                   }`}
               >
-                CARCI: {macroRegime.probability_risk_off_pct}% Risk-Off (D: {fmtRoC(macroRegime.carci_d_pct)}, W: {fmtRoC(macroRegime.carci_w_pct)})
+                <MetricTip term="CACRI">CACRI</MetricTip>: {macroRegime.probability_risk_off_pct ?? "—"}% Risk-Off (D: {fmtRoC(macroRegime.carci_d_pct)}, W: {fmtRoC(macroRegime.carci_w_pct)})
               </span>
               <span className="px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-300 font-medium">
                 10Y Real TIPS: <span className="text-amber-300 font-bold">{macroRegime.real_10y_tips_pct}%</span>{" "}
@@ -752,7 +755,7 @@ export default function LiquidityAllocationPage() {
                     </div>
                     <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
                       <span className="block">Sticky Services</span>
-                      <strong className="text-amber-300">{treasury.sticky_services_cpi_pct ?? 3.4}%</strong>
+                      <strong className="text-amber-300">{treasury.sticky_services_cpi_pct != null ? `${treasury.sticky_services_cpi_pct}%` : "—"}</strong>
                     </div>
                   </div>
                 </div>
@@ -767,7 +770,7 @@ export default function LiquidityAllocationPage() {
                       <p className="text-[10px] text-slate-400 font-sans">{sleeve.trigger_reason}</p>
                     </div>
                     <span className="px-2 py-0.5 rounded bg-indigo-950/80 border border-indigo-700 text-indigo-300 font-bold text-xs">
-                      {(Number(sleeve.total_sleeve_weight_pct ?? 6) * riskMultiplier).toFixed(1)}% Overlay
+                      {(Number(sleeve.total_sleeve_weight_pct ?? 0) * riskMultiplier).toFixed(1)}% Overlay
                     </span>
                   </div>
                   <div className="space-y-1.5">
@@ -1103,6 +1106,23 @@ export default function LiquidityAllocationPage() {
           </div>
         </div>
       </div>
+
+      <SectionVerdictAdvisor
+        sectionTitle="Liquidity Allocation, Prometheus &amp; Dr. Mo Execution Verdict"
+        whatItMeans="Integrates US Net Liquidity ($L_t = Fed Balance Sheet − TGA − RRP), Treasury T-Bill issuance mix, Prometheus ETF sizing, and CFTC institutional positioning with Dr. Mo VAMS execution rules."
+        ifItChanges="A contracting 4W liquidity impulse alongside elevated CACRI risk-off probability activates systematic de-risking into $SHY and the GLD/TIP/VIXY Crisis Sleeve."
+        verdict={
+          macroRegime
+            ? `Active Allocation Stance: ${macroRegime.regime_name || macroRegime.primary_regime} (${macroRegime.active_quad}) • Liquidity ${macroRegime.liquidity_impulse_state || "—"} • Risk-Off CACRI: ${macroRegime.probability_risk_off_pct ?? "—"}%.`
+            : "Awaiting live Liquidity & Multi-Horizon Allocation snapshot."
+        }
+        lookNext={[
+          "/command-summary Synthetic FCI_LIQ_LEAD & COT_UNWIND_LEAD stress bars",
+          "/options-lab Clock A Circuit Breaker before deploying equity beta",
+          "/risk-ledger to size Dr. Mo VAMS entries within portfolio VaR",
+        ]}
+        tone={Number(macroRegime?.probability_risk_off_pct ?? 0) >= 60 ? "rose" : "emerald"}
+      />
     </div>
   );
 }

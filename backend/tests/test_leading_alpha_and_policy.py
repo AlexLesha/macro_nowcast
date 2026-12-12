@@ -1,0 +1,256 @@
+import sys
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+import pandas as pd
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from app.db.historical_policy import (
+    FRED_NON_REVISABLE_SERIES,
+    REVISABLE_LOOKBACK_DAYS,
+    compute_semantic_hash,
+    is_revisable_series,
+    should_update_existing_row,
+    values_materially_equal,
+)
+from app.db.stock_compressed_store import (
+    decode_compressed_json,
+    encode_compressed_json,
+)
+from app.quant_engine.global_grid_engine import _stable_country_hash
+from app.quant_engine.leading_alpha_synthesizer import LeadingAlphaSynthesizer
+from app.quant_engine.stock_analyzer import SingleStockXRayEngine
+from app.refresh_pipeline.economy_resync import (
+    EXCLUDED_OPTIONS_REPLAY_TABLES,
+    build_all_economy_fred_series,
+)
+
+
+class TestHistoricalPolicyAndResync(unittest.TestCase):
+    def test_revisable_lookback_and_non_revisable_membership(self):
+        self.assertEqual(REVISABLE_LOOKBACK_DAYS, 90)
+        self.assertEqual(len(FRED_NON_REVISABLE_SERIES), 36)
+        today = date(2026, 12, 12)
+
+        # All 36 non-revisable series never update past release during Global Refresh
+        for sid in FRED_NON_REVISABLE_SERIES:
+            self.assertFalse(is_revisable_series(sid))
+            self.assertFalse(
+                should_update_existing_row(sid, today - timedelta(days=5), today=today, full_historical_resync=False)
+            )
+            self.assertTrue(
+                should_update_existing_row(sid, today - timedelta(days=365), today=today, full_historical_resync=True)
+            )
+
+        # Revisable macro series are frozen beyond 90d, mutable within 90d
+        for sid in ("GDP", "CPIAUCSL", "PAYEMS"):
+            self.assertTrue(is_revisable_series(sid))
+            self.assertTrue(
+                should_update_existing_row(sid, today - timedelta(days=30), today=today, full_historical_resync=False)
+            )
+            self.assertFalse(
+                should_update_existing_row(sid, today - timedelta(days=91), today=today, full_historical_resync=False)
+            )
+
+    def test_values_materially_equal_and_semantic_hash(self):
+        self.assertTrue(values_materially_equal(None, None))
+        self.assertFalse(values_materially_equal(None, 1.0))
+        self.assertTrue(values_materially_equal(float("nan"), float("nan")))
+        self.assertFalse(values_materially_equal(float("nan"), 0.0))
+        self.assertTrue(values_materially_equal(10.0, 10.0 + 1e-8))
+        self.assertFalse(values_materially_equal(10.0, 10.01))
+
+        base = {"quad": "Q2", "score": 61.5, "as_of_utc": "2026-12-01T00:00:00Z", "compute_time_sec": 1.2}
+        same_sem = {"quad": "Q2", "score": 61.5, "as_of_utc": "2026-12-12T00:00:00Z", "compute_time_sec": 9.9}
+        changed_sem = {"quad": "Q4", "score": 61.5, "as_of_utc": "2026-12-12T00:00:00Z"}
+        self.assertEqual(compute_semantic_hash(base), compute_semantic_hash(same_sem))
+        self.assertNotEqual(compute_semantic_hash(base), compute_semantic_hash(changed_sem))
+
+    def test_economy_resync_deduplicated_and_excludes_options_replay(self):
+        series_list = build_all_economy_fred_series()
+        self.assertEqual(len(series_list), len(set(series_list)))
+        for s in ("DEXCHUS", "ULCNFB", "JTS1000JOR", "USALOLITOAASTSAM"):
+            self.assertIn(s, series_list)
+        for tbl in (
+            "options_replay",
+            "options_backfill_daily_summary",
+            "options_strike_daily_archive",
+            "options_daily_replay_ledger",
+        ):
+            self.assertIn(tbl, EXCLUDED_OPTIONS_REPLAY_TABLES)
+
+    def test_compressed_json_roundtrip_and_stable_hash(self):
+        payload = {"status": "ok", "values": [1.25, 2.5, 3.75], "nested": {"quad": "QUAD_2"}}
+        encoded = encode_compressed_json(payload)
+        self.assertTrue(encoded.startswith("ZLIB:"))
+        self.assertEqual(decode_compressed_json(encoded), payload)
+        self.assertEqual(decode_compressed_json('{"a":1,"b":"ok"}'), {"a": 1, "b": "ok"})
+
+        h1 = _stable_country_hash("United States", 100)
+        h2 = _stable_country_hash("United States", 100)
+        self.assertEqual(h1, h2)
+        self.assertGreaterEqual(h1, 0)
+        self.assertLess(h1, 100)
+
+
+class TestLeadingAlphaAndOptionsSurfaceHonesty(unittest.TestCase):
+    def setUp(self):
+        LeadingAlphaSynthesizer.invalidate_cache()
+
+    def test_leading_alpha_empty_db_returns_data_unavailable(self):
+        empty_inputs = {
+            "fred": {},
+            "etf_closes": {},
+            "vol_rows": [],
+            "skew_rows": [],
+            "spy_dc": None,
+            "cftc": {},
+            "eps_breadth_5d": None,
+            "eps_sample_count": 0,
+        }
+        with (
+            patch.object(LeadingAlphaSynthesizer, "_load_db_inputs", return_value=empty_inputs),
+            patch("app.quant_engine.leading_alpha_synthesizer.StockCompressedStore.save_macro_liquidity_payload"),
+        ):
+            res = LeadingAlphaSynthesizer.build_leading_payload(force_refresh=True)
+            self.assertEqual(res["status"], "DATA_UNAVAILABLE")
+            self.assertIsNone(res["master_leading_composite"])
+
+    def test_leading_alpha_populated_db_produces_6_indicators_and_probs(self):
+        idx = pd.date_range(end="2026-12-11", periods=300, freq="B")
+        n = len(idx)
+        trend_up = np.linspace(100.0, 140.0, n)
+        trend_dn = np.linspace(120.0, 90.0, n)
+
+        fred = {
+            "WALCL": pd.Series(np.linspace(6800.0, 7200.0, n), index=idx),
+            "WTREGEN": pd.Series(np.linspace(800.0, 600.0, n), index=idx),
+            "RRPONTSYD": pd.Series(np.linspace(400.0, 150.0, n), index=idx),
+            "TOTBKCR": pd.Series(np.linspace(17200.0, 17900.0, n), index=idx),
+            "DFII10": pd.Series(np.linspace(2.2, 1.7, n), index=idx),
+            "BAMLH0A0HYM2": pd.Series(np.linspace(3.9, 2.9, n), index=idx),
+            "BAMLC0A0CM": pd.Series(np.linspace(1.1, 0.85, n), index=idx),
+            "SOFR": pd.Series(np.full(n, 4.32), index=idx),
+            "IORB": pd.Series(np.full(n, 4.40), index=idx),
+            "DGS2": pd.Series(np.linspace(4.4, 3.8, n), index=idx),
+            "DGS10": pd.Series(np.linspace(4.1, 4.35, n), index=idx),
+            "T10YIE": pd.Series(np.linspace(2.15, 2.42, n), index=idx),
+            "STLFSI4": pd.Series(np.linspace(0.2, -0.4, n), index=idx),
+            "CPIAUCSL": pd.Series(np.linspace(310.0, 317.0, n), index=idx),
+            "CES0500000003": pd.Series(np.linspace(34.5, 36.2, n), index=idx),
+            "PPIITM": pd.Series(np.linspace(240.0, 255.0, n), index=idx),
+            "PPICRM": pd.Series(np.linspace(200.0, 218.0, n), index=idx),
+            "NEWORDER": pd.Series(np.linspace(72000.0, 76500.0, n), index=idx),
+            "MNFCTRIRSA": pd.Series(np.linspace(1.48, 1.41, n), index=idx),
+            "PCEC96": pd.Series(np.linspace(15800.0, 16300.0, n), index=idx),
+            "W875RX1": pd.Series(np.linspace(15400.0, 15950.0, n), index=idx),
+            "PSAVERT": pd.Series(np.linspace(4.5, 4.9, n), index=idx),
+            "PCU4831114831115": pd.Series(np.linspace(180.0, 198.0, n), index=idx),
+            "PCU484121484121": pd.Series(np.linspace(170.0, 182.0, n), index=idx),
+        }
+        etf_closes = {
+            "SPY": pd.Series(np.linspace(520.0, 600.0, n), index=idx),
+            "RSP": pd.Series(np.linspace(160.0, 188.0, n), index=idx),
+            "SPHB": pd.Series(trend_up, index=idx),
+            "SPLV": pd.Series(np.linspace(65.0, 70.0, n), index=idx),
+            "XLY": pd.Series(trend_up * 1.1, index=idx),
+            "XLP": pd.Series(np.linspace(78.0, 81.0, n), index=idx),
+            "XLI": pd.Series(trend_up, index=idx),
+            "XLU": pd.Series(np.linspace(70.0, 74.0, n), index=idx),
+            "IWM": pd.Series(trend_up, index=idx),
+            "HYG": pd.Series(np.linspace(76.0, 81.0, n), index=idx),
+            "TLT": pd.Series(trend_dn, index=idx),
+            "TIP": pd.Series(np.linspace(106.0, 110.0, n), index=idx),
+            "IEF": pd.Series(np.linspace(96.0, 94.0, n), index=idx),
+            "CPER": pd.Series(np.linspace(25.0, 31.0, n), index=idx),
+            "GLD": pd.Series(np.linspace(220.0, 245.0, n), index=idx),
+            "DBB": pd.Series(np.linspace(18.0, 22.0, n), index=idx),
+            "DBA": pd.Series(np.linspace(23.0, 26.0, n), index=idx),
+            "UUP": pd.Series(np.linspace(29.0, 27.2, n), index=idx),
+        }
+        vol_rows = [
+            SimpleNamespace(
+                trade_date=idx[i].date(),
+                vix=15.0 + 0.01 * (i % 5),
+                vix9d=13.8,
+                vix3m=17.5,
+                vix6m=19.2,
+                cboe_skew=132.0,
+                cor1m=18.5,
+                move_index=92.0,
+                spy_close=float(520.0 + i * 0.25),
+            )
+            for i in range(n)
+        ]
+        skew_rows = [SimpleNamespace(trade_date=idx[i].date(), skew_25d_30d=4.5 + 0.01 * (i % 4)) for i in range(60)]
+        spy_dc = SimpleNamespace(spot_price=600.0, clock1_json='{"gamma_flip": 590.0}')
+        cftc = {
+            "items": [
+                {"symbol": "HG", "percentile_3y": 68.0, "net_pct_oi": 14.0},
+                {"symbol": "CL", "percentile_3y": 55.0, "net_pct_oi": 9.0},
+                {"symbol": "VX", "percentile_3y": 42.0, "net_pct_oi": -28.0},
+                {"symbol": "6J", "percentile_3y": 48.0, "net_pct_oi": -12.0},
+                {"symbol": "ES", "percentile_3y": 62.0, "net_pct_oi": 6.0},
+            ]
+        }
+        mocked = {
+            "fred": fred,
+            "etf_closes": etf_closes,
+            "vol_rows": vol_rows,
+            "skew_rows": skew_rows,
+            "spy_dc": spy_dc,
+            "cftc": cftc,
+            "eps_breadth_5d": 12.5,
+            "eps_sample_count": 420,
+        }
+
+        with (
+            patch.object(LeadingAlphaSynthesizer, "_load_db_inputs", return_value=mocked),
+            patch("app.quant_engine.leading_alpha_synthesizer.StockCompressedStore.save_macro_liquidity_payload"),
+        ):
+            res = LeadingAlphaSynthesizer.build_leading_payload(force_refresh=True)
+            self.assertEqual(res["status"], "ok")
+            ids = {ind["id"] for ind in res["indicators"]}
+            self.assertEqual(
+                ids,
+                {
+                    "FCI_LIQ_LEAD",
+                    "PROFIT_MARGIN_LEAD",
+                    "REFLATION_LEAD",
+                    "TAPE_LEAD_SCORE",
+                    "VOL_TAIL_LEAD",
+                    "COT_UNWIND_LEAD",
+                },
+            )
+            self.assertGreaterEqual(res["master_leading_composite"], 0.0)
+            self.assertLessEqual(res["master_leading_composite"], 100.0)
+            probs = res["forward_quad_probabilities"]
+            self.assertEqual(set(probs.keys()), {"Q1", "Q2", "Q3", "Q4"})
+            self.assertAlmostEqual(sum(probs.values()), 1.0, places=2)
+
+    def test_single_stock_options_surface_never_fabricates_walls(self):
+        res = SingleStockXRayEngine._generate_options_surface(
+            clean_ticker="TEST",
+            spot_price=100.0,
+            beta=1.1,
+            mcap_bn=250.0,
+            active_market_regime="GOLDILOCKS",
+            active_economic_quad="QUAD_1",
+            options_snapshot={"contracts_sampled": 0, "mean_implied_volatility": None, "total_open_interest": 0},
+        )
+        self.assertEqual(res["status"], "OBSERVABLE_VOL_ONLY")
+        self.assertFalse(res["has_chain_walls"])
+        self.assertIsNone(res["put_wall"])
+        self.assertIsNone(res["call_wall"])
+        self.assertIsNone(res["flip_price"])
+
+
+if __name__ == "__main__":
+    unittest.main()

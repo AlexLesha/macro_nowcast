@@ -1407,6 +1407,146 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "Interactive Brokers USA Shortable Stock Annualized Fee Rate % & Available Shares",
     explanation: "Short-sale feasibility filter from IBKR FTP data. Fee >= 10% blocks naive country shorts to avoid crowded short-squeeze borrow drag; >= 15% blocks single-stock shorts.",
   },
+  "LEADING COMPOSITE": {
+    formula: "Weighted Blend of FCI/Liquidity Velocity, Margin Lead, Reflation Lead, Tape Lead & Inverted Vol/COT Stress",
+    explanation: "DB-synthesized forward composite (0–100) uniting liquidity acceleration, pricing-power margins, internal breadth, and tail fragility.",
+  },
+  "FCI_LIQ_LEAD": {
+    formula: "2nd Derivatives & 63D Velocities of Net Liq, Bank Credit (TOTBKCR), -DFII10, -HY OAS, -UUP & Repo",
+    explanation: "Leads GDP & equity multiples by 2–3 quarters; turns down when liquidity deceleration and rising real yields tighten financial conditions.",
+  },
+  "PROFIT_MARGIN_LEAD": {
+    formula: "CPI vs (PPIITM + AHE) Spread + Mfg New Orders − Inventories + Kalecki Impulse + EPS Breadth",
+    explanation: "Tracks real-time corporate operating leverage 2–4 quarters ahead of lagged quarterly BEA profit/ULC releases.",
+  },
+  "REFLATION_LEAD": {
+    formula: "63D Velocity of Copper/Gold (CPER/GLD), T10YIE Breakevens, 2s10s Curve, TIP/IEF & Crude PPI",
+    explanation: "Real-time market-clearing inflation & industrial growth barometer leading headline CPI & 10Y yields by 60–120 days.",
+  },
+  "TAPE_LEAD_SCORE": {
+    formula: "Cyclicals/Defensives + SPHB/SPLV + IWM/SPY + HY Credit + AUDJPY Internal Composite",
+    explanation: "Detects stealth cyclical/credit withdrawals 2–6 weeks before cap-weighted SPY tops; flags SPY Divergence when narrow leaders mask internal weakness.",
+  },
+  "VOL_TAIL_LEAD": {
+    formula: "VIX9D/VIX + VIX/VIX3M + ΔCOR1M + ΔMOVE + 25D Skew × Dealer Fragility Multiplier",
+    explanation: "Early warning (5–20 trading days) of vol regime transitions when front-term kinks, implied correlation surges, and negative GEX converge.",
+  },
+  "COT_UNWIND_LEAD": {
+    formula: "156W CFTC Positioning Extremes Across ES/NQ, Yen Carry (6J), Treasuries (ZN) & Commodities",
+    explanation: "Flags crowded speculative air-pockets (4–12 week horizon) vulnerable to sharp deleveraging squeezes or carry unwinds.",
+  },
+  "R-SQUARED": {
+    formula: "Coefficient of Determination R² ∈ [0, 1] from Cross-Asset Regression",
+    explanation: "Fraction of an asset's trailing return variance explained by the macro factor model; >=0.50 confirms high structural fair-value explanatory power.",
+  },
+  "SAAR": {
+    formula: "Seasonally Adjusted Annual Rate",
+    explanation: "Projects a monthly or quarterly flow/price change to a full 12-month annualized pace after removing seasonal calendar distortion.",
+  },
+  "ULC": {
+    formula: "Unit Labor Costs (ULCNFB) = Compensation per Hour ÷ Output per Hour",
+    explanation: "Wage inflation relative to productivity. Rising Nominal GDP minus falling ULC expands corporate profit margins.",
+  },
+  "JOLTS": {
+    formula: "JOLTS Job Openings Rate (JTS1000JOR) − Hires Rate (JTS1000HIR)",
+    explanation: "Measures 'ghost job postings' vs actual hiring follow-through; a widening positive spread flags stagnant labor turnover beneath headline openings.",
+  },
+  "OIS": {
+    formula: "Overnight Index Swap Rate (Expected Average Policy Path)",
+    explanation: "Market-implied path of central bank overnight rates; 5Y OIS minus EFFR reveals whether current policy is accommodative or restrictive vs neutral.",
+  },
+  "XBRL": {
+    formula: "SEC EDGAR eXtensible Business Reporting Language Structured Filings",
+    explanation: "Audited machine-readable financial statement tags extracted directly from Form 10-K/10-Q filings.",
+  },
+  "CIK": {
+    formula: "SEC Central Index Key (10-Digit Issuer ID)",
+    explanation: "Unique SEC EDGAR identifier linking corporate filings (10-K, 10-Q, Form 4, 13D) to equity tickers.",
+  },
+  "GICS": {
+    formula: "Global Industry Classification Standard (11 Equity Sectors)",
+    explanation: "Standard sector taxonomy used to group cyclical, defensive, commodity, and technology businesses.",
+  },
+  "TTM": {
+    formula: "Trailing Twelve Months (Sum of Last 4 Reported Quarters)",
+    explanation: "Eliminates fiscal quarter seasonality across cash flow, buybacks, and earnings metrics.",
+  },
+  "SPR": {
+    formula: "US Strategic Petroleum Reserve Inventories (Weekly EIA)",
+    explanation: "Emergency federal crude stockpile; releases temporarily add physical barrel supply while refills withdraw barrels.",
+  },
+  "HASH RIBBON": {
+    formula: "30D vs 60D Bitcoin Network Hashrate Moving Average Crossover",
+    explanation: "Identifies miner capitulation bottoms followed by hash-rate recovery (historically high-conviction crypto accumulation zones).",
+  },
+  "PERP FUNDING": {
+    formula: "Perpetual Futures 8-Hour Annualized Funding Rate (%)",
+    explanation: "Leverage crowding cost paid by longs to shorts in crypto perpetual swaps; extreme high APR warns of crowded long liquidation risk.",
+  },
+  "GRID ZERO": {
+    formula: "Net Growth Impulse Score × Net Inflation Impulse Score Boundary",
+    explanation: "Inflection point dividing Goldilocks, Reflation, Inflation, and Deflation macro regimes.",
+  },
+  "SHARPE": {
+    formula: "Annualized Excess Return ÷ Annualized Portfolio Volatility",
+    explanation: "Risk-adjusted return efficiency per unit of total price volatility.",
+  },
+  "MBS": {
+    formula: "Agency Mortgage-Backed Securities",
+    explanation: "Residential mortgage pools whose Fed runoff (QT) affects fixed-income duration and mortgage spreads.",
+  },
+  "BTFP": {
+    formula: "Bank Term Funding Program (Par-Value Treasury/Agency Collateral Liquidity)",
+    explanation: "Emergency Fed lending backstop that injects reserve liquidity directly into the banking system during collateral stress.",
+  },
+  "PBOC": {
+    formula: "People's Bank of China Central Bank Policy & Liquidity Facilities",
+    explanation: "Drives global credit impulse, industrial metals (Copper), and emerging-market risk appetite with a 6–9 month lead.",
+  },
+  "EWMA": {
+    formula: "Exponentially Weighted Moving Average Realized Volatility (λ = 0.94)",
+    explanation: "RiskMetrics volatility estimator weighting recent shocks more heavily than stale daily moves.",
+  },
+  "0DTE": {
+    formula: "Zero Days to Expiration Options Contracts",
+    explanation: "Same-day expiring index/ETF options driving intense intraday dealer gamma hedging and pin/squeeze flows.",
+  },
+  "POP": {
+    formula: "Probability of Profit (Option Strategy Breakeven Likelihood)",
+    explanation: "Estimated likelihood an option spread expires profitable based on current strike distance and implied volatility.",
+  },
+  "COR1M": {
+    formula: "CBOE 1-Month Implied Correlation Index",
+    explanation: "Measures how tightly options price individual S&P 500 stocks to move together; surging COR1M signals macro correlation shocks.",
+  },
+  "ADV": {
+    formula: "Average Daily Trading Volume (20D / 30D Baseline)",
+    explanation: "Liquidity benchmark separating low-volume dealer-pinned drift from institutional cash-volume breakouts.",
+  },
+  "SLOAN ACCRUALS": {
+    formula: "(Net Income − Operating Cash Flow) ÷ Total Assets",
+    explanation: "Forensic accounting quality ratio; high positive accruals (>+5%) warn earnings rely on paper accounting rather than hard cash.",
+  },
+  "EXPECTANCY": {
+    formula: "(Win Rate × Avg Win %) − (Loss Rate × Avg Loss %)",
+    explanation: "Empirical average return per closed signal in the append-only Signal Ledger.",
+  },
+  "GDELT": {
+    formula: "Global Database of Events, Language, and Tone Supply-Chain Media Intensity",
+    explanation: "Tracks real-time news frequency around freight chokepoints, shortages, tariffs, and grid/energy bottlenecks.",
+  },
+  "PAYOFF RATIO": {
+    formula: "Average Winning Trade % ÷ |Average Losing Trade %|",
+    explanation: "Asymmetry multiplier: even a 40% win rate produces strong profits when the payoff ratio exceeds 2.0x.",
+  },
+  "CARRY UNWIND": {
+    formula: "Forced Deleveraging of Borrowed Low-Yield Funding Currencies (e.g. JPY / CHF)",
+    explanation: "Rapid appreciation of funding currencies triggers cross-asset margin calls across leveraged global risk books.",
+  },
+  "CACRI": {
+    formula: "Cross-Asset Risk Regime Diffusion / Dispersion Indicator",
+    explanation: "Tracks the probability of cross-asset risk-off synchronization vs constructive reflationary breadth.",
+  },
 };
 
 export interface MetricTipProps {

@@ -37,6 +37,8 @@ class FredClient:
     functions immediately out-of-the-box without requiring an API key.
     """
 
+    _LAST_CHECKED_TS: Dict[str, float] = {}
+
     def __init__(self, api_key: Optional[str] = None):
         self.api_key = api_key or settings.FRED_API_KEY
         self.client = httpx.Client(
@@ -47,9 +49,8 @@ class FredClient:
             follow_redirects=True,
         )
 
-    def fetch_series_df(self, series_id: str) -> pd.DataFrame:
-        """Fetches raw series data and returns a cleaned DataFrame indexed by Date."""
-        # 1. Try official API if key is present
+    def fetch_series_df(self, series_id: str, observation_start: Optional[str] = None) -> pd.DataFrame:
+        """Fetches raw series data (optionally windowed via observation_start) indexed by Date."""
         if self.api_key:
             try:
                 params = {
@@ -57,6 +58,8 @@ class FredClient:
                     "api_key": self.api_key,
                     "file_type": "json",
                 }
+                if observation_start:
+                    params["observation_start"] = observation_start
                 res = self.client.get(FRED_API_BASE_URL, params=params)
                 if res.status_code == 200:
                     data = res.json()
@@ -73,6 +76,8 @@ class FredClient:
 
         # 2. Fallback to public FRED CSV endpoint
         url = FRED_CSV_BASE_URL.format(series_id=series_id)
+        if observation_start:
+            url = f"{url}&cosd={observation_start}"
         try:
             res = self.client.get(url)
             res.raise_for_status()
@@ -246,11 +251,15 @@ class FredClient:
         targets = series_list or settings.FRED_SERIES
         results = {}
         effective_force = force or full_historical_resync
+        if full_historical_resync:
+            FredClient._LAST_CHECKED_TS.clear()
 
-        # 1. Identify series that already have fresh records in DB (<12 hours old)
+        # 1. Identify series that already have fresh records in DB or recent in-process check (<12h)
         stale_targets = list(targets)
+        obs_start_map: Dict[str, Optional[str]] = {s: None for s in targets}
         if not effective_force:
             try:
+                now_ts = datetime.now(timezone.utc).timestamp()
                 cutoff = datetime.now(timezone.utc) - timedelta(hours=12)
                 fresh_rows = (
                     db.query(MacroSeries.series_id)
@@ -259,26 +268,46 @@ class FredClient:
                     .all()
                 )
                 fresh_set = {r[0] for r in fresh_rows}
+                for sid in targets:
+                    if (now_ts - FredClient._LAST_CHECKED_TS.get(sid, 0.0)) < 43200.0:
+                        fresh_set.add(sid)
+
+                from sqlalchemy import func as sa_func
+                cnt_rows = (
+                    db.query(MacroSeries.series_id, sa_func.count(MacroSeries.id))
+                    .filter(MacroSeries.series_id.in_(targets))
+                    .group_by(MacroSeries.series_id)
+                    .all()
+                )
+                win_start = (datetime.now(timezone.utc).date() - timedelta(days=1460)).isoformat()
+                for s_id_cnt, cnt_v in cnt_rows:
+                    if cnt_v >= 20:
+                        obs_start_map[s_id_cnt] = win_start
+
                 for s_id in fresh_set:
                     results[s_id] = 1  # Marked as up to date
                 stale_targets = [s for s in targets if s not in fresh_set]
                 if not stale_targets:
-                    logger.info(f"All {len(targets)} FRED series are up to date in DB (<12h). Skipping re-download.")
+                    logger.info(f"All {len(targets)} FRED series are up to date (<12h). Skipping re-download.")
                     return results
                 logger.info(f"Fetching {len(stale_targets)} stale/missing FRED series concurrently: {stale_targets}")
             except Exception as e:
                 logger.warning(f"Error checking DB freshness for FRED series: {e}")
                 stale_targets = list(targets)
 
-        # 2. Concurrently fetch raw DataFrames across workers (~1s vs 120s sequential)
+        # 2. Concurrently fetch raw DataFrames across workers (windowed 4Y when incremental)
         raw_dfs: Dict[str, pd.DataFrame] = {}
         with ThreadPoolExecutor(max_workers=min(5, len(stale_targets))) as executor:
-            future_to_sid = {executor.submit(self.fetch_series_df, s_id): s_id for s_id in stale_targets}
+            future_to_sid = {
+                executor.submit(self.fetch_series_df, s_id, None if full_historical_resync else obs_start_map.get(s_id)): s_id
+                for s_id in stale_targets
+            }
             for future in as_completed(future_to_sid):
                 s_id = future_to_sid[future]
                 try:
                     df = future.result()
                     raw_dfs[s_id] = df
+                    FredClient._LAST_CHECKED_TS[s_id] = datetime.now(timezone.utc).timestamp()
                 except Exception as e:
                     logger.warning(f"Error in concurrent fetch for {s_id}: {e}")
                     raw_dfs[s_id] = pd.DataFrame()

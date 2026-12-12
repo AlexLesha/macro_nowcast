@@ -234,8 +234,8 @@ class Sec10QDiffClient:
                         + "\n".join(f"- {q}" for q in quotes)
                     )
                     llm_res = llm_gateway.complete_sync(
-                        system_prompt="Return strict JSON with keys supply_chain_role and summary.",
-                        user_prompt=prompt,
+                        prompt=prompt,
+                        system_instruction="Return strict JSON with keys supply_chain_role and summary.",
                         temperature=0.1,
                         max_tokens=180,
                     )

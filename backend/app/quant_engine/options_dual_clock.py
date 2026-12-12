@@ -195,9 +195,22 @@ def compute_bs_greeks_vec(
 
 def _get_live_sofr_decimal() -> float:
     try:
+        try:
+            from app.quant_engine.global_macro_state import GlobalMacroStateManager
+        except ImportError:
+            from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+        gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=False)
+        if isinstance(gms, dict):
+            sofr = ((gms.get("funding_plumbing") or {}).get("repo_stress") or {}).get("sofr_pct")
+            if sofr is not None and float(sofr) > 0:
+                return max(0.005, min(0.10, float(sofr) / 100.0))
+    except Exception:
+        pass
+    try:
         plumb = StockCompressedStore.get_macro_liquidity_payload("central_macro_plumbing_state", max_age_seconds=7 * 86400)
         if isinstance(plumb, dict):
-            sofr = (plumb.get("hydraulic_liquidity_state") or {}).get("sofr_pct")
+            hyd = plumb.get("hydraulic_liquidity_state") or {}
+            sofr = hyd.get("sofr_pct") or hyd.get("sofr_rate_pct")
             if sofr is not None and float(sofr) > 0:
                 return max(0.005, min(0.10, float(sofr) / 100.0))
     except Exception:
@@ -408,16 +421,23 @@ def compute_spot_vol_correlation_20d(
 
 
 def _get_circuit_breaker_status() -> str:
-    """Reads cached Module 1 Circuit Breaker status without blocking live API requests."""
+    """Reads live Module 1 Circuit Breaker status from GlobalMacroStateManager without blocking."""
     try:
-        gms = StockCompressedStore.get_macro_liquidity_payload("global_macro_state_master", max_age_seconds=3600)
+        try:
+            from app.quant_engine.global_macro_state import GlobalMacroStateManager
+        except ImportError:
+            from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+        gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=False)
         if isinstance(gms, dict):
             st = (gms.get("early_risk_off_circuit_breaker") or {}).get("status")
             if st:
                 return str(st).upper()
-        raw_liq = StockCompressedStore.get_macro_liquidity_payload("raw_liquidity_engine", max_age_seconds=3600)
-        if isinstance(raw_liq, dict):
-            st = (raw_liq.get("early_risk_off_circuit_breaker") or {}).get("status")
+    except Exception:
+        pass
+    try:
+        gms = StockCompressedStore.get_macro_liquidity_payload("global_macro_state_master", max_age_seconds=7 * 86400)
+        if isinstance(gms, dict):
+            st = (gms.get("early_risk_off_circuit_breaker") or {}).get("status")
             if st:
                 return str(st).upper()
     except Exception:
@@ -1755,25 +1775,24 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
     skew_pct_for_bias = skew_pct_90 if skew_pct_90 is not None else (skew_pct_30 if skew_pct_30 is not None else 50.0)
     s_skew = round(max(-80.0, min(60.0, (50.0 - skew_pct_for_bias) * 1.4)), 1)
 
-    # 4. Live Macro Regime Cross-Check from DB (20%)
+    # 4. Live Macro Regime Cross-Check from centralized GlobalMacroStateManager (20%)
     grid_regime = "NEUTRAL"
     us_quad = "QUAD_2"
     vp_score = 50.0
     vp_regime = "NEUTRAL"
     try:
-        with SessionLocal() as db:
-            reg = db.query(RegimeSnapshot).order_by(RegimeSnapshot.date.desc()).first()
-            if reg:
-                grid_regime = str(reg.grid_regime or "NEUTRAL").upper()
-                us_quad = str(reg.us_monthly_quad or "QUAD_2").upper()
-            vp_row = (
-                db.query(VPRadarSnapshot.macro_risk_score, VPRadarSnapshot.macro_risk_regime)
-                .filter_by(id="LATEST")
-                .first()
-            )
-            if vp_row:
-                vp_score = float(vp_row[0] or 50.0)
-                vp_regime = str(vp_row[1] or "NEUTRAL").upper()
+        try:
+            from app.quant_engine.global_macro_state import GlobalMacroStateManager
+        except ImportError:
+            from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+        gms_c2 = GlobalMacroStateManager.get_global_macro_state(force_refresh=False) or {}
+        reg_c2 = gms_c2.get("regime") or {}
+        vp_c2 = gms_c2.get("variant_perception") or {}
+        grid_regime = str(reg_c2.get("active_regime_label") or reg_c2.get("forty_two_macro_grid") or "NEUTRAL").upper()
+        us_quad = str(reg_c2.get("hedgeye_monthly_quad") or "QUAD_2").upper()
+        if vp_c2.get("macro_risk_score") is not None:
+            vp_score = float(vp_c2["macro_risk_score"])
+            vp_regime = str(vp_c2.get("macro_risk_regime") or "NEUTRAL").upper()
     except Exception:
         pass
 
@@ -2257,7 +2276,9 @@ class OptionsAndVolatilitySurfaceEngine:
         bench_df = BenchmarkETFCacheManager.get_benchmark_closes()
         bench_df = _strip_tz(bench_df) if isinstance(bench_df, pd.DataFrame) else pd.DataFrame()
 
-        cached = prefetched_db.get(_KEY_VOL_DAILY)
+        cached = prefetched_db.get(_KEY_VOL_DAILY) or StockCompressedStore.get_macro_liquidity_payload(
+            _KEY_VOL_DAILY, max_age_seconds=30 * 86400
+        )
         vol_close = pd.DataFrame()
         vol_volume = pd.DataFrame()
         tier_status = "db_6h"
@@ -2280,7 +2301,10 @@ class OptionsAndVolatilitySurfaceEngine:
         has_fresh_cache = (
             not vol_close.empty
             and not need_custom_tk
-            and (not force_refresh or (cached_age_sec is not None and float(cached_age_sec) < 4 * 3600))
+            and (
+                (cached_age_sec is not None and float(cached_age_sec) <= _TTL_DAILY and not force_refresh)
+                or (force_refresh and cached_age_sec is not None and float(cached_age_sec) < 4 * 3600)
+            )
         )
 
         if not has_fresh_cache:

@@ -34,6 +34,8 @@ import {
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 
 type RocMetricKey = "yoy_roc_pct" | "qoq_roc_pct" | "ttm_yoy_roc_pct";
 
@@ -247,6 +249,14 @@ export default function ShareBuybacksPage() {
   // Initial load
   useEffect(() => {
     loadAllBuybacksData(true);
+  }, [loadAllBuybacksData]);
+
+  useEffect(() => {
+    const handleGlobalRefresh = () => {
+      loadAllBuybacksData(false);
+    };
+    window.addEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
+    return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
   }, [loadAllBuybacksData]);
 
   // Live 1-second countdown clock tick
@@ -494,6 +504,7 @@ export default function ShareBuybacksPage() {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
+      <GlobalMacroRibbon compact />
       {/* ================================================================= */}
       {/* TOP HEADER & ISOLATED BUYBACKS REFRESH CLOCK BAR                  */}
       {/* ================================================================= */}
@@ -502,7 +513,7 @@ export default function ShareBuybacksPage() {
           <div>
             <div className="flex items-center gap-2 text-cyan-400 text-xs font-mono uppercase tracking-wider font-semibold mb-1">
               <BarChart3 className="h-4 w-4" />
-              <span>GLOBAL &amp; US SHARE BUYBACKS ANALYTICS • SEC EDGAR XBRL + WORLD BANK GDP</span>
+              <span>GLOBAL &amp; US SHARE BUYBACKS ANALYTICS • SEC EDGAR <MetricTip term="XBRL">XBRL</MetricTip> + WORLD BANK GDP</span>
             </div>
             <h1 className="text-lg sm:text-xl font-bold font-mono tracking-tight text-slate-100">
               Corporate Repurchase Liquidity Cycle &amp; Global Capital Return Matrix
@@ -1652,6 +1663,23 @@ export default function ShareBuybacksPage() {
           </div>
         </div>
       )}
+
+      <SectionVerdictAdvisor
+        sectionTitle="Corporate Share Buybacks • Liquidity Impulse &amp; Breadth Verdict"
+        whatItMeans="Measures mechanical corporate demand (repurchase USD &amp; % of SPY market cap / GDP) across 11 US GICS sectors and global equity hubs from audited SEC EDGAR cash-flow filings."
+        ifItChanges="When YoY buyback RoC decelerates alongside falling US Net Liquidity, the marginal equity bid weakens and high-multiple indexes lose structural downside support."
+        verdict={
+          usMacroData?.summary
+            ? `Latest US Corporate Buyback Impulse: ${usMacroData.summary.latest_yoy_roc_pct != null ? `${Number(usMacroData.summary.latest_yoy_roc_pct) >= 0 ? "+" : ""}${Number(usMacroData.summary.latest_yoy_roc_pct).toFixed(1)}% YoY` : "Active"} (${usMacroData.summary.latest_quarter || "Latest Quarter"}) under ${regimeCtx.hedgeye_monthly_quad_label || "Global"} regime.`
+            : "Awaiting live SEC EDGAR XBRL buyback aggregation."
+        }
+        lookNext={[
+          "/command-summary Synthetic PROFIT_MARGIN_LEAD & T-Bill issuance mix",
+          "/options-lab Blackout periods & SPY VRP around quarterly earnings waves",
+          "/stock-analysis Net buyback + dividend yield in single-stock X-Ray",
+        ]}
+        tone="cyan"
+      />
     </div>
   );
 }

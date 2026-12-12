@@ -1621,10 +1621,23 @@ class FortyTwoMacroLiveBuilder:
         live_us_quad = "DATA_UNAVAILABLE"
         try:
             try:
-                from backend.app.quant_engine.macro_nowcast import compute_us_quads
+                from backend.app.quant_engine.macro_nowcast import (
+                    compute_growth_nowcast,
+                    compute_inflation_nowcast,
+                    compute_quads_and_base_effects,
+                )
             except ImportError:
-                from app.quant_engine.macro_nowcast import compute_us_quads
-            q_live = compute_us_quads()
+                from app.quant_engine.macro_nowcast import (
+                    compute_growth_nowcast,
+                    compute_inflation_nowcast,
+                    compute_quads_and_base_effects,
+                )
+            g_n = compute_growth_nowcast()
+            i_n = compute_inflation_nowcast()
+            q_live = compute_quads_and_base_effects(
+                growth_series=(g_n or {}).get("real_gdp_yoy", 2.1),
+                inflation_series=(i_n or {}).get("headline_cpi_nowcast_yoy", 2.6),
+            )
             live_us_quad = str(q_live.get("current_quad") or "DATA_UNAVAILABLE").upper().replace("QUAD ", "QUAD_")
         except Exception:
             pass

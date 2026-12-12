@@ -146,6 +146,63 @@ def clear_fred_series_cache() -> None:
     _FRED_SERIES_CACHE.clear()
 
 
+def _persist_live_fred_series_to_db(series_id: str, s: pd.Series) -> None:
+    """Persists live FRED observations to `macro_series` while obeying `historical_policy.py`."""
+    if s is None or s.empty:
+        return
+    try:
+        try:
+            from app.db import SessionLocal
+            from app.db.historical_policy import should_update_existing_row, values_materially_equal
+            from app.models.db_models import MacroSeries
+        except ImportError:
+            from backend.app.db import SessionLocal
+            from backend.app.db.historical_policy import should_update_existing_row, values_materially_equal
+            from backend.app.models.db_models import MacroSeries
+
+        clean_sid = (series_id or "").strip().upper()
+        now_dt = datetime.now(timezone.utc)
+        today_d = now_dt.date()
+        tail_s = s.dropna().tail(400)
+        if tail_s.empty:
+            return
+        min_dt = pd.Timestamp(tail_s.index[0]).date()
+
+        with SessionLocal() as db:
+            existing = {
+                r.date: r
+                for r in db.query(MacroSeries)
+                .filter(MacroSeries.series_id == clean_sid, MacroSeries.date >= min_dt)
+                .all()
+            }
+            changed = 0
+            for idx_dt, val in tail_s.items():
+                rec_d = pd.Timestamp(idx_dt).date()
+                fval = float(val)
+                item = existing.get(rec_d)
+                if item is not None:
+                    if not should_update_existing_row(clean_sid, rec_d, today=today_d, full_historical_resync=False):
+                        continue
+                    if values_materially_equal(item.value, fval):
+                        continue
+                    item.value = fval
+                    item.updated_at = now_dt
+                    changed += 1
+                else:
+                    db.add(MacroSeries(
+                        series_id=clean_sid,
+                        source="FRED",
+                        date=rec_d,
+                        value=fval,
+                        updated_at=now_dt,
+                    ))
+                    changed += 1
+            if changed > 0:
+                db.commit()
+    except Exception:
+        pass
+
+
 def fetch_fred_series_live(series_id: str, limit: int = 400, ttl_sec: int = 900, force_network: bool = False) -> pd.Series:
     """
     High-performance macroeconomic series provider with multi-tier failover:
@@ -179,6 +236,7 @@ def fetch_fred_series_live(series_id: str, limit: int = 400, ttl_sec: int = 900,
                     if vals:
                         s = pd.Series(vals, index=pd.DatetimeIndex(dates), name=series_id)
                         _FRED_SERIES_CACHE[series_id] = {"ts": now, "series": s}
+                        _persist_live_fred_series_to_db(series_id, s)
                         return s
         except Exception:
             pass
@@ -211,6 +269,7 @@ def fetch_fred_series_live(series_id: str, limit: int = 400, ttl_sec: int = 900,
                             name=series_id,
                         )
                         _FRED_SERIES_CACHE[series_id] = {"ts": now, "series": s}
+                        _persist_live_fred_series_to_db(series_id, s)
                         return s
         except Exception:
             pass
@@ -229,6 +288,7 @@ def fetch_fred_series_live(series_id: str, limit: int = 400, ttl_sec: int = 900,
                 df = df.dropna(subset=[date_col, val_col]).sort_values(date_col).tail(limit)
                 s = pd.Series(df[val_col].values, index=pd.DatetimeIndex(df[date_col]), name=series_id)
                 _FRED_SERIES_CACHE[series_id] = {"ts": now, "series": s}
+                _persist_live_fred_series_to_db(series_id, s)
                 return s
     except Exception:
         pass

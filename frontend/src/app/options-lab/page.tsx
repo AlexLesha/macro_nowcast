@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip, ChartGuideTip } from "@/components/FinancialTooltip";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -354,6 +356,7 @@ export default function OptionsLabPage() {
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100">
       <div className="max-w-7xl mx-auto px-4 md:px-6 py-6 space-y-6">
+        <GlobalMacroRibbon />
 
         {/* TOP HEADER & LIVE UNDERLYING TICKER SELECTOR (DUAL-CLOCK ARCHITECTURE) */}
         <section className="rounded-xl border border-slate-800 bg-[#111827] p-4 md:p-5 shadow-lg space-y-4">
@@ -1412,7 +1415,7 @@ export default function OptionsLabPage() {
                   </span>
                   <div className="flex flex-wrap items-center gap-3 text-[11px]">
                     <span className="text-slate-400">
-                      EWMA (&lambda;=0.94): <strong className="text-cyan-300">{obsSurf?.ewma_rv_pct != null ? `${obsSurf.ewma_rv_pct}%` : "DATA_UNAVAILABLE"}</strong>
+                      <MetricTip term="EWMA">EWMA</MetricTip> (&lambda;=0.94): <strong className="text-cyan-300">{obsSurf?.ewma_rv_pct != null ? `${obsSurf.ewma_rv_pct}%` : "DATA_UNAVAILABLE"}</strong>
                     </span>
                     <span className="text-slate-400">
                       RV5&minus;RV60: <strong className={Number(obsSurf?.rv_curve_5d_60d ?? 0) > 0 ? "text-amber-300" : "text-emerald-300"}>
@@ -1536,6 +1539,22 @@ export default function OptionsLabPage() {
                 )}
               </div>
             </div>
+
+            <SectionVerdictAdvisor
+              sectionTitle="Observable Volatility Surface Verdict"
+              whatItMeans="Measures realized volatility cones (5D–252D), zero-mean VRP Z-score, 20D Spot-Vol correlation, and 25D skew without relying on unverified single-stock dealer OI assumptions."
+              ifItChanges="If 20D Spot-Vol Corr flips > +0.30 during a rally, dealers are chasing upside calls—never fade Call Walls; if Circuit Breaker turns RED, short-vol is hard-halted."
+              verdict={
+                payoffRec?.rationale ||
+                `VRP 30D sits at ${obsSurf?.vrp_30d ?? "N/A"} pts (${obsSurf?.vrp_z_252d ?? "N/A"}σ) with posture ${payoffRec?.structure || "Defined-Risk Verticals"}.`
+              }
+              tone={payoffRec?.short_vol_banned ? "rose" : "cyan"}
+              lookNext={[
+                "Check ^MOVE bond volatility and VIX9D/VIX term slope below in Module 2 before sizing credit spreads.",
+                "Verify Module 1 Circuit Breaker status (SOFR-IORB, WRESBAL/GDP, HY OAS) in the Global Macro Ribbon.",
+                "Monitor 25D Risk Reversal percentile and COR1M correlation for tail-hedging repricing.",
+              ]}
+            />
           </section>
         )}
 
@@ -2104,6 +2123,23 @@ export default function OptionsLabPage() {
               </ul>
             </div>
           </div>
+
+          <SectionVerdictAdvisor
+            sectionTitle="Module 6 Institutional Vol Scanner & VRP Advisory"
+            whatItMeans="Isolates extreme 0DTE dealer gamma imbalances and high-VRP equity/ETF chains while gating short-vol harvesting dynamically behind Clock A Circuit Breaker."
+            ifItChanges="If Circuit Breaker is RED or VIX9D/VIX > 1.05x, halt credit spreads immediately and rotate into $SGOV T-Bills or defined-risk debit convexity."
+            verdict={
+              payoffRec?.short_vol_banned
+                ? `HALT SHORT-VOL: Circuit Breaker (${obsSurf?.circuit_breaker_status || "RED"}) overrides raw VRP spreads. Hold $SGOV collateral or buy defined-risk debit spreads.`
+                : `Circuit Breaker permits defined-risk VRP credit spreads around Put/Call Walls (${(data?.vrp_and_gamma_suite?.vrp_harvesting_trades || []).length} candidates active) capped at 1.0% NAV risk.`
+            }
+            tone={payoffRec?.short_vol_banned ? "rose" : "emerald"}
+            lookNext={[
+              "Confirm SPY Spot remains above Gamma Flip before selling short-dated defined-risk put spreads.",
+              "Track 0DTE Heat (<35% ADV allows walls to hold; >45% triggers intraday pin/unpin acceleration).",
+              "Cross-check Global Macro Ribbon Lead Pulse & ^MOVE percentile before holding short gamma through FOMC/CPI.",
+            ]}
+          />
         </section>
 
         {/* =====================================================================
@@ -2466,7 +2502,7 @@ export default function OptionsLabPage() {
 
                       <div className="text-[11px] text-slate-300 space-y-1">
                         <div className="text-amber-300 font-semibold">
-                          ► 0DTE Heat: {(alert.zero_dte_heat_ratio * 100).toFixed(0)}% Volume Share
+                          ► <MetricTip term="0DTE">0DTE</MetricTip> Heat: {(alert.zero_dte_heat_ratio * 100).toFixed(0)}% Volume Share
                         </div>
                         <p className="text-slate-200 text-xs font-sans leading-relaxed">
                           {alert.actionable_setup}
@@ -2481,15 +2517,28 @@ export default function OptionsLabPage() {
 
           {/* PART B: QUANTCONNECT VOLATILITY RISK PREMIUM (VRP) HARVESTING */}
           <div className="space-y-3 pt-2">
-            <div className="flex items-center justify-between text-xs font-mono font-bold text-cyan-400">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-bold text-cyan-400">
               <div className="flex items-center gap-2">
                 <Activity className="w-4 h-4 text-cyan-400" />
-                <span>SYSTEMATIC VRP HARVESTING CANDIDATES (IV30 &minus; RV21 &gt; 8.0%)</span>
+                <span>SYSTEMATIC <MetricTip term="ZERO-MEAN VRP">VRP</MetricTip> HARVESTING CANDIDATES (<MetricTip term="ATM_IV">IV30</MetricTip> &minus; <MetricTip term="RV21">RV21</MetricTip> &gt; 8.0%)</span>
               </div>
-              <span className="text-slate-400 text-[11px]">
-                Optimal: High PoP Credit Spreads
-              </span>
+              <div className="flex items-center gap-2">
+                {payoffRec?.short_vol_banned && (
+                  <span className="px-2 py-0.5 rounded bg-rose-950 border border-rose-500 text-rose-200 font-bold">
+                    SHORT-VOL HALTED — CIRCUIT BREAKER {obsSurf?.circuit_breaker_status || "RED"}
+                  </span>
+                )}
+                <span className="text-slate-400 text-[11px]">
+                  Optimal: High <MetricTip term="POP">PoP</MetricTip> Credit Spreads
+                </span>
+              </div>
             </div>
+
+            {payoffRec?.short_vol_banned && (
+              <div className="p-3 rounded-lg bg-rose-950/50 border border-rose-500/60 text-xs font-mono text-rose-200">
+                CIRCUIT BREAKER GATE ACTIVE ({obsSurf?.circuit_breaker_status || "RED"}): All short-vol credit spread executions are HALTED until funding plumbing &amp; VIX9D/VIX normalize. Cards below are Observation-Only.
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {(data?.vrp_and_gamma_suite?.vrp_harvesting_trades || []).slice(0, 9).map((vrp: any) => {
@@ -2544,13 +2593,13 @@ export default function OptionsLabPage() {
 
                     <div className="space-y-1.5 pt-1">
                       <div className="text-xs font-semibold text-emerald-400">
-                        {vrp.strategy_title}
+                        {payoffRec?.short_vol_banned ? `[BLOCKED ON CB] ${vrp.strategy_title}` : vrp.strategy_title}
                       </div>
                       <p className="text-slate-300 text-xs font-sans leading-relaxed">
                         {vrp.actionable_direction}
                       </p>
                       <div className="text-[10px] text-cyan-300 font-mono">
-                        PoP: {vrp.expected_win_rate}
+                        <MetricTip term="POP">PoP</MetricTip>: {vrp.expected_win_rate}
                       </div>
                     </div>
                   </div>
@@ -2558,6 +2607,23 @@ export default function OptionsLabPage() {
               })}
             </div>
           </div>
+
+          <SectionVerdictAdvisor
+            sectionTitle="Module 6 Institutional Vol Scanner & VRP Advisory"
+            whatItMeans="Isolates extreme 0DTE dealer gamma imbalances and high-VRP equity/ETF chains while gating short-vol harvesting dynamically behind Clock A Circuit Breaker."
+            ifItChanges="If Circuit Breaker is RED or VIX9D/VIX > 1.05x, halt credit spreads immediately and rotate into $SGOV T-Bills or defined-risk debit convexity."
+            verdict={
+              payoffRec?.short_vol_banned
+                ? `HALT SHORT-VOL: Circuit Breaker (${obsSurf?.circuit_breaker_status || "RED"}) overrides raw VRP spreads. Hold $SGOV collateral or buy defined-risk debit spreads.`
+                : `Circuit Breaker permits defined-risk VRP credit spreads around Put/Call Walls (${(data?.vrp_and_gamma_suite?.vrp_harvesting_trades || []).length} candidates active) capped at 1.0% NAV risk.`
+            }
+            tone={payoffRec?.short_vol_banned ? "rose" : "emerald"}
+            lookNext={[
+              "Confirm SPY Spot remains above Gamma Flip before selling short-dated defined-risk put spreads.",
+              "Track 0DTE Heat (<35% ADV allows walls to hold; >45% triggers intraday pin/unpin acceleration).",
+              "Cross-check Global Macro Ribbon Lead Pulse & ^MOVE percentile before holding short gamma through FOMC/CPI.",
+            ]}
+          />
         </section>
       </div>
     </div>

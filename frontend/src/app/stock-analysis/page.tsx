@@ -21,6 +21,8 @@ import {
   RankMedal,
   calculateDynamicRanks,
 } from "@/components/FinancialTooltip";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 
 type ViewMode = "BOTH" | "GRAPHS" | "TABLE";
 
@@ -33,9 +35,10 @@ export default function SingleStockAnalysisPage() {
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [groqStatus, setGroqStatus] = useState<any>(null);
   const [walkViewMode, setWalkViewMode] = useState<ViewMode>("BOTH");
-  const [macroRegime, setMacroRegime] = useState<string>("STAGFLATION (Quad 3)");
-  const [activeQuad, setActiveQuad] = useState<string>("Quad 3");
-  const [activeRegimeName, setActiveRegimeName] = useState<string>("STAGFLATION");
+  const [macroRegime, setMacroRegime] = useState<string>("SYNCING...");
+  const [activeQuad, setActiveQuad] = useState<string>("—");
+  const [activeRegimeName, setActiveRegimeName] = useState<string>("SYNCING");
+  const [circuitBreakerRed, setCircuitBreakerRed] = useState<boolean>(false);
   const [simShiftPct, setSimShiftPct] = useState<number>(0);
   const [dossierMode, setDossierMode] = useState<1 | 2>(1);
   const [vpOverlay, setVpOverlay] = useState<any>(null);
@@ -75,20 +78,35 @@ export default function SingleStockAnalysisPage() {
   };
 
   useEffect(() => {
-    fetch(getApiUrl("/api/v1/executive-summary"), { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json) => {
-        const rawQ = json?.kpi_1_us_quad?.active_quad || json?.current_quad;
-        const rawR = json?.kpi_2_grid_regime?.primary_regime || json?.current_regime;
-        if (rawQ || rawR) {
-          const qNorm = String(rawQ || "Quad 3").replace("QUAD_", "Quad ").replace(/^Q(\d)/, "Quad $1");
-          const rNorm = String(rawR || "STAGFLATION").toUpperCase();
-          setActiveQuad(qNorm);
-          setActiveRegimeName(rNorm);
-          setMacroRegime(`${rNorm} (${qNorm})`);
-        }
-      })
-      .catch(() => { });
+    const loadMacroContext = () => {
+      fetch(getApiUrl("/api/v1/command-summary"), { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          const b1 = json?.band_1_macro_command || {};
+          const traj = b1?.clock_b_regime_trajectory || {};
+          const cbObj = b1?.clock_a_circuit_breaker || {};
+          const barbellObj = b1?.ibkr_barbell || {};
+          const b2 = json?.band_2_vol_gate || {};
+          const rawQ = traj?.hedgeye_quad || json?.current_quad;
+          const rawR = traj?.active_regime_label || json?.current_regime;
+          if (rawQ || rawR) {
+            const qNorm = String(rawQ || "—").replace("QUAD_", "Quad ").replace(/^Q(\d)/, "Quad $1");
+            const rNorm = String(rawR || "UNKNOWN").toUpperCase();
+            setActiveQuad(qNorm);
+            setActiveRegimeName(rNorm);
+            setMacroRegime(`${rNorm} (${qNorm})`);
+          }
+          const cb = String(cbObj?.status || "").toUpperCase();
+          setCircuitBreakerRed(
+            cb === "RED" ||
+              String(b2?.permitted_options_posture || "").includes("HALT_ALL_SHORT_VOL")
+          );
+        })
+        .catch(() => { });
+    };
+    loadMacroContext();
+    window.addEventListener("macro-nowcast-global-refresh", loadMacroContext);
+    return () => window.removeEventListener("macro-nowcast-global-refresh", loadMacroContext);
   }, []);
 
   // Technique 2: Two-Stage SWR Loading (<50ms initial cached render + background revalidation)
@@ -353,6 +371,7 @@ export default function SingleStockAnalysisPage() {
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100">
       <div className="max-w-7xl mx-auto px-4 md:px-6 py-6 space-y-6">
+        <GlobalMacroRibbon />
 
         {/* STICKY TOP COCKPIT WITH SEARCH INPUT */}
         <section className="sticky top-16 z-30 rounded-xl border border-slate-800 bg-[#111827]/95 backdrop-blur-md p-4 shadow-xl space-y-3">
@@ -1177,7 +1196,7 @@ export default function SingleStockAnalysisPage() {
                       <MetricTip term="126D BETA" placement="bottom" align="left">OLS Systematic R² vs Alpha</MetricTip>:
                     </span>
                     <span className="text-emerald-300 font-bold">
-                      R²={factor?.alpha_beta_decomposition?.systematic_macro_factor_r2_pct ?? 65}% • α={factor?.alpha_beta_decomposition?.jensens_alpha_annualized_pct ?? 4.5}%/yr
+                      R²={factor?.alpha_beta_decomposition?.systematic_macro_factor_r2_pct != null ? `${factor.alpha_beta_decomposition.systematic_macro_factor_r2_pct}%` : "N/A"} • α={factor?.alpha_beta_decomposition?.jensens_alpha_annualized_pct != null ? `${factor.alpha_beta_decomposition.jensens_alpha_annualized_pct}%/yr` : "N/A"}
                     </span>
                   </div>
                 </div>
@@ -1188,7 +1207,7 @@ export default function SingleStockAnalysisPage() {
                       <MetricTip term="NET DEBT" placement="bottom" align="left">Audited Balance Sheet & Solvency Matrix</MetricTip>
                     </span>
                     <span className="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-xs font-bold">
-                      {solvencyMatrix?.status || "NET CASH FORTRESS"}
+                      {solvencyMatrix?.status || "DATA_UNAVAILABLE"}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -1208,7 +1227,7 @@ export default function SingleStockAnalysisPage() {
                       <MetricTip term="NET DEBT / EBITDA" placement="bottom" align="left">Net Debt / EBITDA & Coverage</MetricTip>:
                     </span>
                     <span className="text-white font-bold">
-                      {solvencyMatrix?.net_debt_to_ebitda ?? rate?.net_debt_to_ebitda ?? -0.68}x (EBIT Coverage: {solvencyMatrix?.interest_coverage_x ?? rate?.interest_coverage_x ?? 11.4}x)
+                      {solvencyMatrix?.net_debt_to_ebitda ?? rate?.net_debt_to_ebitda ?? "—"}x (EBIT Coverage: {solvencyMatrix?.interest_coverage_x ?? rate?.interest_coverage_x ?? "—"}x)
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -1267,7 +1286,7 @@ export default function SingleStockAnalysisPage() {
                       {data?.verdict?.dr_mo_proper_action || "NEUTRAL / ACCUMULATE ON PULLBACKS"}
                     </div>
                     <p className="text-slate-300 font-sans text-xs leading-relaxed">
-                      Calibrated to active {data?.macro_regime || macroRegime} regime, 15D probable range (${vams?.prob_low ?? "—"} – ${vams?.prob_high ?? "—"}), and 14D RSI ({vams?.rsi_14d ?? "52"}).
+                      Calibrated to active {data?.macro_regime || macroRegime} regime, 15D probable range (${vams?.prob_low ?? "—"} – ${vams?.prob_high ?? "—"}), and 14D RSI ({vams?.rsi_14d ?? "—"}).
                     </p>
                   </div>
 
@@ -1280,16 +1299,16 @@ export default function SingleStockAnalysisPage() {
                       </span>
                     </div>
                     <div className="text-emerald-400 font-bold text-sm">
-                      {dossier?.governance?.insider_ownership_pct ?? factor?.insider_own_pct ?? "2.8"}% Insider Stake
+                      {dossier?.governance?.insider_ownership_pct ?? factor?.insider_own_pct != null ? `${dossier?.governance?.insider_ownership_pct ?? factor?.insider_own_pct}% Insider Stake` : "Insider Stake: N/A"}
                     </div>
                     <div className="space-y-1 text-slate-300 font-sans text-xs leading-relaxed">
                       <div className="text-slate-200">
                         {dossier?.governance?.ceo_tenure ||
                           groqDossier?.detailed_dossier?.section_1_moat_and_governance?.leadership_and_governance ||
-                          "Experienced executive leadership team with long-term capital allocation alignment."}
+                          "DEF 14A leadership dossier unavailable for this ticker."}
                       </div>
                       <div className="text-slate-400">
-                        {dossier?.governance?.trailing_12m_form4_summary || "Form 4: Routine insider retention with zero distressed liquidation."}
+                        {dossier?.governance?.trailing_12m_form4_summary || "Form 4 insider ledger not yet hydrated."}
                       </div>
                     </div>
                   </div>
@@ -1299,20 +1318,37 @@ export default function SingleStockAnalysisPage() {
                     <div className="flex items-center justify-between">
                       <span className="text-emerald-400 block uppercase font-bold tracking-wider">SEC Item 401(f) Legal Audit</span>
                       <span className="px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-bold text-xs">
-                        10-YR CLEAN
+                        {dossier?.governance?.item_401f_legal_audit || groqDossier?.detailed_dossier?.section_3_growth_vectors_and_policy_risks?.sec_item_401f_audit ? "10-YR AUDITED" : "UNVERIFIED"}
                       </span>
                     </div>
                     <div className="text-emerald-300 font-bold text-sm">
-                      CLEAN REGULATORY RECORD
+                      {dossier?.governance?.item_401f_legal_audit || groqDossier?.detailed_dossier?.section_3_growth_vectors_and_policy_risks?.sec_item_401f_audit ? "SEC ITEM 401(f) REVIEWED" : "AUDIT PENDING"}
                     </div>
                     <p className="text-slate-200 font-sans text-xs leading-relaxed">
                       {dossier?.governance?.item_401f_legal_audit ||
                         groqDossier?.detailed_dossier?.section_3_growth_vectors_and_policy_risks?.sec_item_401f_audit ||
-                        "Forensic audit confirms zero executive criminal convictions, bankruptcy orders, or SEC injunctive sanctions in past 10 years."}
+                        "DEF 14A / Item 401(f) legal enforcement check unavailable — verify latest SEC filing before sizing."}
                     </p>
                   </div>
                 </div>
               </div>
+
+              <SectionVerdictAdvisor
+                sectionTitle="Section 5 • Options Volatility Surface & Structuring Verdict"
+                whatItMeans="Isolates true observable asset risk (15D Probable Range, VAMS trend, and beta vs SPY) while refusing to fabricate single-stock strike OI walls."
+                ifItChanges="If Clock A Circuit Breaker shifts RED or price breaches the 15D Probable Range floor, switch immediately from income selling to long-convexity hedges."
+                verdict={
+                  circuitBreakerRed
+                    ? `${activeTicker || "Asset"} sits inside a Circuit Breaker RED regime (${macroRegime}) — naked short-vol & Bull Put Credit Spreads are halted; deploy defined-risk Put Debit Spreads or Zero-Cost Collars.`
+                    : `${activeTicker || "Asset"} (Beta ${data?.beta_126d != null ? `${Number(data.beta_126d).toFixed(2)}x` : "N/A"}) trades within its calibrated 15D Probable Range (${vams?.prob_low != null && vams?.prob_high != null ? `$${Number(vams.prob_low).toFixed(2)}–$${Number(vams.prob_high).toFixed(2)}` : "N/A"}) under ${macroRegime}.`
+                }
+                lookNext={[
+                  "/options-lab Clock A & Module 1 SPY Net GEX before sizing index-correlated spreads",
+                  "15D Probable Range boundary touches paired with 14D RSI divergences",
+                  "/risk-ledger position sizing and VAMS Tail Stop adherence",
+                ]}
+                tone={circuitBreakerRed ? "rose" : "cyan"}
+              />
             </section>
 
             {/* SECTION 2: 12-QUARTER FORENSIC FINANCIAL WALK & DUAL-CHART VISUALIZER Data Scope: https://api.massive.com/stocks/financials/v1/income-statements (revenue, operating_income, cost_of_revenue, diluted_earnings_per_share) with automatic SEC EDGAR XBRL fallback */}
@@ -1567,9 +1603,15 @@ export default function SingleStockAnalysisPage() {
                           <MetricTip term="SLOAN ACCRUAL RATIO" placement="top" align="left">Sloan Accrual Ratio</MetricTip>
                         </td>
                         {(data?.financial_walk_12q || historical12Q)?.map((q: any, idx: number) => {
-                          const netInc = q.gaap_net_income_m ?? (q.net_income ? q.net_income / 1e6 : (q.revenue_m || 300) * 0.15);
-                          const ocf = q.operating_cash_flow_m ?? (q.ocf ? q.ocf / 1e6 : netInc * 1.2);
-                          const fcf = q.free_cash_flow_m ?? (q.fcf ? q.fcf / 1e6 : ocf * 0.85);
+                          const netInc = q.gaap_net_income_m ?? (q.net_income != null ? q.net_income / 1e6 : null);
+                          const fcf = q.free_cash_flow_m ?? (q.fcf != null ? q.fcf / 1e6 : null);
+                          if (netInc == null || fcf == null) {
+                            return (
+                              <td key={q.period_end || q.period || idx} className="py-2 px-2 text-right text-slate-500">
+                                —
+                              </td>
+                            );
+                          }
                           const sloan = Number((((netInc - fcf) / (Math.max(100, Math.abs(netInc) * 5))) * 100).toFixed(1));
                           return (
                             <td key={q.period_end || q.period || idx} className={`py-2 px-2 text-right ${sloan <= 0 ? "text-emerald-400" : "text-amber-400"}`}>
@@ -1759,7 +1801,7 @@ export default function SingleStockAnalysisPage() {
                     <p className="text-xs text-slate-400 mt-0.5">
                       Benchmark Universe:{" "}
                       <strong className="text-cyan-400">
-                        {data?.gics_industry || headerStrip?.gics_industry || "Clean Technology & Solar MLPE"}
+                        {data?.gics_industry || headerStrip?.gics_industry || "Unclassified Sector"}
                       </strong>{" "}
                       (77 GICS Classification • Direction-Aware Dynamic Rankings)
                     </p>
@@ -1841,7 +1883,7 @@ export default function SingleStockAnalysisPage() {
                           ev_ebitda: Number(p.ev_ebitda ?? p.ev_to_ebitda ?? 0),
                           pe: Number(p.pe ?? p.forward_pe ?? 0),
                           net_debt_ebitda: Number(p.net_debt_ebitda ?? p.net_debt_to_ebitda ?? 0),
-                          roe: Number(p.roe ?? p.roic_or_roe_pct ?? 15.0),
+                          roe: p.roe != null || p.roic_or_roe_pct != null ? Number(p.roe ?? p.roic_or_roe_pct) : null,
                           valuation_verdict: p.valuation_verdict || "PEER BENCHMARK",
                           is_target: false,
                         }));
@@ -1926,7 +1968,7 @@ export default function SingleStockAnalysisPage() {
                                 <td className="py-2.5 px-3 text-right whitespace-nowrap">
                                   <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                                     <RankMedal rank={ranksROE[peer.ticker]} />
-                                    <span className="text-blue-300">{peer.roe.toFixed(1)}%</span>
+                                    <span className="text-blue-300">{peer.roe != null ? `${Number(peer.roe).toFixed(1)}%` : "—"}</span>
                                   </div>
                                 </td>
                                 <td className="py-2.5 px-3 text-right whitespace-nowrap">
@@ -2062,6 +2104,23 @@ export default function SingleStockAnalysisPage() {
                   </div>
                 </div>
               </div>
+
+              <SectionVerdictAdvisor
+                sectionTitle="Section 5 • Options Volatility Surface & Structuring Verdict"
+                whatItMeans="Isolates true observable asset risk (15D Probable Range, VAMS trend, and beta vs SPY) while refusing to fabricate single-stock strike OI walls."
+                ifItChanges="If Clock A Circuit Breaker shifts RED or price breaches the 15D Probable Range floor, switch immediately from income selling to long-convexity hedges."
+                verdict={
+                  circuitBreakerRed
+                    ? `${activeTicker || "Asset"} sits inside a Circuit Breaker RED regime (${macroRegime}) — naked short-vol & Bull Put Credit Spreads are halted; deploy defined-risk Put Debit Spreads or Zero-Cost Collars.`
+                    : `${activeTicker || "Asset"} (Beta ${data?.beta_126d != null ? `${Number(data.beta_126d).toFixed(2)}x` : "N/A"}) trades within its calibrated 15D Probable Range (${vams?.prob_low != null && vams?.prob_high != null ? `$${Number(vams.prob_low).toFixed(2)}–$${Number(vams.prob_high).toFixed(2)}` : "N/A"}) under ${macroRegime}.`
+                }
+                lookNext={[
+                  "/options-lab Clock A & Module 1 SPY Net GEX before sizing index-correlated spreads",
+                  "15D Probable Range boundary touches paired with 14D RSI divergences",
+                  "/risk-ledger position sizing and VAMS Tail Stop adherence",
+                ]}
+                tone={circuitBreakerRed ? "rose" : "cyan"}
+              />
             </section>
 
             {/* SECTION 5: 6-METRIC OPTIONS VOLATILITY SURFACE & COMPREHENSIVE GREEKS PLAYBOOK */}
@@ -2070,8 +2129,12 @@ export default function SingleStockAnalysisPage() {
                 <div>
                   <h2 className="text-base font-bold text-white flex items-center gap-2">
                     <span>5. Options Volatility Surface, Greeks Matrix & Tactical Playbook</span>
-                    <span className="text-xs font-mono px-2 py-0.5 rounded bg-cyan-950 border border-cyan-500/40 text-cyan-300">
-                      VOLATILITY REGIME: {optionsSurface?.metrics_6?.[1]?.value?.includes("+") ? "POSITIVE VRP (EDGE: SELL VOL)" : "NEGATIVE VRP (EDGE: BUY VOL)"}
+                    <span className={`text-xs font-mono px-2 py-0.5 rounded border ${circuitBreakerRed ? "bg-rose-950 border-rose-500/60 text-rose-300 font-bold" : "bg-cyan-950 border-cyan-500/40 text-cyan-300"}`}>
+                      {circuitBreakerRed
+                        ? "CLOCK A CIRCUIT BREAKER RED — SHORT VOL BANNED"
+                        : optionsSurface?.mean_implied_volatility_pct != null
+                          ? `OBSERVABLE MEAN IV: ${optionsSurface.mean_implied_volatility_pct}%`
+                          : "OBSERVABLE VOLATILITY & PROBABLE RANGE"}
                     </span>
                   </h2>
                   <p className="text-xs text-slate-400 mt-0.5">
@@ -2100,70 +2163,83 @@ export default function SingleStockAnalysisPage() {
 
                 {(() => {
                   const spot = Number(data?.live_price ?? line1?.live_price ?? quant?.price ?? 0);
-                  const mcap = Number(data?.market_cap_bn ?? line1?.market_cap_bn ?? quant?.market_cap_bn ?? 0);
-                  const isMegaCap = mcap >= 200 || ["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA"].includes(activeTicker);
-                  const pWall = Number(optionsSurface?.put_wall ?? (spot * 0.90));
-                  const cWall = Number(optionsSurface?.call_wall ?? (spot * 1.12));
-                  const gFlip = Number((spot * 0.96).toFixed(2));
-                  const gexShift = isMegaCap ? "+$1.2B / 1%" : "+$48M / 1%";
+                  const hasChainWalls = Boolean(optionsSurface?.has_chain_walls && optionsSurface?.put_wall != null && optionsSurface?.call_wall != null);
+                  const pWall = hasChainWalls ? Number(optionsSurface.put_wall) : null;
+                  const cWall = hasChainWalls ? Number(optionsSurface.call_wall) : null;
+                  const probLow = vams?.prob_low ?? optionsSurface?.prob_low_iv ?? null;
+                  const probHigh = vams?.prob_high ?? optionsSurface?.prob_high_iv ?? null;
+                  const meanIv = optionsSurface?.mean_implied_volatility_pct ?? null;
+                  const contractsSampled = Number(optionsSurface?.contracts_sampled ?? 0);
 
                   const cards = [
                     {
                       id: "card_1_gex",
                       title: "1. Net Dealer Gamma Exposure (GEX) & Flip Price",
                       metricTerm: "DEALER GEX",
-                      value: `LONG GAMMA (${gexShift})`,
-                      subvalue: `Flip Price: $${gFlip.toFixed(2)} (Corridor: $${pWall.toFixed(2)} – $${cWall.toFixed(2)})`,
-                      tone: "emerald",
-                      plainEnglish: "Shows whether options dealers are forced to stabilize prices (Long Gamma) or accelerate momentum (Short Gamma).",
-                      impactOfChanges: "Moving from Long Gamma to Short Gamma causes intraday price swings to widen significantly.",
-                      amplitude: isMegaCap
-                        ? "Large-Cap Tech (NVDA/AAPL): A shift of ±$1.0B to $1.5B in GEX or crossing within 1.0% of the Flip Price."
-                        : "Mid-Cap / High-Beta (ENPH/RUN): A shift of ±$40M to $80M or crossing within 2.5% of the Flip Price.",
+                      value: hasChainWalls
+                        ? `${optionsSurface?.gex_regime || "LIVE CHAIN"} (Flip: $${Number(optionsSurface.flip_price).toFixed(2)})`
+                        : "UNAVAILABLE (No Strike-Level Chain)",
+                      subvalue: hasChainWalls
+                        ? `Corridor: $${pWall!.toFixed(2)} – $${cWall!.toFixed(2)}`
+                        : "Single-stock strike-by-strike GEX requires live chain OI; index GEX is tracked in /options-lab.",
+                      tone: hasChainWalls ? "emerald" : "amber",
+                      plainEnglish: "Shows whether options dealers hold long or short strike gamma around current spot.",
+                      impactOfChanges: "Single-stock GEX is withheld unless backed by an observable strike chain — never extrapolated from arbitrary % offsets.",
+                      amplitude: "Monitor /options-lab Module 1 (SPY index GEX & Clock A Circuit Breaker) for systemic market pinning.",
                     },
                     {
                       id: "card_2_skew",
                       title: "2. 25-Delta Put/Call Volatility Skew",
                       metricTerm: "25D SKEW",
-                      value: "+4.8% Put Skew (Downside Protection Premium)",
-                      subvalue: "Puts trade at structural premium to calls across 30–60 DTE",
-                      tone: "amber",
-                      plainEnglish: "Compares the price of downside crash insurance (puts) against upside speculation (calls).",
-                      impactOfChanges: "Rising skew indicates institutions are bidding up protection; falling skew shows call FOMO.",
-                      amplitude: "A change of > 1.5 to 2.0 volatility points over a rolling 5-day period signifies aggressive institutional repositioning.",
+                      value: meanIv != null ? `Massive Mean IV: ${meanIv}%` : "DATA_UNAVAILABLE",
+                      subvalue: meanIv != null
+                        ? "Strike-delta skew withheld unless full delta surface is queried; displaying aggregate Massive IV."
+                        : "Live 25D Put/Call skew requires an observable single-stock options delta feed.",
+                      tone: meanIv != null ? "cyan" : "amber",
+                      plainEnglish: "Compares downside crash insurance (puts) against upside calls across 30–60 DTE.",
+                      impactOfChanges: "Rising put skew indicates institutional tail-risk hedging demand.",
+                      amplitude: "Check /options-lab Observable Vol Surface (SPY COR1M & 25D Skew) for systemic stress.",
                     },
                     {
                       id: "card_3_0dte",
-                      title: "3. 0DTE & Short-Dated Volume Heat",
+                      title: "3. 0DTE & Contract Activity Snapshot",
                       metricTerm: "0DTE HEAT",
-                      value: "34.2% of Total Daily Options Volume",
-                      subvalue: "Concentrated flow pins intraday spot near major strikes",
+                      value: contractsSampled > 0 ? `${contractsSampled} Contracts Sampled` : "DATA_UNAVAILABLE",
+                      subvalue: contractsSampled > 0
+                        ? `Total Sampled OI: ${Number(optionsSurface?.total_open_interest ?? 0).toLocaleString()}`
+                        : "Most single equities do not carry daily 0DTE chains; requires live chain telemetry.",
                       tone: "cyan",
-                      plainEnglish: "The percentage of daily options volume concentrated in same-day expiring contracts.",
-                      impactOfChanges: "High 0DTE concentration causes stock prices to get 'pinned' to major strike levels near market close.",
-                      amplitude: "Ratios exceeding 40% on non-earnings days represent high dealer hedging dominance.",
+                      plainEnglish: "Measures live options contract sampling and aggregate open interest.",
+                      impactOfChanges: "High short-dated concentration pulls spot toward high-OI strikes into Friday OPEX.",
+                      amplitude: "For index OPEX pinning & unpin risk, inspect /options-lab Module 1.",
                     },
                     {
                       id: "card_4_range",
                       title: "4. 15-Day Probable Range Channel",
                       metricTerm: "PROBABLE RANGE",
-                      value: `$${(vams?.prob_low ?? spot * 0.92).toFixed(2)} – $${(vams?.prob_high ?? spot * 1.09).toFixed(2)}`,
-                      subvalue: "~80% probability envelope calibrated to 30-day implied volatility",
+                      value: probLow != null && probHigh != null
+                        ? `$${Number(probLow).toFixed(2)} – $${Number(probHigh).toFixed(2)}`
+                        : "DATA_UNAVAILABLE",
+                      subvalue: "Calibrated from realized 21D ATR/EWMA volatility & VAMS regime",
                       tone: "cyan",
-                      plainEnglish: "Statistical price boundaries derived from the stock's 30-day implied volatility (~80% probability envelope).",
-                      impactOfChanges: "Touching the lower bound indicates an oversold tactical pivot; crossing the upper bound flags exhaustion.",
-                      amplitude: "Expanding range width by > 20% in a week indicates market makers are pricing in an imminent volatility event.",
+                      plainEnglish: "Statistical ~80% confidence corridor anchored to observed asset volatility.",
+                      impactOfChanges: "Testing the lower bound marks a statistical stretch; breaking below flags negative momentum.",
+                      amplitude: "Expanding range width signals volatility expansion and requires smaller share size.",
                     },
                     {
                       id: "card_5_walls",
                       title: "5. Call Wall & Put Wall Open Interest",
                       metricTerm: "PUT WALL",
-                      value: `Put Wall: $${pWall.toFixed(2)} | Call Wall: $${cWall.toFixed(2)}`,
-                      subvalue: "Primary institutional inventory magnet and structural barrier",
-                      tone: "emerald",
-                      plainEnglish: "Major strike levels where market makers hold the largest inventory. The Call Wall acts as resistance; the Put Wall acts as support.",
-                      impactOfChanges: "If the stock breaks through the Put Wall, dealers must aggressively short underlying shares, accelerating selloffs.",
-                      amplitude: "An open interest migration of > 8,000 to 15,000 contracts to a new strike price.",
+                      value: hasChainWalls
+                        ? `Put Wall: $${pWall!.toFixed(2)} | Call Wall: $${cWall!.toFixed(2)}`
+                        : "Requires Strike OI Chain",
+                      subvalue: hasChainWalls
+                        ? "Observed peak strike open interest barriers"
+                        : "Use VAMS Tail Stop & VWAP support/resistance rather than fabricated strike walls.",
+                      tone: hasChainWalls ? "emerald" : "amber",
+                      plainEnglish: "Peak put and call open-interest strikes that act as structural support and resistance when observable.",
+                      impactOfChanges: "Without live single-stock strike OI, anchor stops to VAMS probable range low.",
+                      amplitude: "Re-evaluate immediately if active macro regime shifts into Quad 3/Quad 4.",
                     },
                     {
                       id: "card_6_playbook",
@@ -2171,9 +2247,9 @@ export default function SingleStockAnalysisPage() {
                       metricTerm: "VAMS",
                       value: `${data?.macro_regime || macroRegime} Calibrated`,
                       subvalue: "Trade (<3W) • Trend (3–6M) • Tail (3+Y) Execution Matrix",
-                      tone: "amber",
+                      tone: circuitBreakerRed ? "amber" : "emerald",
                       plainEnglish: "Multi-horizon execution framework isolating short-term volatility from long-term compounders.",
-                      impactOfChanges: "In Quad 3 (Stagflation) or Quad 4 (Deflation), scale all Trade and Trend position sizing down by 50%.",
+                      impactOfChanges: "In Quad 3 (Stagflation), Quad 4 (Deflation), or CB RED, ban naked short-vol and halve gross Trade size.",
                       amplitude: "Active Quad transition or VAMS regime flip triggers immediate systematic rebalancing.",
                       isPlaybook: true,
                     },
@@ -2230,11 +2306,11 @@ export default function SingleStockAnalysisPage() {
                                 <div className="p-2 rounded bg-black/40 border border-slate-800 space-y-1 font-mono text-xs">
                                   <div>
                                     <span className="text-cyan-400 font-bold">Trade (&lt; 3 Weeks): </span>
-                                    <span className="text-slate-300">Governed by 15-Day Probable Range (${(vams?.prob_low ?? spot * 0.92).toFixed(2)}–${(vams?.prob_high ?? spot * 1.09).toFixed(2)}) and 14D RSI ({line2?.rsi_14d ?? 48.5}).</span>
+                                    <span className="text-slate-300">Governed by 15-Day Probable Range ({vams?.prob_low != null && vams?.prob_high != null ? `$${Number(vams.prob_low).toFixed(2)}–$${Number(vams.prob_high).toFixed(2)}` : "N/A"}) and 14D RSI ({line2?.rsi_14d ?? "—"}).</span>
                                   </div>
                                   <div>
                                     <span className="text-amber-300 font-bold">Trend (3–6 Months): </span>
-                                    <span className="text-slate-300">Governed by 21D vs 63D EMA (VAMS: {line2?.vams_state_label || "BULLISH"}), forward EPS revisions, and active Quad alignment.</span>
+                                    <span className="text-slate-300">Governed by 21D vs 63D EMA (VAMS: {line2?.vams_state_label || "NEUTRAL"}), forward EPS revisions, and active Quad alignment.</span>
                                   </div>
                                   <div>
                                     <span className="text-emerald-400 font-bold">Tail (3+ Years): </span>
@@ -2255,19 +2331,19 @@ export default function SingleStockAnalysisPage() {
                 })()}
               </div>
 
-              {/* GREEKS & MICROSTRUCTURE SENSITIVITY MATRIX */}
+              {/* GREEKS & OBSERVABLE VOLATILITY MATRIX */}
               <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 space-y-3 font-mono text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
                   <div>
                     <h3 className="text-sm font-bold uppercase text-amber-300 flex items-center gap-1.5">
-                      <span>Options Greeks & Dealer Hedging Sensitivity Matrix</span>
+                      <span>Options Risk Reference & Volatility Sensitivity Rules</span>
                     </h3>
                     <p className="text-xs text-slate-400 font-sans">
-                      Mechanical market maker hedging constraints across spot price corridors
+                      Structural Greeks mechanics anchored strictly to observable volatility & Clock A regime (unobserved chain strikes show Unavailable)
                     </p>
                   </div>
                   <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                    GAMMA FLIP: {data?.live_price != null || line1?.live_price != null ? `$${(Number(data?.live_price ?? line1?.live_price) * 0.96).toFixed(2)}` : "N/A"}
+                    15D PROBABLE FLOOR: {vams?.prob_low != null ? `$${Number(vams.prob_low).toFixed(2)}` : "N/A"}
                   </span>
                 </div>
 
@@ -2276,62 +2352,68 @@ export default function SingleStockAnalysisPage() {
                     <thead>
                       <tr className="border-b border-slate-800 text-slate-400 bg-slate-950/40">
                         <th className="py-2 px-3">Greek / Metric</th>
-                        <th className="py-2 px-3">Modeled Value</th>
-                        <th className="py-2 px-3">Dealer Hedging Flow (Mechanical)</th>
-                        <th className="py-2 px-3">Microstructure Regime & Rule</th>
+                        <th className="py-2 px-3">Observed Telemetry</th>
+                        <th className="py-2 px-3">Mechanical Execution Rule</th>
+                        <th className="py-2 px-3">Microstructure Guardrail</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60 text-slate-200">
                       <tr>
                         <td className="py-2.5 px-3 font-bold text-cyan-400 flex items-center gap-1">
-                          <MetricTip term="DELTA" placement="bottom" align="left">Delta (Δ) Sensitivity</MetricTip>
+                          <MetricTip term="DELTA" placement="bottom" align="left">Delta (Δ) & PROBABLE RANGE</MetricTip>
                           <FinancialTooltip term="DELTA" placement="bottom" align="left" />
                         </td>
-                        <td className="py-2.5 px-3 text-white">0.52 (ATM) / 0.25 (OTM)</td>
+                        <td className="py-2.5 px-3 text-white">
+                          {vams?.prob_low != null && vams?.prob_high != null ? `$${Number(vams.prob_low).toFixed(2)} – $${Number(vams.prob_high).toFixed(2)}` : "DATA_UNAVAILABLE"}
+                        </td>
                         <td className="py-2.5 px-3 text-emerald-400">
-                          Dealers buy shares into pullbacks at Put Wall ({optionsSurface?.put_wall != null ? `$${Number(optionsSurface.put_wall).toFixed(2)}` : (data?.live_price != null ? `$${(Number(data.live_price) * 0.90).toFixed(2)}` : "N/A")})
+                          Anchor defined-risk stops outside 15D Probable Range Floor
                         </td>
                         <td className="py-2.5 px-3 text-slate-300 font-sans text-xs">
-                          At Put Wall floor, short dealer puts force positive delta hedging; protects downside.
+                          Single-stock Put Wall withheld without live OI chain; use VAMS floor for sizing.
                         </td>
                       </tr>
                       <tr>
                         <td className="py-2.5 px-3 font-bold text-amber-400 flex items-center gap-1">
-                          <MetricTip term="GAMMA" placement="bottom" align="left">Gamma (Γ) & Net GEX</MetricTip>
+                          <MetricTip term="GAMMA" placement="bottom" align="left">Gamma (Γ) & Index GEX Anchor</MetricTip>
                           <FinancialTooltip term="GAMMA" placement="bottom" align="left" />
                         </td>
-                        <td className="py-2.5 px-3 text-emerald-300">+$28.4M / 1% (Long Γ)</td>
+                        <td className="py-2.5 px-3 text-amber-300">
+                          {optionsSurface?.has_chain_walls ? optionsSurface?.gex_regime : "Single-Stock GEX Unavailable"}
+                        </td>
                         <td className="py-2.5 px-3 text-cyan-300">
-                          Dealers sell rallies & buy dips (Mean-Reversion dampener)
+                          Cross-check SPY index GEX in /options-lab before selling wing spreads
                         </td>
                         <td className="py-2.5 px-3 text-slate-300 font-sans text-xs">
-                          Positive GEX pins price between Put Wall & Call Wall; suppresses intraday volatility.
+                          Beta {data?.beta_126d != null ? `${Number(data.beta_126d).toFixed(2)}x` : "—"} amplifies index short-gamma selloffs.
                         </td>
                       </tr>
                       <tr>
                         <td className="py-2.5 px-3 font-bold text-purple-400 flex items-center gap-1">
-                          <MetricTip term="VEGA" placement="bottom" align="left">Vega (ν) & VRP Term</MetricTip>
+                          <MetricTip term="VEGA" placement="bottom" align="left">Vega (ν) & Mean IV</MetricTip>
                           <FinancialTooltip term="VEGA" placement="bottom" align="left" />
                         </td>
-                        <td className="py-2.5 px-3 text-amber-300">+6.4 Vol Pts (Rich IV)</td>
                         <td className="py-2.5 px-3 text-amber-300">
-                          High implied vol implies expensive options pricing
+                          {optionsSurface?.mean_implied_volatility_pct != null ? `${optionsSurface.mean_implied_volatility_pct}% Mean IV` : "Live IV Unavailable"}
+                        </td>
+                        <td className="py-2.5 px-3 text-amber-300">
+                          {circuitBreakerRed ? "SHORT VOL BANNED (CB RED) — buy defined debit structures" : "Compare IV vs realized vol before structuring credit vs debit"}
                         </td>
                         <td className="py-2.5 px-3 text-slate-300 font-sans text-xs">
-                          VRP &gt; 4.0 favours selling defined-risk credit spreads to harvest systematic volatility decay.
+                          Respect Clock A Circuit Breaker ({circuitBreakerRed ? "RED" : "ACTIVE MONITORING"}) on all short-vega trades.
                         </td>
                       </tr>
                       <tr>
                         <td className="py-2.5 px-3 font-bold text-emerald-400 flex items-center gap-1">
-                          <MetricTip term="THETA" placement="top" align="left">Theta (Θ) Decay Velocity</MetricTip>
+                          <MetricTip term="THETA" placement="top" align="left">Theta (Θ) & Tenor Window</MetricTip>
                           <FinancialTooltip term="THETA" placement="top" align="left" />
                         </td>
-                        <td className="py-2.5 px-3 text-white">-$0.064/share/day (30D)</td>
+                        <td className="py-2.5 px-3 text-white">30–45 DTE Target Tenor</td>
                         <td className="py-2.5 px-3 text-emerald-400">
-                          Decay accelerates rapidly within 21 to 45 DTE
+                          Avoid holding short options inside earnings release windows
                         </td>
                         <td className="py-2.5 px-3 text-slate-300 font-sans text-xs">
-                          Sweet-spot for option selling is 30–45 DTE; captures 70% of theta with minimal tail gamma risk.
+                          Sweet-spot for defined credit only when Clock A Circuit Breaker is OPEN.
                         </td>
                       </tr>
                       <tr>
@@ -2339,12 +2421,14 @@ export default function SingleStockAnalysisPage() {
                           <MetricTip term="25D SKEW" placement="top" align="left">25Δ Put/Call Skew</MetricTip>
                           <FinancialTooltip term="SKEW_25D" placement="top" align="left" />
                         </td>
-                        <td className="py-2.5 px-3 text-rose-300">+4.2 Vol Pts (Put Bias)</td>
                         <td className="py-2.5 px-3 text-slate-300">
-                          Downside puts trade at structural premium to calls
+                          {optionsSurface?.contracts_sampled > 0 ? `${optionsSurface.contracts_sampled} Contracts Sampled` : "DATA_UNAVAILABLE"}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-300">
+                          Requires full strike delta chain for exact 25D skew spread
                         </td>
                         <td className="py-2.5 px-3 text-slate-300 font-sans text-xs">
-                          Institutional downside hedging elevates OTM put prices; creates rich entry for Bull Put sellers.
+                          Inspect /options-lab Observable Vol Surface for index-level 25D Put Skew.
                         </td>
                       </tr>
                     </tbody>
@@ -2352,15 +2436,15 @@ export default function SingleStockAnalysisPage() {
                 </div>
               </div>
 
-              {/* INTERACTIVE OPTIONS SCENARIO SIMULATOR */}
+              {/* INTERACTIVE PROBABLE RANGE & SHOCK SCENARIO SIMULATOR */}
               <div className="rounded-lg border border-cyan-500/30 bg-slate-900/80 p-4 space-y-3 font-mono text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-bold uppercase text-cyan-300">
-                      Interactive Options Scenario & Payoff Simulator
+                      Interactive Probable-Range & Spot Shock Scenario Simulator
                     </h3>
                     <p className="text-xs text-slate-400 font-sans">
-                      Select a simulated underlying stock shock to evaluate dealer mechanical reactions and options payoffs
+                      Stress-test spot price shocks against observable 15D Probable Range, VAMS stop levels, and Circuit Breaker status
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -2383,30 +2467,28 @@ export default function SingleStockAnalysisPage() {
                 {(() => {
                   const spot = Number(data?.live_price ?? line1?.live_price ?? quant?.price ?? 0);
                   const simPrice = Number((spot * (1 + simShiftPct / 100)).toFixed(2));
-                  const pWall = Number(optionsSurface?.put_wall ?? (spot * 0.9));
-                  const cWall = Number(optionsSurface?.call_wall ?? (spot * 1.12));
-                  const gFlip = Number((spot * 0.96).toFixed(2));
+                  const probLow = Number(vams?.prob_low ?? optionsSurface?.prob_low_iv ?? (spot * 0.92));
+                  const probHigh = Number(vams?.prob_high ?? optionsSurface?.prob_high_iv ?? (spot * 1.09));
 
-                  let statusText = "ORDERLY PINNING CORRIDOR";
-                  let dealerAction = "Dealers buy dips & sell rallies to preserve delta neutrality (Long Gamma Pin).";
-                  let payoffImpact = "+14% to +18% on Bull Put Credit Spreads due to theta decay";
+                  let statusText = "WITHIN 15D PROBABLE RANGE";
+                  let dealerAction = "Inside statistical ~80% volatility corridor; maintain standard VAMS position sizing.";
+                  let payoffImpact = circuitBreakerRed
+                    ? "CB RED: Defined-risk debit spreads / collars only (short vol banned)"
+                    : "Collars or defined-risk trend spreads aligned with VAMS direction";
                   let badgeColor = "border-emerald-500/40 bg-emerald-950/40 text-emerald-300";
 
-                  if (simPrice >= cWall) {
-                    statusText = "CALL WALL BREAKOUT / GAMMA SQUEEZE";
-                    dealerAction = "Dealers are short upside call gamma and MUST aggressively buy underlying stock to cover delta.";
-                    payoffImpact = "+140% to +220% on OTM Call Debit Spreads; Delta expands toward 1.0";
+                  if (simPrice >= probHigh) {
+                    statusText = "UPPER RANGE BREAKOUT (> +1.28σ)";
+                    dealerAction = "Spot extends above 15D 80% statistical envelope; trim momentum chases or roll covered-call strikes higher.";
+                    payoffImpact = "Call debit spread / trailing Chandelier stop locks upside convexity";
                     badgeColor = "border-cyan-500/40 bg-cyan-950/40 text-cyan-300";
-                  } else if (simPrice <= gFlip) {
-                    statusText = "NEGATIVE GAMMA REGIME / VOLATILITY ACCELERATION";
-                    dealerAction = "Dealers flip to Short Gamma and are forced to sell into declines; hedging amplifies downside moves.";
-                    payoffImpact = "Put credit spread maximum loss test; zero-cost collar protects 100% of underlying equity";
+                  } else if (simPrice <= probLow) {
+                    statusText = "LOWER RANGE BREACH / TAIL STOP TEST";
+                    dealerAction = "Spot breaches 15D lower volatility corridor; cut Trend sizing and enforce zero-cost collar or Put Debit protection.";
+                    payoffImpact = circuitBreakerRed
+                      ? "Put debit spreads & inverse hedges capture downside acceleration"
+                      : "Wait for VWAP reclaim + VAMS stabilize before adding risk";
                     badgeColor = "border-rose-500/40 bg-rose-950/40 text-rose-300";
-                  } else if (simPrice <= pWall * 1.02) {
-                    statusText = "PUT WALL TEST / MECHANICAL SUPPORT FLOOR";
-                    dealerAction = "Dealers buy massive volume to hedge short puts; creates formidable structural support floor.";
-                    payoffImpact = "Optimal entry point for Bull Risk Reversals or selling high-IV OTM put premium";
-                    badgeColor = "border-amber-500/40 bg-amber-950/40 text-amber-300";
                   }
 
                   return (
@@ -2419,21 +2501,21 @@ export default function SingleStockAnalysisPage() {
                         </span>
                       </div>
                       <div>
-                        <span className="text-slate-400 block text-xs">Market Microstructure State</span>
+                        <span className="text-slate-400 block text-xs">Statistical Corridor State</span>
                         <span className={`px-2 py-0.5 rounded text-xs font-bold border inline-block mt-0.5 ${badgeColor}`}>
                           {statusText}
                         </span>
                         <span className="text-slate-400 text-xs block mt-1">
-                          Distance to Put Wall: ${Number(simPrice - pWall).toFixed(2)} | Call Wall: ${Number(cWall - simPrice).toFixed(2)}
+                          15D Corridor: ${probLow.toFixed(2)} – ${probHigh.toFixed(2)}
                         </span>
                       </div>
                       <div className="md:col-span-2">
-                        <span className="text-slate-400 block text-xs">Dealer Mechanical Hedging Flow & Options Payoff</span>
+                        <span className="text-slate-400 block text-xs">Risk Management & Options Structuring</span>
                         <p className="text-slate-200 font-sans text-xs mt-0.5 leading-snug">
-                          <strong className="text-cyan-300">Dealer Flow: </strong>{dealerAction}
+                          <strong className="text-cyan-300">Action: </strong>{dealerAction}
                         </p>
                         <div className="text-emerald-400 font-mono text-xs mt-1">
-                          ► Modeled Impact: <span className="text-white">{payoffImpact}</span>
+                          ► Recommended Structure: <span className="text-white">{payoffImpact}</span>
                         </div>
                       </div>
                     </div>
@@ -2447,31 +2529,37 @@ export default function SingleStockAnalysisPage() {
                   <span className="uppercase font-bold text-amber-300">
                     Institutional Tactical Options Playbook Suite
                   </span>
-                  <span>4 Rules-Based Quant Setups</span>
+                  <span>
+                    {circuitBreakerRed ? "CB RED: Short-Vol Playbooks Halted" : "4 Rules-Based Quant Setups"}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-sans">
                   {/* Playbook A */}
-                  <div className="rounded-lg border border-slate-800 bg-slate-900/90 p-4 space-y-2.5">
+                  <div className={`rounded-lg border p-4 space-y-2.5 ${circuitBreakerRed ? "border-rose-500/40 bg-rose-950/15" : "border-slate-800 bg-slate-900/90"}`}>
                     <div className="flex justify-between items-center font-mono">
-                      <span className="text-emerald-400 font-bold uppercase flex items-center gap-1.5">
-                        <span>Playbook A: The Systematic VRP Harvest</span>
+                      <span className={`font-bold uppercase flex items-center gap-1.5 ${circuitBreakerRed ? "text-rose-400" : "text-emerald-400"}`}>
+                        <span>Playbook A: {circuitBreakerRed ? "VRP Harvest Halted (CB RED)" : "Systematic Defined-Risk VRP"}</span>
                         <FinancialTooltip term="VRP" />
                       </span>
-                      <span className="px-2 py-0.5 rounded bg-emerald-950 border border-emerald-500/40 text-emerald-300 text-xs font-mono">
-                        30–45 DTE Horizon
+                      <span className={`px-2 py-0.5 rounded text-xs font-mono border ${circuitBreakerRed ? "bg-rose-950 border-rose-500/50 text-rose-300" : "bg-emerald-950 border-emerald-500/40 text-emerald-300"}`}>
+                        {circuitBreakerRed ? "BANNED" : "30–45 DTE"}
                       </span>
                     </div>
-                    <div className="p-2.5 rounded bg-black/60 border border-slate-800 font-mono text-emerald-300 text-xs font-bold">
-                      ► Bull Put Credit Spread (Sell 25Δ Put @ Put Wall, Buy 10Δ Wing Put)
+                    <div className={`p-2.5 rounded bg-black/60 border border-slate-800 font-mono text-xs font-bold ${circuitBreakerRed ? "text-rose-300" : "text-emerald-300"}`}>
+                      {circuitBreakerRed
+                        ? "► PROHIBITED BY CLOCK A CIRCUIT BREAKER RED — Switch to Defined-Risk Put Debit Spread or Zero-Cost Collar"
+                        : "► Defined-Risk Bull Put Credit Spread ONLY when VAMS is Bullish & Clock A CB is GREEN"}
                     </div>
                     <p className="text-slate-300 leading-relaxed text-xs">
                       <strong>Edge Mechanics: </strong>
-                      When Volatility Risk Premium (VRP) is positive (IV30 &gt; RV21), options overprice actual realized volatility. Anchoring the short put outside the 15-day probable range captures rapid time decay while capping tail risk via the long wing.
+                      When Clock A Circuit Breaker is RED, index short-gamma accelerates single-stock correlation toward 1.0, invalidating credit-spread mean reversion. In calm positive-VRP regimes, anchor strikes strictly outside the 15-day probable range.
                     </p>
                     <div className="flex flex-wrap justify-between gap-2 font-mono text-xs text-slate-400 pt-1 border-t border-slate-800">
-                      <span>Breakeven: &gt;8% Downside Cushion</span>
-                      <span className="text-amber-300 font-bold">Target ROC: 22%–32% in 35 Days</span>
+                      <span>Anchor: 15D Probable Range Floor</span>
+                      <span className={circuitBreakerRed ? "text-rose-300 font-bold" : "text-amber-300 font-bold"}>
+                        {circuitBreakerRed ? "Override: Long Convexity Only" : "Cap Risk: Max 1% NAV per trade"}
+                      </span>
                     </div>
                   </div>
 
@@ -2495,12 +2583,13 @@ export default function SingleStockAnalysisPage() {
                     </p>
                     <div className="flex flex-wrap justify-between gap-2 font-mono text-xs text-slate-400 pt-1 border-t border-slate-800">
                       <span>
-                        Trigger: Volume Breakout above{" "}
+                        Trigger: Breakout above 15D Upper Bound (
                         {optionsSurface?.call_wall != null
-                          ? `$${Number(optionsSurface.call_wall).toFixed(2)}`
-                          : data?.live_price != null
-                            ? `$${(Number(data.live_price) * 1.1).toFixed(2)}`
+                          ? `Call Wall $${Number(optionsSurface.call_wall).toFixed(2)}`
+                          : vams?.prob_high != null
+                            ? `$${Number(vams.prob_high).toFixed(2)}`
                             : "—"}
+                        )
                       </span>
                       <span className="text-amber-300 font-bold">Asymmetry: 3.4 : 1 Risk/Reward</span>
                     </div>
@@ -2525,7 +2614,7 @@ export default function SingleStockAnalysisPage() {
                       In positive dealer gamma regimes, market makers buy underlying shares as spot approaches the Put Wall, creating mechanical floor support. Buying the dip into the Put Wall offers asymmetric upside with defined downside support.
                     </p>
                     <div className="flex flex-wrap justify-between gap-2 font-mono text-xs text-slate-400 pt-1 border-t border-slate-800">
-                      <span>Floor Level: {optionsSurface?.put_wall != null ? `$${Number(optionsSurface.put_wall).toFixed(2)}` : (data?.live_price != null ? `$${(Number(data.live_price) * 0.90).toFixed(2)}` : "—")} Support</span>
+                      <span>Floor Level: {optionsSurface?.put_wall != null ? `Put Wall $${Number(optionsSurface.put_wall).toFixed(2)}` : (vams?.prob_low != null ? `15D Floor $${Number(vams.prob_low).toFixed(2)}` : "—")} Support</span>
                       <span className="text-emerald-400 font-bold">Success Rate: ~82% in Quad 1/2/3</span>
                     </div>
                   </div>
@@ -2584,6 +2673,23 @@ export default function SingleStockAnalysisPage() {
                   </div>
                 </div>
               </div>
+
+              <SectionVerdictAdvisor
+                sectionTitle="Section 5 • Options Volatility Surface & Structuring Verdict"
+                whatItMeans="Isolates true observable asset risk (15D Probable Range, VAMS trend, and beta vs SPY) while refusing to fabricate single-stock strike OI walls."
+                ifItChanges="If Clock A Circuit Breaker shifts RED or price breaches the 15D Probable Range floor, switch immediately from income selling to long-convexity hedges."
+                verdict={
+                  circuitBreakerRed
+                    ? `${activeTicker || "Asset"} sits inside a Circuit Breaker RED regime (${macroRegime}) — naked short-vol & Bull Put Credit Spreads are halted; deploy defined-risk Put Debit Spreads or Zero-Cost Collars.`
+                    : `${activeTicker || "Asset"} (Beta ${data?.beta_126d != null ? `${Number(data.beta_126d).toFixed(2)}x` : "N/A"}) trades within its calibrated 15D Probable Range (${vams?.prob_low != null && vams?.prob_high != null ? `$${Number(vams.prob_low).toFixed(2)}–$${Number(vams.prob_high).toFixed(2)}` : "N/A"}) under ${macroRegime}.`
+                }
+                lookNext={[
+                  "/options-lab Clock A & Module 1 SPY Net GEX before sizing index-correlated spreads",
+                  "15D Probable Range boundary touches paired with 14D RSI divergences",
+                  "/risk-ledger position sizing and VAMS Tail Stop adherence",
+                ]}
+                tone={circuitBreakerRed ? "rose" : "cyan"}
+              />
             </section>
 
             {/* SECTION 6: INSTITUTIONAL MULTI-HORIZON DOSSIER & SEC FORENSIC DEEP-DIVE */}
@@ -2981,15 +3087,33 @@ export default function SingleStockAnalysisPage() {
                           </span>
                         </div>
                         <p className="text-slate-200 font-sans leading-relaxed">
-                          {groqDossier?.detailed_dossier?.section_4_multi_horizon_thesis_and_structuring?.tactical_options_setup || (
-                            `Execute 30–45 DTE Bull Put Credit Spreads anchored at or below dealer Put Wall pinning to capture systematic volatility premium.`
-                          )}
+                          {circuitBreakerRed
+                            ? `CLOCK A CIRCUIT BREAKER RED ACTIVE (${macroRegime}): Short-vol Bull Put Credit Spreads are banned. Deploy defined-risk Put Debit Spreads or Zero-Cost Collars anchored to VAMS Tail Risk Stop ($${vams?.prob_low != null ? Number(vams.prob_low).toFixed(2) : "—"}).`
+                            : (groqDossier?.detailed_dossier?.section_4_multi_horizon_thesis_and_structuring?.tactical_options_setup ||
+                              `Use defined-risk spreads aligned with VAMS momentum and 15D Probable Range ($${vams?.prob_low != null ? Number(vams.prob_low).toFixed(2) : "—"}–$${vams?.prob_high != null ? Number(vams.prob_high).toFixed(2) : "—"}) while confirming SPY GEX in /options-lab.`)}
                         </p>
                       </div>
                     </div>
                   </div>
                 </div>
               )}
+
+              <SectionVerdictAdvisor
+                sectionTitle="Section 6 • Institutional Multi-Horizon Advisor"
+                whatItMeans="Synthesizes audited SEC EDGAR fundamentals, forward EPS revisions, and Clock A macro regime into an execution stance."
+                ifItChanges="A Sloan accrual deterioration (>+5%), YoY gross margin compression >150bps, or Quad 3->Quad 4 downshift invalidates compounder sizing."
+                verdict={
+                  data?.verdict?.dr_mo_proper_action
+                    ? `${activeTicker}: ${data.verdict.dr_mo_proper_action} under global ${macroRegime}. Log high-conviction entries with explicit stop prices to Risk Ledger.`
+                    : `${activeTicker || "Equity"} audited under ${macroRegime} — cross-check forward EPS revision slope before sizing.`
+                }
+                lookNext={[
+                  "Next 10-Q / 8-K Sloan accrual & FCF conversion trajectory",
+                  "/command-summary Leading Pulse & /42-macro Quad shift probability",
+                  "/risk-ledger to journal entry, VAMS stop, and defined-risk payoff",
+                ]}
+                tone={circuitBreakerRed ? "amber" : "emerald"}
+              />
             </section>
           </>
         )}

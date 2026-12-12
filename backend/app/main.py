@@ -860,6 +860,17 @@ async def get_command_summary(force: bool = False):
     return _sanitize_floats(await asyncio.to_thread(CommandSummaryEngine.build_command_summary, force))
 
 
+@app.get("/api/v1/leading-pulse")
+async def get_leading_pulse(force: bool = False):
+    """Returns the 6 DB-synthesized Synthetic Leading Indicators & forward regime probability vector."""
+    import asyncio
+    try:
+        from app.quant_engine.leading_alpha_synthesizer import LeadingAlphaSynthesizer
+    except ImportError:
+        from backend.app.quant_engine.leading_alpha_synthesizer import LeadingAlphaSynthesizer
+    return _sanitize_floats(await asyncio.to_thread(LeadingAlphaSynthesizer.build_leading_payload, force))
+
+
 def _compute_live_framework_synthesis_sync(force: bool = False):
     """Synchronous worker for 4-Author Framework Synthesis & Contradiction Matrix."""
     if not force:

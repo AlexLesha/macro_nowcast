@@ -30,6 +30,8 @@ import {
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 
 export default function ScenariosPlaybookPage() {
   const [activeTab, setActiveTab] = useState<"scenarios" | "crash-windows" | "central-banks" | "real-rates">("scenarios");
@@ -74,16 +76,19 @@ export default function ScenariosPlaybookPage() {
   const hydraulicScenarios = scenariosData?.hydraulic_policy_scenarios || [];
   const actionableVerdict = scenariosData?.actionable_verdict || {};
 
-  const activeRegimeId = actionableVerdict.active_regime_id || 1;
+  const activeRegimeId = actionableVerdict.active_regime_id ?? null;
   const regimeBadgeColor =
     activeRegimeId === 3
       ? "bg-rose-950/80 text-rose-300 border-rose-700"
       : activeRegimeId === 2
         ? "bg-amber-950/80 text-amber-300 border-amber-700"
-        : "bg-emerald-950/80 text-emerald-300 border-emerald-700";
+        : activeRegimeId === 1
+          ? "bg-emerald-950/80 text-emerald-300 border-emerald-700"
+          : "bg-slate-900 text-slate-300 border-slate-700";
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
+      <GlobalMacroRibbon />
       {/* Title Header */}
       <div className="border-b border-slate-800/80 pb-4">
         <div className="flex items-center gap-2 text-cyan-400 text-xs font-mono uppercase tracking-wider font-semibold mb-1">
@@ -117,12 +122,12 @@ export default function ScenariosPlaybookPage() {
                 ACTIONABLE DERIVATIVES &amp; HYDRAULIC VERDICT
               </span>
               <h2 className="text-base sm:text-lg font-black text-white font-mono">
-                {actionableVerdict.active_regime_name || "REGIME 1: THE STRUCTURAL PIN (BULLISH / RANGEBOUND)"}
+                {actionableVerdict.active_regime_name || (loading ? "SYNCING LIVE REGIME STATE..." : "REGIME DATA UNAVAILABLE")}
               </h2>
             </div>
           </div>
           <span className={`text-xs font-mono px-3 py-1 rounded border font-black uppercase tracking-wider ${regimeBadgeColor}`}>
-            {actionableVerdict.badge_label || "STRUCTURAL DAM ACTIVE"}
+            {actionableVerdict.badge_label || (loading ? "SYNCING" : "DATA_UNAVAILABLE")}
           </span>
         </div>
 
@@ -134,7 +139,9 @@ export default function ScenariosPlaybookPage() {
           </div>
           <p className="text-sm text-slate-200 leading-relaxed font-sans">
             {actionableVerdict.executive_verdict ||
-              "Mechanical dealer hedging (Vanna and Charm decay) acts as a structural dam, absorbing macroeconomic selling. Override headline bearish macro noise; buy dips and monetize high implied volatility."}
+              (loading
+                ? "Computing live Clock A dealer gamma, net central bank liquidity balance, and forward scenario posture..."
+                : "Scenario engine payload unavailable — verify /api/v1/scenarios telemetry before acting.")}
           </p>
         </div>
 
@@ -146,12 +153,10 @@ export default function ScenariosPlaybookPage() {
               SYSTEMATIC TRADING PLAYBOOK
             </span>
             <ul className="space-y-1.5 text-xs text-slate-300">
-              {(actionableVerdict.trading_playbook || [
-                "Exploit mechanical dealer dip-buying: sell out-of-the-money index puts or deploy short-volatility / put-write strategies.",
-                "Maintain core long exposure in high-beta tech, semiconductors, and cyclicals favored by liquidity flow.",
-                "Harvest the Volatility Risk Premium (VRP) across SPY and single stocks pinned near major call walls.",
-                "Avoid purchasing expensive outright put protection; time decay will relentlessly erode long option premiums.",
-              ]).map((step: string, idx: number) => (
+              {(Array.isArray(actionableVerdict.trading_playbook) && actionableVerdict.trading_playbook.length > 0
+                ? actionableVerdict.trading_playbook
+                : ["Awaiting live trading playbook from scenarios telemetry."]
+              ).map((step: string, idx: number) => (
                 <li key={idx} className="flex items-start gap-1.5 leading-snug">
                   <ArrowRight className="h-3 w-3 text-cyan-400 shrink-0 mt-0.5" />
                   <span>{step}</span>
@@ -166,12 +171,10 @@ export default function ScenariosPlaybookPage() {
               WHERE TO LOOK NEXT &bull; WHAT TO MONITOR
             </span>
             <ul className="space-y-1.5 text-xs text-slate-300">
-              {(actionableVerdict.where_to_look_next || [
-                "Dealer Gamma Flip Level on SPY: ensure spot remains safely above gamma neutral threshold.",
-                "Days remaining until OpEx: begin de-risking as calendar approaches OpEx Friday.",
-                "Dispersion under the surface: index pinned while individual earnings stocks exhibit violent idiosyncratic moves.",
-                "Foreign central bank gold accumulation and US Treasury auction foreign allotment metrics.",
-              ]).map((item: string, idx: number) => (
+              {(Array.isArray(actionableVerdict.where_to_look_next) && actionableVerdict.where_to_look_next.length > 0
+                ? actionableVerdict.where_to_look_next
+                : ["Monitor Clock A Circuit Breaker, Leading Pulse, and real rate curve before taking directional risk."]
+              ).map((item: string, idx: number) => (
                 <li key={idx} className="flex items-start gap-1.5 leading-snug">
                   <span className="text-amber-400 font-mono font-bold shrink-0">#{idx + 1}</span>
                   <span>{item}</span>
@@ -213,12 +216,16 @@ export default function ScenariosPlaybookPage() {
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
         {/* Card 1: Central Bank Net Balance */}
         <div className="p-3.5 rounded-xl bg-[#0c121e] border border-cyan-500/30 flex flex-col justify-between">
-          <span className="text-xs font-mono uppercase tracking-wider text-slate-400">Central Bank Balance</span>
+          <span className="text-xs font-mono uppercase tracking-wider text-slate-400">
+            <MetricTip term="FCI_LIQ_LEAD">Central Bank Balance</MetricTip>
+          </span>
           <div className="text-base font-mono font-bold text-cyan-400 mt-1">
-            {scorecards.central_bank_net_balance !== undefined ? `${scorecards.central_bank_net_balance > 0 ? "+" : ""}${scorecards.central_bank_net_balance}` : "-2.4"}
+            {scorecards.central_bank_net_balance !== undefined && scorecards.central_bank_net_balance !== null
+              ? `${scorecards.central_bank_net_balance > 0 ? "+" : ""}${scorecards.central_bank_net_balance}`
+              : "—"}
           </div>
           <span className="text-xs font-mono text-slate-300 mt-1 truncate">
-            {scorecards.central_bank_net_label || "Divergent Asymmetric"}
+            {scorecards.central_bank_net_label || "DATA_UNAVAILABLE"}
           </span>
         </div>
 
@@ -228,24 +235,28 @@ export default function ScenariosPlaybookPage() {
             10Y Real Rate (<MetricTip term="DFII10">TIPS</MetricTip>)
           </span>
           <div className="text-base font-mono font-bold text-emerald-400 mt-1">
-            {scorecards.us_10y_real_rate_pct !== undefined ? `${scorecards.us_10y_real_rate_pct}%` : "2.05%"}
+            {scorecards.us_10y_real_rate_pct !== undefined && scorecards.us_10y_real_rate_pct !== null ? `${scorecards.us_10y_real_rate_pct}%` : "—"}
           </div>
           <span className="text-xs font-mono text-slate-300 mt-1">
             <MetricTip term="r - g">r &minus; g Spread</MetricTip>:{" "}
-            <strong className={scorecards.us_r_minus_g_spread > 0 ? "text-amber-400" : "text-emerald-400"}>
-              {scorecards.us_r_minus_g_spread !== undefined ? `${scorecards.us_r_minus_g_spread > 0 ? "+" : ""}${scorecards.us_r_minus_g_spread}%` : "+0.50%"}
+            <strong className={Number(scorecards.us_r_minus_g_spread) > 0 ? "text-amber-400" : "text-emerald-400"}>
+              {scorecards.us_r_minus_g_spread !== undefined && scorecards.us_r_minus_g_spread !== null
+                ? `${scorecards.us_r_minus_g_spread > 0 ? "+" : ""}${scorecards.us_r_minus_g_spread}%`
+                : "—"}
             </strong>
           </span>
         </div>
 
         {/* Card 3: China Liquidity Stance */}
         <div className="p-3.5 rounded-xl bg-[#0c121e] border border-indigo-500/30 flex flex-col justify-between">
-          <span className="text-xs font-mono uppercase tracking-wider text-slate-400">Global &amp; China Liquidity</span>
+          <span className="text-xs font-mono uppercase tracking-wider text-slate-400">
+            <MetricTip term="PBOC">Global &amp; China Liquidity</MetricTip>
+          </span>
           <div className="text-base font-mono font-bold text-indigo-400 mt-1">
-            {scorecards.china_liquidity_stance || "Targeted Floor"}
+            {scorecards.china_liquidity_stance || "DATA_UNAVAILABLE"}
           </div>
           <span className="text-xs font-mono text-slate-300 mt-1 truncate">
-            {scorecards.china_liquidity_note || "Selective Credit Impulse"}
+            {scorecards.china_liquidity_note || "—"}
           </span>
         </div>
 
@@ -253,10 +264,10 @@ export default function ScenariosPlaybookPage() {
         <div className="p-3.5 rounded-xl bg-[#0c121e] border border-amber-500/30 flex flex-col justify-between">
           <span className="text-xs font-mono uppercase tracking-wider text-slate-400">Net Interest Expense</span>
           <div className="text-base font-mono font-bold text-amber-400 mt-1">
-            ${scorecards.annual_debt_interest_usd_tn || "1.18"}T / Year
+            {scorecards.annual_debt_interest_usd_tn != null ? `$${scorecards.annual_debt_interest_usd_tn}T / Year` : "—"}
           </div>
           <span className="text-xs font-mono text-slate-300 mt-1">
-            {scorecards.interest_to_gdp_pct || "3.92"}% of US GDP
+            {scorecards.interest_to_gdp_pct != null ? `${scorecards.interest_to_gdp_pct}% of US GDP` : "—"}
           </span>
         </div>
 
@@ -264,10 +275,12 @@ export default function ScenariosPlaybookPage() {
         <div className="p-3.5 rounded-xl bg-[#0c121e] border border-rose-500/30 col-span-2 md:col-span-1 flex flex-col justify-between">
           <span className="text-xs font-mono uppercase tracking-wider text-slate-400">Systemic Triggers Status</span>
           <div className="text-base font-mono font-bold text-rose-400 mt-1">
-            {scorecards.active_triggers_count || 2} of {scorecards.total_triggers_count || 7} Watch/Alert
+            {scorecards.active_triggers_count != null && scorecards.total_triggers_count != null
+              ? `${scorecards.active_triggers_count} of ${scorecards.total_triggers_count} Watch/Alert`
+              : "—"}
           </div>
           <span className="text-xs font-mono text-amber-400 mt-1 truncate">
-            {scorecards.trigger_overall_status || "Active Monitoring"}
+            {scorecards.trigger_overall_status || "DATA_UNAVAILABLE"}
           </span>
         </div>
       </div>
@@ -826,6 +839,23 @@ export default function ScenariosPlaybookPage() {
           </div>
         </div>
       )}
+      <SectionVerdictAdvisor
+        sectionTitle="Scenarios & Real Rates • Forward Policy Playbook"
+        whatItMeans="Connects central bank net liquidity balance, fiscal r − g dominance, and option-market crash windows to actionable equity duration and hedging posture."
+        ifItChanges="When DFII10 real yields spike alongside widening SOFR–IORB stress, long-duration P/E multiples compress fastest and carry trades unwind."
+        verdict={
+          actionableVerdict?.executive_verdict ||
+          (activeRegimeId === 3
+            ? "CRASH WINDOW / DEFENSIVE POSTURE — keep duration short or hedged, avoid short vol, prioritize USD T-bills & convex downside spreads."
+            : "Monitor live trigger barometers and r − g trajectory across Tabs 1–4 before expanding cyclical leverage.")
+        }
+        lookNext={[
+          "/command-summary Band 2 Clock A Circuit Breaker & Synthetic Leading Pulse",
+          "/liquidity-allocation US Net Liquidity & Treasury Issuance mix",
+          "/options-lab SPY VRP Z-Score before pricing crash protection vs overwriting",
+        ]}
+        tone={activeRegimeId === 3 ? "rose" : activeRegimeId === 2 ? "amber" : "cyan"}
+      />
     </div>
   );
 }

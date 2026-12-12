@@ -342,12 +342,13 @@ def compute_gold_oil_ratio_comps(gold_p: float, oil_p: float) -> Dict[str, Any]:
     }
 
 
-def compute_global_liquidity_betas(net_liq_4w_roc_bn: float = -120.0) -> Dict[str, Any]:
+def compute_global_liquidity_betas(net_liq_4w_roc_bn: float = -120.0, net_liq_usd_bn: Optional[float] = None) -> Dict[str, Any]:
     """
     CrossBorder Capital (Michael Howell) Global Liquidity Beta Matrix:
     Maps assets to empirical beta sensitivity vs. US and Global Net Liquidity.
     """
-    roc_pct = round((net_liq_4w_roc_bn / 5745.0) * 100.0, 2)
+    denom = float(net_liq_usd_bn) if (net_liq_usd_bn is not None and float(net_liq_usd_bn) > 100.0) else 6000.0
+    roc_pct = round((net_liq_4w_roc_bn / denom) * 100.0, 2)
     assets = [
         {"asset": "Bitcoin ($IBIT / BTC)", "beta": 3.20, "role": "Exponential Shadow Liquidity Sponge", "horizon": "1-3M"},
         {"asset": "Copper & Base Metals ($COPX)", "beta": 1.45, "role": "Global Electrification & Industrial Beta", "horizon": "3-6M"},
@@ -1016,7 +1017,10 @@ class CommoditiesAndAlternativesEngine:
         au_oil = compute_gold_oil_ratio_comps(gold_p=gold_p, oil_p=oil_p)
 
         # 3C: Global Liquidity Betas
-        liq_betas = compute_global_liquidity_betas(net_liq_4w_roc_bn=net_liq_4w)
+        liq_betas = compute_global_liquidity_betas(
+            net_liq_4w_roc_bn=net_liq_4w,
+            net_liq_usd_bn=gms.get("liquidity", {}).get("net_liquidity_usd_bn") if isinstance(gms, dict) else None,
+        )
 
         # 3D: Feedback Channels
         channels = [
@@ -1156,11 +1160,16 @@ class CommoditiesAndAlternativesEngine:
             + (f" • PMI {pmi_state}" if pmi_state else "")
         )
 
-        # 3. Pull SOFR and IORB from FRED (small 5-pt series)
-        sofr_s = fetch_fred_series_live("SOFR", limit=5)
-        iorb_s = fetch_fred_series_live("IORB", limit=5)
-        sofr_val = round(float(sofr_s.iloc[-1]), 2) if not sofr_s.empty else round(float(vol_block.get("effr_pct", 3.65)), 2)
-        iorb_val = round(float(iorb_s.iloc[-1]), 2) if not iorb_s.empty else round(sofr_val + 0.03, 2)
+        # 3. Reuse GMS funding_plumbing SOFR/IORB first before touching FRED
+        fp_repo = ((gms.get("funding_plumbing") or {}).get("repo_stress") or {}) if isinstance(gms, dict) else {}
+        if fp_repo.get("sofr_pct") is not None and fp_repo.get("iorb_pct") is not None:
+            sofr_val = round(float(fp_repo["sofr_pct"]), 2)
+            iorb_val = round(float(fp_repo["iorb_pct"]), 2)
+        else:
+            sofr_s = fetch_fred_series_live("SOFR", limit=5)
+            iorb_s = fetch_fred_series_live("IORB", limit=5)
+            sofr_val = round(float(sofr_s.iloc[-1]), 2) if not sofr_s.empty else round(float(vol_block.get("effr_pct", 3.65)), 2)
+            iorb_val = round(float(iorb_s.iloc[-1]), 2) if not iorb_s.empty else round(sofr_val + 0.03, 2)
 
         # 4. Concurrent Ingestion: Reuse BenchmarkETFCache + 7d DB cache for slow EIA/CFTC weekly series
         tickers = [

@@ -133,30 +133,56 @@ class BenchmarkETFCacheManager:
 
     @classmethod
     def warm_cache_sync(cls, force: bool = False) -> bool:
-        """Hydrates from Postgres when fresh, or downloads all 26 benchmark ETFs in one bulk batch."""
+        """
+        Hydrates from Postgres when fresh (<12h); on expiry, loads stale 30d history,
+        fetches only trailing `5d` incrementally for already-cached tickers (plus `2y`
+        for newly added missing tickers like VT), and merges without overwriting settled history.
+        """
         global _IN_MEMORY_BENCHMARK_CLOSES, _LAST_WARMED_TIMESTAMP
         if not force and cls._try_hydrate_from_db():
             return True
 
         t0 = time.perf_counter()
-        logger.info("[BenchmarkCache] Pre-warming 26 Benchmark ETFs daily price history from Yahoo Finance...")
-
         tickers = list(BENCHMARK_ETF_REGISTRY.keys())
+
+        # Attempt to preserve settled history from stale DB cache (up to 30 days)
+        stale_df = pd.DataFrame()
         try:
-            # Download in one single batch
-            raw_data = yf.download(
-                tickers,
-                period="2y",
-                interval="1d",
-                progress=False,
-                auto_adjust=True,
+            stale_payload = StockCompressedStore.get_macro_liquidity_payload(
+                _BENCHMARK_DB_CACHE_KEY, max_age_seconds=30 * 86400
             )
-            if isinstance(raw_data.columns, pd.MultiIndex):
-                closes = raw_data["Close"]
-            elif "Close" in raw_data:
-                closes = raw_data[["Close"]]
+            if isinstance(stale_payload, dict) and stale_payload.get("series"):
+                stale_df = _deserialize_closes_df(stale_payload)
+        except Exception:
+            stale_df = pd.DataFrame()
+
+        try:
+            if not stale_df.empty and len(stale_df) >= 60:
+                missing_tks = [t for t in tickers if t not in stale_df.columns or stale_df[t].dropna().empty]
+                existing_tks = [t for t in tickers if t not in missing_tks]
+                merged = stale_df.copy()
+
+                if existing_tks:
+                    raw_inc = yf.download(existing_tks, period="5d", interval="1d", progress=False, auto_adjust=True)
+                    c_inc = raw_inc["Close"] if isinstance(raw_inc.columns, pd.MultiIndex) else (raw_inc[["Close"]].rename(columns={"Close": existing_tks[0]}) if "Close" in raw_inc else raw_inc)
+                    if isinstance(c_inc, pd.DataFrame) and not c_inc.empty:
+                        merged = c_inc.combine_first(merged)
+                if missing_tks:
+                    logger.info(f"[BenchmarkCache] Backfilling newly registered tickers {missing_tks} (2y)...")
+                    raw_miss = yf.download(missing_tks, period="2y", interval="1d", progress=False, auto_adjust=True)
+                    c_miss = raw_miss["Close"] if isinstance(raw_miss.columns, pd.MultiIndex) else (raw_miss[["Close"]].rename(columns={"Close": missing_tks[0]}) if "Close" in raw_miss else raw_miss)
+                    if isinstance(c_miss, pd.DataFrame) and not c_miss.empty:
+                        merged = c_miss.combine_first(merged)
+                closes = merged.sort_index()
             else:
-                closes = raw_data
+                logger.info("[BenchmarkCache] Cold warming 26+ Benchmark ETFs (2y) from Yahoo Finance...")
+                raw_data = yf.download(tickers, period="2y", interval="1d", progress=False, auto_adjust=True)
+                if isinstance(raw_data.columns, pd.MultiIndex):
+                    closes = raw_data["Close"]
+                elif "Close" in raw_data:
+                    closes = raw_data[["Close"]]
+                else:
+                    closes = raw_data
 
             if not closes.empty:
                 _IN_MEMORY_BENCHMARK_CLOSES = closes.copy()
@@ -166,9 +192,9 @@ class BenchmarkETFCacheManager:
                         _BENCHMARK_DB_CACHE_KEY, _serialize_closes_df(closes)
                     )
                 except Exception as db_err:
-                    logger.warning(f"[BenchmarkCache] Failed to persist 26 ETFs to Postgres: {db_err}")
+                    logger.warning(f"[BenchmarkCache] Failed to persist benchmark ETFs to Postgres: {db_err}")
                 elapsed = round(time.perf_counter() - t0, 2)
-                logger.info(f"[BenchmarkCache] Successfully pre-warmed & persisted 26 ETFs in {elapsed}s.")
+                logger.info(f"[BenchmarkCache] Pre-warmed & merged {closes.shape[1]} ETFs in {elapsed}s.")
                 return True
         except Exception as e:
             logger.error(f"[BenchmarkCache] Error warming benchmark ETF cache: {e}")

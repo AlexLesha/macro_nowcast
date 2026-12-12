@@ -354,6 +354,7 @@ class GlobalMacroStateManager:
                 "labor_and_pmi": _labor_pmi_summary_safe(),
                 "cross_asset_alpha": _cross_asset_alpha_summary_safe(),
                 "prometheus_signals": _prometheus_signals_summary_safe(),
+                "leading_indicators": _leading_indicators_summary_safe(),
                 "kiss_lite_summary": kiss_lite_summary,
                 "funding_plumbing": funding_plumbing,
                 "early_risk_off_circuit_breaker": circuit_breaker,
@@ -366,58 +367,30 @@ class GlobalMacroStateManager:
 
         except Exception as e:
             logger.error(f"[GlobalMacroStateManager] Error computing live state: {e}", exc_info=True)
-            # Safe institutional default
+            # Zero fabricated mock values on failure — surface explicit DATA_UNAVAILABLE
             return {
+                "status": "DATA_UNAVAILABLE",
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                "error": str(e),
                 "regime": {
-                    "hedgeye_monthly_quad": "QUAD_2",
-                    "hedgeye_monthly_quad_label": "Quad 2",
-                    "hedgeye_forward_1q": "QUAD_4",
-                    "forty_two_macro_grid": "REFLATION",
-                    "active_regime_label": "REFLATION",
-                    "quad_probabilities": {"Q1": 0.10, "Q2": 0.58, "Q3": 0.12, "Q4": 0.20},
-                    "real_gdp_nowcast_yoy": 2.1,
-                    "headline_cpi_nowcast_yoy": 2.6,
-                    "macro_throttle_pct": 100.0,
-                    "macro_verdict": "PRO-RISK CAPITAL ALLOCATION",
+                    "hedgeye_monthly_quad": "DATA_UNAVAILABLE",
+                    "hedgeye_monthly_quad_label": "DATA_UNAVAILABLE",
+                    "hedgeye_forward_1q": "DATA_UNAVAILABLE",
+                    "forty_two_macro_grid": "DATA_UNAVAILABLE",
+                    "active_regime_label": "DATA_UNAVAILABLE",
+                    "quad_probabilities": {},
+                    "real_gdp_nowcast_yoy": None,
+                    "headline_cpi_nowcast_yoy": None,
+                    "macro_throttle_pct": None,
+                    "macro_verdict": "DATA_UNAVAILABLE: Upstream macro state computation failed.",
                 },
-                "liquidity": {
-                    "net_liquidity_usd_bn": 6140.5,
-                    "weekly_roc_bn": 18.5,
-                    "monthly_roc_bn": 120.0,
-                    "tga_balance_bn": 780.0,
-                    "on_rrp_balance_bn": 180.0,
-                    "bank_reserves_bn": 3280.0,
-                    "fed_total_assets_bn": 7100.0,
-                    "global_liquidity_usd_tn": 106.4,
-                    "debt_to_liquidity_pct": 114.0,
-                },
-                "volatility_and_plumbing": {
-                    "vix": 14.8,
-                    "vix_3m": 16.2,
-                    "move_index": 96.0,
-                    "term_structure_state": "CONTANGO",
-                    "real_10y_yield_pct": 1.88,
-                    "nominal_10y_yield_pct": 4.30,
-                    "real_rate_share_of_yield_change_pct": 78.4,
-                    "accord_2_watch": False,
-                },
-                "options_and_dealer_positioning": {
-                    "spy_spot": 590.0,
-                    "spy_gamma_flip": 586.0,
-                    "spy_call_wall": 600.0,
-                    "spy_put_wall": 578.0,
-                    "dealer_gamma_regime": "POSITIVE_GAMMA_STABILIZING",
-                    "opex_phase": "PRE_OPEX_STRUCTURAL_PIN",
-                    "opex_phase_label": "Pre-OpEx Structural Pin",
-                    "valve_status": "VALVES_CLOSED",
-                    "days_until_opex": 5,
-                    "days_since_last_opex": 15,
-                    "is_window_of_weakness": False,
-                    "is_structural_pin": True,
-                },
+                "liquidity": {},
+                "volatility_and_plumbing": {},
+                "options_and_dealer_positioning": {"opex_phase": "DATA_UNAVAILABLE"},
                 "prometheus_signals": _prometheus_signals_summary_safe(),
-                "_cache_tier": "default_fallback",
+                "leading_indicators": _leading_indicators_summary_safe(),
+                "early_risk_off_circuit_breaker": {"status": "DATA_UNAVAILABLE", "triggers_fired": []},
+                "_cache_tier": "data_unavailable",
                 "_cache_age_sec": 0.0,
             }
 
@@ -490,5 +463,17 @@ def _prometheus_signals_summary_safe() -> Dict[str, Any]:
         except ImportError:
             from backend.app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
         return PrometheusSystematicEngine.get_summary_for_global_state()
+    except Exception:
+        return {}
+
+
+def _leading_indicators_summary_safe() -> Dict[str, Any]:
+    """Reads synthesized 6-indicator leading pulse strictly from DB/RAM (<5ms, zero network calls)."""
+    try:
+        try:
+            from app.quant_engine.leading_alpha_synthesizer import LeadingAlphaSynthesizer
+        except ImportError:
+            from backend.app.quant_engine.leading_alpha_synthesizer import LeadingAlphaSynthesizer
+        return LeadingAlphaSynthesizer.get_summary_for_global_state()
     except Exception:
         return {}

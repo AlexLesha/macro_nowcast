@@ -7,10 +7,16 @@ Provides comprehensive multi-country historical records, granular regime walks
 and historical hindsight anomaly ("!") diagnostic tooltips.
 """
 
+import hashlib
 import math
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional, Tuple
+
+
+def _stable_country_hash(country: str, mod: int) -> int:
+    """Deterministic hash independent of Python's per-process PYTHONHASHSEED."""
+    return int(hashlib.md5((country or "").encode("utf-8")).hexdigest()[:8], 16) % mod
 
 logger = logging.getLogger("macropulse.global_grid_engine")
 
@@ -349,7 +355,7 @@ class GlobalGridEngine:
             country = econ["country"]
             tk = econ["ticker"]
             region = econ["region"]
-            c_hash = hash(country) % 23
+            c_hash = _stable_country_hash(country, 23)
 
             for period, step, label, base_conf in forward_quarters:
                 base_g_roc, base_i_roc, driver_template, asset_rec = q_vectors[period]
@@ -486,7 +492,7 @@ class GlobalGridEngine:
                 region = econ["region"]
 
                 # Introduce country-specific idiosyncrasies
-                c_hash = hash(country) % 31
+                c_hash = _stable_country_hash(country, 31)
                 country_g_offset = int(((c_hash % 11) - 5) * 5)
                 country_i_offset = int((((c_hash * 3) % 9) - 4) * 6)
 
@@ -571,7 +577,7 @@ class GlobalGridEngine:
                 country = econ["country"]
                 tk = econ["ticker"]
                 region = econ["region"]
-                c_hash = hash(country) % 19
+                c_hash = _stable_country_hash(country, 19)
 
                 g_roc = base_g_roc + int((c_hash - 9) * 3)
                 i_roc = base_i_roc + int(((c_hash * 2) % 13 - 6) * 4)

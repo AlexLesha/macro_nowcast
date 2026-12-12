@@ -3,6 +3,9 @@
 import React, { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
 import { getApiUrl } from "@/lib/api";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
+import { MetricTip } from "@/components/FinancialTooltip";
 
 interface AnomalyData {
   country: string;
@@ -199,9 +202,9 @@ export default function GlobalGridHistoricalPage() {
   // Current anchor period
   const currentAnchorPeriod = useMemo(() => {
     if (frequency === "MONTHLY") {
-      return data?.monthly_periods?.[0] || "2026-M11";
+      return data?.monthly_periods?.[0] || "—";
     }
-    return data?.latest_period || "2026-Q4";
+    return data?.latest_period || "—";
   }, [data, frequency]);
 
   const getRegimeColor = (regime: string, isForecast = false) => {
@@ -238,6 +241,7 @@ export default function GlobalGridHistoricalPage() {
 
   return (
     <div className="min-h-screen bg-[#0b0f19] text-slate-200 p-4 md:p-6 space-y-6">
+      <GlobalMacroRibbon />
       {/* Header Banner & Cockpit KPIs */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div>
@@ -256,8 +260,8 @@ export default function GlobalGridHistoricalPage() {
             Global GRID Regime Historical Matrix &amp; 4Q Forward Forecast Cockpit
           </h1>
           <p className="text-xs text-slate-400 max-w-4xl mt-0.5">
-            Systematic multi-decade growth and inflation rate-of-change (RoC) timeline across 18 countries.
-            Historical records (2018-2026) are preserved immutably in PostgreSQL, with weekly recalculations of the live current state and 4-quarter forward base-effects projections (2027). Canonical hindsight anomalies are marked with &ldquo;!&rdquo;, and central bank liquidity interventions are designated with &ldquo;ᴾ&rdquo;.
+            Systematic multi-year growth and inflation rate-of-change (<MetricTip term="SAAR">RoC</MetricTip>) timeline across {data?.economies_count ?? 18} countries.
+            Historical records are preserved immutably in PostgreSQL, with scheduled recalculations of the live current state and 4-quarter forward base-effects projections ({data?.forward_periods?.[data.forward_periods.length - 1] || "4Q Forward"}). Canonical hindsight anomalies are marked with &ldquo;!&rdquo;, and central bank liquidity interventions are designated with &ldquo;ᴾ&rdquo;.
           </p>
         </div>
 
@@ -282,19 +286,23 @@ export default function GlobalGridHistoricalPage() {
       {/* Top Metric Barometer Strip (No numbering, cadence & forecast scorecards removed per build plan) */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-3">
-          <div className="text-xs text-slate-400 font-mono">Global Synchronicity</div>
+          <div className="text-xs text-slate-400 font-mono">
+            <MetricTip term="RORO">Global Synchronicity</MetricTip>
+          </div>
           <div className="text-base font-bold text-cyan-300 mt-1">
-            {data?.summary_kpis.global_synchronicity_pct ?? 94.4}%
+            {data?.summary_kpis?.global_synchronicity_pct != null ? `${data.summary_kpis.global_synchronicity_pct}%` : "—"}
           </div>
           <div className="text-xs text-slate-400 mt-0.5">
-            {data?.summary_kpis.dominant_regime_count ?? 17} of {data?.economies_count ?? 18} in {data?.summary_kpis.dominant_regime?.split(" ")[0]}
+            {data?.summary_kpis?.dominant_regime_count ?? "—"} of {data?.economies_count ?? "—"} in {data?.summary_kpis?.dominant_regime?.split(" ")[0] || "—"}
           </div>
         </div>
 
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-3">
-          <div className="text-xs text-slate-400 font-mono">Dominant Global Regime</div>
+          <div className="text-xs text-slate-400 font-mono">
+            <MetricTip term="GRID ZERO">Dominant Global Regime</MetricTip>
+          </div>
           <div className="text-base font-bold text-purple-300 mt-1">
-            {data?.summary_kpis.dominant_regime ?? "DATA_UNAVAILABLE"}
+            {data?.summary_kpis?.dominant_regime ?? "DATA_UNAVAILABLE"}
           </div>
           <div className="text-xs text-slate-400 mt-0.5">
             {(() => {
@@ -311,15 +319,19 @@ export default function GlobalGridHistoricalPage() {
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-3">
           <div className="text-xs text-slate-400 font-mono">Historical Quarters</div>
           <div className="text-base font-bold text-white mt-1">
-            {data?.summary_kpis.total_historical_quarters ?? 36} Quarters
+            {data?.summary_kpis?.total_historical_quarters ?? "—"} Quarters
           </div>
-          <div className="text-xs text-slate-400 mt-0.5">2018-Q1 to 2026-Q4</div>
+          <div className="text-xs text-slate-400 mt-0.5">
+            {data?.quarterly_periods?.length ? `${data.quarterly_periods[data.quarterly_periods.length - 1]} to ${data.latest_period || data.quarterly_periods[0]}` : "Awaiting DB Window"}
+          </div>
         </div>
 
         <div className="rounded-lg border border-slate-800 bg-[#111827] p-3">
-          <div className="text-xs text-slate-400 font-mono">Framework Hit Rate</div>
+          <div className="text-xs text-slate-400 font-mono">
+            <MetricTip term="SHARPE">Framework Hit Rate</MetricTip>
+          </div>
           <div className="text-base font-bold text-emerald-400 mt-1">
-            {data?.summary_kpis.overall_framework_hit_rate_pct ?? 80.1}%
+            {data?.summary_kpis?.overall_framework_hit_rate_pct != null ? `${data.summary_kpis.overall_framework_hit_rate_pct}%` : "—"}
           </div>
           <div className="text-xs text-slate-400 mt-0.5">Empirical Asset Direction</div>
         </div>
@@ -330,7 +342,7 @@ export default function GlobalGridHistoricalPage() {
             Anomalies Flagged
           </div>
           <div className="text-base font-bold text-rose-400 mt-1">
-            {data?.summary_kpis.total_flagged_anomalies ?? 8} Autopsies (!)
+            {data?.summary_kpis?.total_flagged_anomalies ?? "—"} Autopsies (!)
           </div>
           <div className="text-xs text-rose-300/70 mt-0.5">Central Bank Overrides</div>
         </div>
@@ -358,9 +370,9 @@ export default function GlobalGridHistoricalPage() {
                 : "bg-cyan-950/80 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-900"
             }`}
           >
-            <span>🔮 Forward Regime Forecast (2027)</span>
+            <span>🔮 Forward Regime Forecast ({data?.forward_periods?.[0]?.slice(0, 4) || "4Q"})</span>
             <span className="px-1.5 py-0.2 rounded bg-cyan-900 text-white text-xs font-bold">
-              18 Nations
+              {data?.economies_count ?? 18} Nations
             </span>
           </button>
           <button
@@ -383,7 +395,7 @@ export default function GlobalGridHistoricalPage() {
           >
             <span>Anomalies</span>
             <span className="px-1.5 py-0.2 rounded bg-rose-900 text-white text-xs">
-              {data?.summary_kpis.total_flagged_anomalies ?? 8}
+              {data?.summary_kpis?.total_flagged_anomalies ?? "—"}
             </span>
           </button>
           <button
@@ -1264,8 +1276,7 @@ export default function GlobalGridHistoricalPage() {
               Empirical Backtest &amp; Predictive Power Verification (42 Macro)
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Testing theoretical asset tilt propositions against 648 historical country-quarters (2018-2026).
-              Validates whether each quadrant systematically generated positive risk-adjusted returns in the asset classes it favored.
+              Evaluates historical country-quarter transition archetypes persisted in Neon DB (displayed alongside live Band 5 OECD CLI &amp; BIS credit-cycle country leadership on Command Summary).
             </p>
           </div>
 
@@ -1275,17 +1286,17 @@ export default function GlobalGridHistoricalPage() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-emerald-400 font-mono">GOLDILOCKS (G)</span>
                 <span className="text-xs px-2 py-0.5 rounded bg-emerald-900/80 text-white font-mono">
-                  {data?.analytics.regime_distribution.goldilocks_count ?? 154} Quarters
+                  {data?.analytics?.regime_distribution?.goldilocks_count ?? "—"} Quarters
                 </span>
               </div>
               <div className="text-base font-bold text-white">
-                Equity Win Rate: {data?.analytics.hit_rates.goldilocks_equity_hit_rate_pct ?? 78.4}%
+                Equity Win Rate: {data?.analytics?.hit_rates?.goldilocks_equity_hit_rate_pct != null ? `${data.analytics.hit_rates.goldilocks_equity_hit_rate_pct}%` : "—"}
               </div>
               <div className="text-xs text-slate-300 font-mono">
-                Equity Sharpe: <span className="text-emerald-400 font-bold">+{data?.analytics.sharpe_ratios.goldilocks_equity_sharpe ?? 1.85}</span>
+                Equity <MetricTip term="SHARPE">Sharpe</MetricTip>: <span className="text-emerald-400 font-bold">{data?.analytics?.sharpe_ratios?.goldilocks_equity_sharpe != null ? `+${data.analytics.sharpe_ratios.goldilocks_equity_sharpe}` : "—"}</span>
               </div>
               <p className="text-xs text-slate-400">
-                Core premise validated: low discount rate + accelerating earnings create the optimal equity environment.
+                Core premise: falling inflation pressure + accelerating earnings RoC create the optimal equity compounding regime.
               </p>
             </div>
 
@@ -1293,17 +1304,17 @@ export default function GlobalGridHistoricalPage() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-amber-400 font-mono">REFLATION (R)</span>
                 <span className="text-xs px-2 py-0.5 rounded bg-amber-900/80 text-white font-mono">
-                  {data?.analytics.regime_distribution.reflation_count ?? 168} Quarters
+                  {data?.analytics?.regime_distribution?.reflation_count ?? "—"} Quarters
                 </span>
               </div>
               <div className="text-base font-bold text-white">
-                Commodities: {data?.analytics.hit_rates.reflation_commodity_hit_rate_pct ?? 81.6}%
+                Commodities: {data?.analytics?.hit_rates?.reflation_commodity_hit_rate_pct != null ? `${data.analytics.hit_rates.reflation_commodity_hit_rate_pct}%` : "—"}
               </div>
               <div className="text-xs text-slate-300 font-mono">
-                Equities Win Rate: <span className="text-amber-300 font-bold">{data?.analytics.hit_rates.reflation_equity_hit_rate_pct ?? 74.2}%</span>
+                Equities Win Rate: <span className="text-amber-300 font-bold">{data?.analytics?.hit_rates?.reflation_equity_hit_rate_pct != null ? `${data.analytics.hit_rates.reflation_equity_hit_rate_pct}%` : "—"}</span>
               </div>
               <p className="text-xs text-slate-400">
-                Nominal GDP boom reliably drives commodities and cyclical value equities; bond duration struggles.
+                Nominal growth acceleration drives commodities and cyclical value equities; long duration lags.
               </p>
             </div>
 
@@ -1311,17 +1322,17 @@ export default function GlobalGridHistoricalPage() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-purple-400 font-mono">INFLATION / STAG (I)</span>
                 <span className="text-xs px-2 py-0.5 rounded bg-purple-900/80 text-white font-mono">
-                  {data?.analytics.regime_distribution.inflation_count ?? 178} Quarters
+                  {data?.analytics?.regime_distribution?.inflation_count ?? "—"} Quarters
                 </span>
               </div>
               <div className="text-base font-bold text-white">
-                Commodities: {data?.analytics.hit_rates.inflation_commodity_hit_rate_pct ?? 75.3}%
+                Commodities: {data?.analytics?.hit_rates?.inflation_commodity_hit_rate_pct != null ? `${data.analytics.hit_rates.inflation_commodity_hit_rate_pct}%` : "—"}
               </div>
               <div className="text-xs text-slate-300 font-mono">
-                Bond Drawdown Rate: <span className="text-rose-400 font-bold">{data?.analytics.hit_rates.inflation_bond_drawdown_rate_pct ?? 71.4}%</span>
+                Bond Drawdown Rate: <span className="text-rose-400 font-bold">{data?.analytics?.hit_rates?.inflation_bond_drawdown_rate_pct != null ? `${data.analytics.hit_rates.inflation_bond_drawdown_rate_pct}%` : "—"}</span>
               </div>
               <p className="text-xs text-slate-400">
-                Duration loses money in 71% of stagflationary quarters; hard assets and cash outperform.
+                Nominal duration suffers in stagflationary quarters; real assets and USD cash preserve purchasing power.
               </p>
             </div>
 
@@ -1329,17 +1340,17 @@ export default function GlobalGridHistoricalPage() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-sky-400 font-mono">DEFLATION (D)</span>
                 <span className="text-xs px-2 py-0.5 rounded bg-sky-900/80 text-white font-mono">
-                  {data?.analytics.regime_distribution.deflation_count ?? 148} Quarters
+                  {data?.analytics?.regime_distribution?.deflation_count ?? "—"} Quarters
                 </span>
               </div>
               <div className="text-base font-bold text-white">
-                Equity Loss Rate: {data?.analytics.hit_rates.deflation_equity_loss_rate_pct ?? 72.2}%
+                Equity Loss Rate: {data?.analytics?.hit_rates?.deflation_equity_loss_rate_pct != null ? `${data.analytics.hit_rates.deflation_equity_loss_rate_pct}%` : "—"}
               </div>
               <div className="text-xs text-slate-300 font-mono">
-                Bond Win Rate: <span className="text-sky-300 font-bold">{data?.analytics.hit_rates.deflation_bond_hit_rate_pct ?? 66.7}%</span>
+                Bond Win Rate: <span className="text-sky-300 font-bold">{data?.analytics?.hit_rates?.deflation_bond_hit_rate_pct != null ? `${data.analytics.hit_rates.deflation_bond_hit_rate_pct}%` : "—"}</span>
               </div>
               <p className="text-xs text-slate-400">
-                Equities contract in 72% of periods; sovereign bonds act as ballast (except during 2022 high inflation).
+                Equities de-rate while sovereign bonds typically rally as defensive ballast during disinflationary slowdowns.
               </p>
             </div>
           </div>
@@ -1349,7 +1360,7 @@ export default function GlobalGridHistoricalPage() {
             <div className="flex items-center justify-between">
               <span className="font-bold text-white text-sm">Aggregated Quantitative Reliability</span>
               <span className="font-bold text-emerald-400 text-sm">
-                {data?.analytics.overall_framework_hit_rate_pct ?? 80.1}% Success
+                {data?.analytics?.overall_framework_hit_rate_pct != null ? `${data.analytics.overall_framework_hit_rate_pct}% Success` : "—"}
               </span>
             </div>
             <div className="w-full bg-slate-800 h-3 rounded-full overflow-hidden flex">
@@ -1431,6 +1442,23 @@ export default function GlobalGridHistoricalPage() {
           </div>
         </div>
       </div>
+
+      <SectionVerdictAdvisor
+        sectionTitle="Global GRID • Sovereign Dispersion & Rotation Verdict"
+        whatItMeans="Maps growth and inflation rate-of-change synchronization across major economies to detect global cross-border rotation before domestic CPI/GDP confirms."
+        ifItChanges="Diverging EM/APAC Goldilocks leadership against US Stagflation/Deflation drives international equity & commodity-FX outperformance."
+        verdict={
+          data?.summary_kpis?.dominant_regime
+            ? `Global regime consensus stands at ${data.summary_kpis.dominant_regime} (${data.summary_kpis.global_synchronicity_pct ?? "—"}% synchronicity across ${data.economies_count ?? 18} nations). Cross-check live Band 5 OECD CLI momentum on Command Summary.`
+            : "Awaiting live Global GRID matrix snapshot."
+        }
+        lookNext={[
+          "/command-summary Band 5 Live OECD CLI + BIS BCFI Country Allocation",
+          "/commodities-alternatives Copper/Gold ratio & Energy terms-of-trade transmission",
+          "/42-macro KISS / Dr. Mo Asset Tilt & US Dollar liquidity beta",
+        ]}
+        tone="cyan"
+      />
 
       {/* Interactive Popover / Modal Window */}
       {activeModalRecord && (

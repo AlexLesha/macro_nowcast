@@ -596,27 +596,25 @@ class ScenariosEngine:
         real_str = next((t["live_value"] for t in t_list if "10Y Real" in t["name"]), "2.05%")
         housing_str = next((t["live_value"] for t in t_list if "Residential" in t["name"]), "-0.78%")
 
-        # Dynamically link to Project-Global Macro Regime
-        regime_title = "Cyclical Reflation Momentum (Quad 2)"
-        base_p = 60
-        alt_p = 40
-        try:
-            try:
-                from app.db import SessionLocal
-                from app.models.db_models import RegimeSnapshot
-            except ImportError:
-                from backend.app.db import SessionLocal
-                from backend.app.models.db_models import RegimeSnapshot
-            with SessionLocal() as db:
-                snap = db.query(RegimeSnapshot).order_by(RegimeSnapshot.date.desc()).first()
-                if snap:
-                    q2 = getattr(snap, "quad_2_prob", 0.60) or 0.60
-                    base_p = max(45, min(75, int(round(q2 * 100))))
-                    alt_p = 100 - base_p
-                    if snap.grid_regime:
-                        regime_title = f"{snap.grid_regime} Momentum"
-        except Exception:
-            pass
+        # Dynamically link to Project-Global Macro Regime + Synthetic Leading Probabilities (no RegSnapshot direct SQL)
+        reg_gms = (gms or {}).get("regime") or {}
+        lead_gms = (gms or {}).get("leading_indicators") or {}
+        q_probs = lead_gms.get("forward_quad_probabilities") or reg_gms.get("quad_probabilities") or {}
+        q2_val = q_probs.get("Q2")
+        base_p = max(40, min(80, int(round(float(q2_val) * 100)))) if q2_val is not None else 55
+        alt_p = 100 - base_p
+        regime_lbl = str(reg_gms.get("active_regime_label") or reg_gms.get("forty_two_macro_grid") or "LIVE REGIME")
+        quad_lbl = str(reg_gms.get("hedgeye_monthly_quad_label") or "")
+        regime_title = f"{regime_lbl} ({quad_lbl})" if quad_lbl else f"{regime_lbl} Momentum"
+
+        vol_gms = (gms or {}).get("volatility_and_plumbing") or {}
+        liq_gms = (gms or {}).get("liquidity") or {}
+        accord_prob = vol_gms.get("accord_2_0_probability_pct")
+        accord_prob_str = f"{float(accord_prob):.1f}%" if accord_prob is not None else "N/A"
+        glob_liq_tn = liq_gms.get("global_liquidity_usd_tn")
+        debt_liq_pct = liq_gms.get("debt_to_liquidity_pct")
+        glob_liq_str = f"${float(glob_liq_tn):.1f}T" if glob_liq_tn is not None else "N/A"
+        debt_liq_str = f"{float(debt_liq_pct):.1f}%" if debt_liq_pct is not None else "N/A"
 
         scenarios = [
             {
@@ -668,7 +666,7 @@ class ScenariosEngine:
                 "headline": "Reflation-to-Stagflation Inflection & Accord 2.0 Trigger",
                 "baseProb": "55%",
                 "altProb": "45%",
-                "live_trigger_telemetry": f"Live 10Y Nominal Yield: {y10_str} (Accord Trigger: 4.75%–5.00%) | 10Y Real TIPS: {real_str} | Accord 2.0 Probability: 52.0%",
+                "live_trigger_telemetry": f"Live 10Y Nominal Yield: {y10_str} (Accord Trigger: 4.75%–5.00%) | 10Y Real TIPS: {real_str} | Accord 2.0 Probability: {accord_prob_str}",
                 "trigger_status": "MONITORING (Normal Tolerances)",
                 "asset_directions": "Base: Equities ($VT/$IWM), Financials ($XLF), Gold ($GLD) & Bitcoin ($IBIT) Surge; 10Y Yields Capped",
                 "policy_and_market_result": "150 bps bank SLR relief + Fed Reserve Management Purchases (RMP) of Treasury bills caps real yields and triggers a high-conviction hard-asset melt-up.",
@@ -751,7 +749,7 @@ class ScenariosEngine:
                 "headline": "Secular Debasement Melt-Up & Hard Asset Supercycle",
                 "baseProb": "55%",
                 "altProb": "45%",
-                "live_trigger_telemetry": "Live Global Liquidity: $106.4T | US Debt-to-Liquidity: 114.2% | US NIIP: -$24.1T",
+                "live_trigger_telemetry": f"Live Global Liquidity: {glob_liq_str} | US Debt-to-Liquidity: {debt_liq_str}",
                 "trigger_status": "SECULAR DEBASEMENT TREND ACTIVE",
                 "asset_directions": "Base: Hard Assets ($GLD, $IBIT, $COPX, $XLE) & Quality Equities Up; Long Fiat Debt Underperforms",
                 "policy_and_market_result": "Validates 42 Macro KISS (60% $VT / 30% $GLD / 10% $IBIT / 0% Long Bonds) and 3Fourteen Debasement allocation.",

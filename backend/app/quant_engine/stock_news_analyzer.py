@@ -327,12 +327,13 @@ class StockHotNewsEngine:
         # OPT-2: Check DB for static completed past trading days (<10ms)
         past_dates = [d.strftime("%Y-%m-%d") for d in trading_days if d < today_dt]
         cached_days_by_date: Dict[str, Dict[str, Any]] = {}
-        if not force_refresh:
-            try:
-                from app.db.stock_compressed_store import StockCompressedStore
-                cached_days_by_date = StockCompressedStore.get_daily_news_days(clean_t, past_dates)
-            except Exception:
-                pass
+        # OPT-2: Always reuse static completed past trading days (< today) from DB;
+        # even when force_refresh=True, immutable settled days are NEVER re-sent to Groq LLM.
+        try:
+            from app.db.stock_compressed_store import StockCompressedStore
+            cached_days_by_date = StockCompressedStore.get_daily_news_days(clean_t, past_dates)
+        except Exception:
+            pass
 
         days_context: List[Dict[str, Any]] = []
         for day_dt in trading_days:
@@ -384,17 +385,56 @@ class StockHotNewsEngine:
         metrics = cls._compute_2w_price_metrics(days_context)
 
         # Only invoke Groq for un-cached / live days (never re-synthesize immutable DB past days)
+        # Also gate today's session via semantic hash in macro_liquidity_cache so unchanged headlines skip Groq
         un_cached_days = [d for d in days_context if not d.get("_db_cached")]
+        today_hash_key = f"stock_hotnews_today_{clean_t}"
+        today_sig = {
+            "date": today_dt.strftime("%Y-%m-%d"),
+            "days": [
+                {
+                    "date": d.get("date"),
+                    "close": (d.get("price_action") or {}).get("close"),
+                    "titles": [a.get("headline") for a in (d.get("articles") or [])],
+                }
+                for d in un_cached_days
+            ],
+        }
         groq_result = None
         if un_cached_days:
-            groq_result = cls._call_groq_hot_news_bullets(
-                ticker=clean_t,
-                entity_name=entity_name,
-                sector=sector,
-                industry=industry,
-                days_context=un_cached_days,
-                metrics=metrics,
-            )
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+                from app.db.historical_policy import compute_semantic_hash
+                sig_hash = compute_semantic_hash(today_sig)
+                prev_today = StockCompressedStore.get_macro_liquidity_payload(today_hash_key, max_age_seconds=4 * 3600)
+                if (
+                    isinstance(prev_today, dict)
+                    and prev_today.get("_sig_hash") == sig_hash
+                    and isinstance(prev_today.get("result"), dict)
+                    and prev_today["result"].get("status") == "ok"
+                ):
+                    groq_result = prev_today["result"]
+                else:
+                    groq_result = cls._call_groq_hot_news_bullets(
+                        ticker=clean_t,
+                        entity_name=entity_name,
+                        sector=sector,
+                        industry=industry,
+                        days_context=un_cached_days,
+                        metrics=metrics,
+                    )
+                    if isinstance(groq_result, dict) and groq_result.get("status") == "ok":
+                        StockCompressedStore.save_macro_liquidity_payload(
+                            today_hash_key, {"_sig_hash": sig_hash, "result": groq_result}
+                        )
+            except Exception:
+                groq_result = cls._call_groq_hot_news_bullets(
+                    ticker=clean_t,
+                    entity_name=entity_name,
+                    sector=sector,
+                    industry=industry,
+                    days_context=un_cached_days,
+                    metrics=metrics,
+                )
 
         if groq_result and groq_result.get("status") == "ok":
             payload = groq_result
@@ -628,7 +668,8 @@ class StockHotNewsEngine:
             "Never output day titles or headlines. Only output bullet points."
         )
 
-        user_prompt = f"""Analyze the verified daily news and price action for {entity_name} ({ticker}) across the 10 working trading days below:
+        days_cnt = len(days_context)
+        user_prompt = f"""Analyze the verified daily news and price action for {entity_name} ({ticker}) across the {days_cnt} un-cached working trading days below:
 Industry: {sector} • {industry}.
 2-WEEK METRICS:
 - Realized Volatility: {vol_pct:.1f}%
@@ -643,7 +684,7 @@ MARKET DATA & NEWS FEED:
 
 CRITICAL FORMATTING INSTRUCTIONS:
 1. In 'weekly_takeaway', provide an in-depth critical analysis of the 2-week move synthesizing the Volatility ({vol_pct:.1f}%), Price Low (${low_px:.2f}), Price High (${high_px:.2f}), and Net Move ({net_pct:+.2f}%). Break down factor exposure vs company catalysts, session breadth, and technical positioning.
-2. For EACH of the 10 trading days:
+2. For EACH of the {days_cnt} trading days above:
    - Provide 2 to 4 SHARP, CONCISE bullet points highlighting ONLY market-moving events (financial figures, numbers, percentages, catalysts, partners, contracts, earnings, management/director changes, legal/regulatory developments).
    - DO NOT include price action description sentences (such as 'Stock declined -4.88% to close at $7.41...').
    - DO NOT EVER create any bullet point starting with 'Key cited figures'.

@@ -589,15 +589,18 @@ class RefreshPipelineOrchestrator:
         except Exception as ti_err:
             logger.warning(f"[Orchestrator] TradeIdeas2Engine refresh notice: {ti_err}")
 
-        # Invalidate CommandSummaryEngine L1/Band-5 RAM caches so "/" immediately reads refreshed DB snapshots
+        # Invalidate CommandSummaryEngine + LeadingAlphaSynthesizer L1 RAM caches
         try:
             try:
+                from app.quant_engine.leading_alpha_synthesizer import LeadingAlphaSynthesizer
                 from app.quant_engine.command_summary_engine import CommandSummaryEngine
             except ImportError:
+                from backend.app.quant_engine.leading_alpha_synthesizer import LeadingAlphaSynthesizer
                 from backend.app.quant_engine.command_summary_engine import CommandSummaryEngine
+            LeadingAlphaSynthesizer.invalidate_cache()
             CommandSummaryEngine.invalidate_cache()
         except Exception as cs_err:
-            logger.debug(f"[Orchestrator] CommandSummaryEngine cache invalidation notice: {cs_err}")
+            logger.debug(f"[Orchestrator] Cache invalidation notice: {cs_err}")
 
         result_diff = {
             "summary": structured_delta.what_changed_summary_markdown,
@@ -835,6 +838,19 @@ class RefreshPipelineOrchestrator:
             }
             llm_fingerprint = hashlib.sha256(json.dumps(fp_payload, sort_keys=True).encode("utf-8")).hexdigest()
 
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+                from app.refresh_pipeline.synthesizer import UnifiedRefreshBatchOutput
+                if self._last_llm_fingerprint is None or self._last_structured_delta is None:
+                    persisted_fp = StockCompressedStore.get_macro_liquidity_payload(
+                        "orchestrator_llm_fingerprint_v1", max_age_seconds=7 * 86400
+                    )
+                    if isinstance(persisted_fp, dict) and isinstance(persisted_fp.get("delta"), dict):
+                        self._last_llm_fingerprint = persisted_fp.get("fingerprint")
+                        self._last_structured_delta = UnifiedRefreshBatchOutput.model_validate(persisted_fp["delta"])
+            except Exception:
+                pass
+
             if llm_fingerprint == self._last_llm_fingerprint and self._last_structured_delta is not None:
                 logger.info("[Pipeline] Skipping Groq LLM call: no new media or material quant changes.")
                 structured_delta = self._last_structured_delta
@@ -848,6 +864,17 @@ class RefreshPipelineOrchestrator:
                     structured_delta = await asyncio.wait_for(synthesizer.synthesize(raw_sweep, math_snapshot), timeout=20.0)
                     self._last_llm_fingerprint = llm_fingerprint
                     self._last_structured_delta = structured_delta
+                    try:
+                        from app.db.stock_compressed_store import StockCompressedStore
+                        StockCompressedStore.save_macro_liquidity_payload(
+                            "orchestrator_llm_fingerprint_v1",
+                            {
+                                "fingerprint": llm_fingerprint,
+                                "delta": structured_delta.model_dump() if hasattr(structured_delta, "model_dump") else structured_delta,
+                            },
+                        )
+                    except Exception:
+                        pass
                 except asyncio.TimeoutError:
                     logger.warning("[Pipeline] LLM synthesis timed out (20s) - using deterministic strategy synthesis")
                     structured_delta = await asyncio.to_thread(synthesizer._deterministic_synthesis, math_snapshot)

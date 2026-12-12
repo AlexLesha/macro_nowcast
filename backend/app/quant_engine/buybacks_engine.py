@@ -53,6 +53,7 @@ try:
     from app.db import SessionLocal, init_db
     from app.db.stock_compressed_store import (
         StockCompressedStore,
+        decode_compressed_json,
         _get_pg_dsn,
         _pg_connect,
         _sqlite_connect,
@@ -75,6 +76,7 @@ except ImportError:
     from backend.app.db import SessionLocal, init_db
     from backend.app.db.stock_compressed_store import (
         StockCompressedStore,
+        decode_compressed_json,
         _get_pg_dsn,
         _pg_connect,
         _sqlite_connect,
@@ -463,7 +465,7 @@ def _batch_warm_endpoint_cache(db: Optional[Session] = None, force: bool = False
             if not raw_json:
                 continue
             try:
-                data = json.loads(raw_json)
+                data = decode_compressed_json(raw_json)
                 if isinstance(data, dict):
                     parsed_map[str(k)] = (ts, data)
             except Exception:
@@ -883,7 +885,6 @@ def _bulk_upsert_aggregates(rows: List[Dict[str, Any]], max_quarter: str) -> Non
         """
         with _pg_connect(dsn) as conn:
             with conn.cursor() as cur:
-                cur.execute("DELETE FROM buyback_quarterly_aggregates;")
                 execute_values(cur, sql, tuples, page_size=500)
                 conn.commit()
     else:
@@ -931,7 +932,6 @@ def _bulk_upsert_aggregates(rows: List[Dict[str, Any]], max_quarter: str) -> Non
                 updated_at = excluded.updated_at;
         """
         with _sqlite_connect(db_path) as conn:
-            conn.execute("DELETE FROM buyback_quarterly_aggregates;")
             conn.executemany(sql, tuples)
             conn.commit()
 
@@ -1181,7 +1181,7 @@ def _fetch_benchmarks_and_fx_sync(force: bool = False) -> Tuple[Dict[str, Dict[s
 # ==============================================================================
 # Country Annual GDP Denominators (World Bank NY.GDP.MKTP.CD + FRED GDP)
 # ==============================================================================
-def _fetch_country_gdp_sync(force: bool = False) -> Dict[str, Any]:
+def _fetch_country_gdp_sync(force: bool = False, force_fred_network: Optional[bool] = None) -> Dict[str, Any]:
     """
     Fetches annual nominal GDP in USD Billions from World Bank (`NY.GDP.MKTP.CD`)
     for USA, JPN, GBR, EMU (-> EUR), AUS, CAN and quarterly US GDP from FRED `GDP`.
@@ -1213,7 +1213,8 @@ def _fetch_country_gdp_sync(force: bool = False) -> Dict[str, Any]:
     # FRED US Nominal GDP (already in USD Billions SAAR per quarter)
     fred_us_quarterly_bn: Dict[str, float] = {}
     try:
-        s_gdp = fetch_fred_series_live("GDP", limit=400, force_network=force)
+        fred_net = force if force_fred_network is None else bool(force_fred_network)
+        s_gdp = fetch_fred_series_live("GDP", limit=400, force_network=fred_net)
         if not s_gdp.empty:
             for dt_idx, val in s_gdp.dropna().items():
                 q_str, _ = date_to_calendar_quarter(dt_idx.date())
@@ -2039,11 +2040,24 @@ def _fetch_global_buybacks_sync(
                 elif rec["is_annual_allocated"] == 0 and q_str >= "2024-Q1":
                     merged_q[q_str] = rec
 
+            min_inc_pe: Optional[date] = None
+            if mode != "full":
+                prev_st = existing_sync.get(f"{c_iso}:{local_tk}")
+                if prev_st and prev_st.get("quarters_found", 0) > 0 and prev_st.get("latest_period_end"):
+                    try:
+                        prev_pe = date.fromisoformat(str(prev_st["latest_period_end"])[:10])
+                        min_inc_pe = prev_pe - timedelta(days=90)
+                    except Exception:
+                        min_inc_pe = None
+
             max_pe = None
             for q_str, rec in merged_q.items():
                 pe = rec["period_end"]
                 if max_pe is None or pe > max_pe:
                     max_pe = pe
+                if min_inc_pe is not None and pe <= min_inc_pe:
+                    # Preserve historical quarters outside 90-day revision window immutably
+                    continue
                 chunk_rows.append({
                     "country_iso3": c_iso,
                     "entity_key": local_tk,

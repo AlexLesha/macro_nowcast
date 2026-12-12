@@ -15,135 +15,20 @@ import {
   Radar,
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
-
-const DEFAULT_FRAMEWORKS = [
-  {
-    id: "km",
-    author: "Keith McCullough",
-    firm: "Hedgeye Risk Management",
-    badgeColor: "border-cyan-500/50 text-cyan-400 bg-cyan-950/40",
-    avatarGradient: "from-cyan-600 to-blue-700",
-    statedRegime: "Synchronizing Hedgeye Quads...",
-    growthCall: "Tracking Real GDP and Growth Momentum (RoC)...",
-    growthDetail: "Sequential second derivative and multi-quarter base effects...",
-    inflationCall: "Tracking Headline CPI and Core PCE Nowcasts...",
-    inflationDetail: "Persistent services momentum vs disinflation comps...",
-    liquidityView: "Monitoring Fed Net Liquidity...",
-    liquidityDetail: "TGA balance, RRP drainage, and TBAC debt issuance skew...",
-    bondStance: "Trend Duration Assessment",
-    bondDetail: "Evaluating 10Y Treasury yield against risk range pivot...",
-    bullishTickers: ["$GLD", "$USFR", "$SPLV"],
-    bearishTickers: ["$TLT", "$HYG", "$IWM"],
-    quote: "Signal to Quad: Respect the machine's 0DTE flows. Systematic risk management through quantitative factor tilts.",
-    badgeLabel: "LIVE QUANT TELEMETRY",
-    url: "https://app.hedgeye.com",
-  },
-  {
-    id: "dd",
-    author: "Darius Dale",
-    firm: "42 Macro",
-    badgeColor: "border-emerald-500/50 text-emerald-400 bg-emerald-950/40",
-    avatarGradient: "from-emerald-600 to-teal-700",
-    statedRegime: "Synchronizing 42 Macro GRID...",
-    growthCall: "42-Market Grid evaluating cross-asset confirming sums...",
-    growthDetail: "CACRI risk composite and market-implied risk regime probabilities...",
-    inflationCall: "Real Yield Dominance (94% Rule)",
-    inflationDetail: "10Y TIPS real yields and breakeven inflation pricing asset multiples...",
-    liquidityView: "US Debt-to-Liquidity Monitoring",
-    liquidityDetail: "Fiscal dominance, domestic liquidity, and global central bank M2...",
-    bondStance: "Systematic Duration Positioning",
-    bondDetail: "Accord 2.0 Gauge and Treasury volatility cosigner...",
-    bullishTickers: ["$USFR", "$GLDM", "$SPLV"],
-    bearishTickers: ["$TLT", "$HYG", "$SPY"],
-    quote: "Paradigm C means fiscal dominance: US public debt is 114% of domestic liquidity. Systematic capital allocation.",
-    badgeLabel: "LIVE QUANT TELEMETRY",
-    url: "https://www.42macro.com",
-  },
-  {
-    id: "am",
-    author: "Aahan Menon",
-    firm: "Prometheus Macro",
-    badgeColor: "border-amber-500/50 text-amber-400 bg-amber-950/40",
-    avatarGradient: "from-amber-600 to-orange-700",
-    statedRegime: "Synchronizing Prometheus Nowcasts...",
-    growthCall: "Kalecki-Levy Corporate Profit Impulse Assessment...",
-    growthDetail: "Household dissaving buffers private consumption and corporate cash generation...",
-    inflationCall: "Demand vs Supply Inflation Decomposition...",
-    inflationDetail: "Core Sticky Services persistent demand pressure...",
-    liquidityView: "Global Central Bank Balance Sheets",
-    liquidityDetail: "Global liquidity transmission and policy rate expectations...",
-    bondStance: "Neutral / Selective TIPS ($TIP)",
-    bondDetail: "Mahalanobis distance scoring on positive real yield spread...",
-    bullishTickers: ["$SPY", "$PDBC", "$TIP", "$GLD"],
-    bearishTickers: ["$IEF", "$TLT"],
-    quote: "Narrative follows data: Household wealth effect is generating profit flows that offset higher policy rates.",
-    badgeLabel: "SYNTHESIZED IN ALPHA ENGINE",
-    url: "https://www.prometheus-macro.com",
-  },
-  {
-    id: "wp",
-    author: "Warren Pies",
-    firm: "3Fourteen Research",
-    badgeColor: "border-indigo-500/50 text-indigo-400 bg-indigo-950/40",
-    avatarGradient: "from-indigo-600 to-purple-700",
-    statedRegime: "Synchronizing Debasement & FCTE...",
-    growthCall: "Housing Recession Alert (Residential Construction Payrolls)...",
-    growthDetail: "Construction payrolls drawdown evaluated against -5.0% recession alert threshold...",
-    inflationCall: "3-Vector Inflation Model (Crude, Rent, Wages)...",
-    inflationDetail: "Shelter rent decay curve and supercore wage stabilization...",
-    liquidityView: "MOVE Index vs VIX Volatility Co-Signer",
-    liquidityDetail: "Bond volatility settling before small-cap equity breadth accelerates...",
-    bondStance: "10Y Fair Value Model Assessment",
-    bondDetail: "Actual 10Y yield evaluated against structural fair value model...",
-    bullishTickers: ["$NVDA", "$TPL", "$CBOE", "$LMT"],
-    bearishTickers: ["$TLT", "$XLRE"],
-    quote: "Manage risk with technicals, build conviction with fundamentals. Debasement mindset favors hard assets.",
-    badgeLabel: "LIVE FCTE TELEMETRY",
-    url: "https://3fourteensmi.com",
-  },
-];
-
-const DEFAULT_CONTRADICTIONS = [
-  {
-    id: "contradiction-1",
-    title: "Contradiction 1: Secular Bond Bear vs. Cyclical Duration Hedge",
-    dispute:
-      "Cross-model tension: Structural debt supply and fiscal dominance favor duration underweight ($TLT), while fair value models and cyclical deceleration signal potential duration relief.",
-    unifiedResolution:
-      "Unified Barbell: Underweight long-duration nominal Treasuries ($TLT) to avoid auction supply indigestion and Accord watch, while overweighting floating-rate cash ($USFR) and real TIPS ($TIP) to collect positive real yield without duration volatility.",
-    status: "RESOLVED & SYSTEMATIZED",
-    statusColor: "text-emerald-400 bg-emerald-950/60 border-emerald-800",
-  },
-  {
-    id: "contradiction-2",
-    title: "Contradiction 2: Base-Effect Forward Quads vs. High-Frequency VAMS Momentum",
-    dispute:
-      "Leading indicator tension: Multi-quarter base effects project forward macro shifts, while daily trend signals and dealer gamma track prevailing momentum.",
-    unifiedResolution:
-      "Horizon Separation: Use forward Base-Effect projections to cap multi-quarter equity leverage, while allowing daily VAMS and 0DTE dealer GEX to trade bullish momentum until a confirmed trend breakdown occurs.",
-    status: "RESOLVED & SYSTEMATIZED",
-    statusColor: "text-emerald-400 bg-emerald-950/60 border-emerald-800",
-  },
-  {
-    id: "contradiction-3",
-    title: "Contradiction 3: Sticky Services Inflation vs. Supply Disinflation Vectors",
-    dispute:
-      "Inflation vector tension: Persistent demand-driven sticky services inflation contrasts with shelter rent decay and commodity normalization.",
-    unifiedResolution:
-      "Cash Flow Quality Barbell: Allocate to high-pricing-power compounders with >15% FCF margins paired with physical commodity debasement hedges ($GLD, $CPER).",
-    status: "RESOLVED & SYSTEMATIZED",
-    statusColor: "text-emerald-400 bg-emerald-950/60 border-emerald-800",
-  },
-];
+import { MetricTip } from "@/components/FinancialTooltip";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 
 export default function FrameworkSynthesisPage() {
   const [data, setData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string>("");
   const [vpData, setVpData] = useState<any>(null);
 
   const fetchSynthesisData = async (force: boolean = false) => {
     setIsLoading(true);
+    setFetchError(null);
     try {
       const [res, vpRes] = await Promise.allSettled([
         fetch(getApiUrl(`/api/v1/synthesis/dashboard${force ? "?force=true" : ""}`), { cache: "no-store" }),
@@ -154,14 +39,14 @@ export default function FrameworkSynthesisPage() {
         setData(json);
         setLastUpdated(new Date().toLocaleTimeString());
       } else {
-        console.warn("Synthesis endpoint returned non-200. Retaining current view.");
+        setFetchError(`Synthesis API unavailable (${res.status === "fulfilled" ? `HTTP ${res.value.status}` : "Network error"}).`);
       }
       if (vpRes.status === "fulfilled" && vpRes.value.ok) {
         const vpJson = await vpRes.value.json();
         if (vpJson?.macro_risk) setVpData(vpJson);
       }
-    } catch (err) {
-      console.warn("Synthesis live fetch error:", err);
+    } catch (err: any) {
+      setFetchError(err?.message || "Failed to load framework synthesis telemetry.");
     } finally {
       setIsLoading(false);
     }
@@ -176,11 +61,21 @@ export default function FrameworkSynthesisPage() {
     return () => window.removeEventListener("macro-nowcast-global-refresh", handleGlobalRefresh);
   }, []);
 
-  const frameworks = data?.frameworks && data.frameworks.length > 0 ? data.frameworks : DEFAULT_FRAMEWORKS;
-  const contradictions = data?.contradictions && data.contradictions.length > 0 ? data.contradictions : DEFAULT_CONTRADICTIONS;
+  const frameworks = Array.isArray(data?.frameworks) ? data.frameworks : [];
+  const contradictions = Array.isArray(data?.contradictions) ? data.contradictions : [];
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
+      <GlobalMacroRibbon />
+
+      {fetchError && (
+        <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-500/50 text-xs font-mono text-rose-200 flex items-center justify-between">
+          <span>CACHE_EMPTY / ERROR: {fetchError} (No fabricated frameworks displayed.)</span>
+          <button onClick={() => fetchSynthesisData(false)} className="px-3 py-1 rounded bg-rose-900 border border-rose-500/50 text-white font-bold cursor-pointer">
+            Retry
+          </button>
+        </div>
+      )}
       {/* Title Header */}
       <div className="border-b border-slate-800/80 pb-5 flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
@@ -192,7 +87,7 @@ export default function FrameworkSynthesisPage() {
             Cross-Institutional Consensus &amp; Contradiction Resolution
           </h1>
           <p className="text-xs text-slate-400 font-mono mt-1 max-w-3xl">
-            Harmonizing institutional methodologies across Prometheus Macro, Hedgeye, 42 Macro, and 3Fourteen Research into a unified quantitative alpha signal.
+            Harmonizing institutional methodologies across <MetricTip term="FCTI">Prometheus Macro</MetricTip>, <MetricTip term="VAMS">Hedgeye</MetricTip>, <MetricTip term="CACRI">42 Macro</MetricTip>, and 3Fourteen Research into a unified quantitative alpha signal.
           </p>
         </div>
 
@@ -471,6 +366,23 @@ export default function FrameworkSynthesisPage() {
           ))}
         </div>
       </div>
+
+      <SectionVerdictAdvisor
+        sectionTitle="Cross-Framework Synthesis Advisory"
+        whatItMeans="Reconciles Horizon, Duration, and Liquidity disagreements across Hedgeye, 42 Macro, Prometheus, and 3Fourteen against live Variant Perception LEI/BCFI diffusion and Circuit Breaker state."
+        ifItChanges="When multiple strategists align behind tightening liquidity or Risk-Off while VAMS/GEX deteriorate, reduce equity beta and raise $SGOV/$USFR T-Bill collateral immediately."
+        verdict={
+          data?.what_changed_summary_markdown ||
+          (frameworks.length > 0
+            ? `Active consensus synthesizes ${frameworks.length} live strategist models (${vpData?.macro_risk?.regime || "NEUTRAL"} VP regime). Size positions strictly under Clock A Circuit Breaker & 1.0% NAV per-trade risk caps.`
+            : "Awaiting live synthesis database cache.")
+        }
+        lookNext={[
+          "Monitor Cross-Framework Contradiction cards above whenever bond duration ($TLT) vs. short-term VAMS equity trend disagree.",
+          "Check FCTI Liquidity State & VP Capital Cycle Scarcity on /liquidity-allocation and /vp-radar before deploying 6–12M equity exposure.",
+          "Verify Clock A Circuit Breaker (SOFR-IORB, WRESBAL/GDP, HY OAS) in the top Global Macro Ribbon.",
+        ]}
+      />
     </div>
   );
 }

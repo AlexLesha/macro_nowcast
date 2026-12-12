@@ -59,6 +59,15 @@ VP_AND_MACRO_EXTRA_FRED_SERIES: List[str] = [
     "WEI", "STLFSI4", "DGS30",
     "SOFR", "IORB", "GDP", "BAMLC0A0CM",
     "QCNPAM770A", "QXMPAM770A",
+    # Market-settled FX, credit effective yields, CB/interbank rates, productivity & JOLTS (single-pass DB hydration)
+    "DEXCHUS", "DEXUSAL", "BAMLH0A0HYM2EY", "BAMLC0A0CMEY", "USEPUINDXD",
+    "ULCNFB", "OPHNFB", "JTS1000JOR", "JTS1000HIR", "CLF16OV", "MANEMP",
+    "USCONS", "CMRMTSPL", "A091RC1Q027SBEA", "W006RC1Q027SBEA",
+    "USALOLITOAASTSAM", "DEULOLITOAASTSAM", "FRALOLITOAASTSAM", "GBRLOLITOAASTSAM",
+    "JPNLOLITOAASTSAM", "CANLOLITOAASTSAM", "AUSLOLITOAASTSAM", "CHNLOLITOAASTSAM",
+    "BRALOLITOAASTSAM", "INDLOLITOAASTSAM",
+    "IRSTCB01GBM156N", "IRSTCI01JPM156N", "IRSTCB01CAM156N", "IRSTCB01AUM156N",
+    "IR3TIB01EZM156N", "IR3TIB01JPM156N",
 ]
 
 
@@ -178,13 +187,26 @@ class EconomyHistoricalResyncOrchestrator:
             "rows_upserted": total_rows_written,
         }
 
-    def _step_treasury_full(self) -> Dict[str, int]:
+    def _step_treasury_full(self) -> Dict[str, Any]:
         with SessionLocal() as db:
-            return TreasuryClient().ingest_treasury_data(
+            tr_res = TreasuryClient().ingest_treasury_data(
                 db,
                 force=True,
                 full_historical_resync=True,
             )
+        tbill_len = 0
+        try:
+            try:
+                from app.quant_engine.liquidity_engine import LiquidityEngine
+            except ImportError:
+                from backend.app.quant_engine.liquidity_engine import LiquidityEngine
+            tbill_series = LiquidityEngine._fetch_live_tbill_share_history(force_refresh=True)
+            tbill_len = len(tbill_series or [])
+        except Exception:
+            pass
+        if isinstance(tr_res, dict):
+            return {**tr_res, "mspd_tbill_share_months": tbill_len}
+        return {"rows_written": tr_res, "mspd_tbill_share_months": tbill_len}
 
     def _step_slow_macro_denominators(self) -> Dict[str, Any]:
         try:
@@ -255,7 +277,7 @@ class EconomyHistoricalResyncOrchestrator:
                 _fetch_benchmarks_and_fx_sync,
                 _recompute_aggregates_sync,
             )
-        gdp_data = _fetch_country_gdp_sync(force=True)
+        gdp_data = _fetch_country_gdp_sync(force=True, force_fred_network=False)
         bm_map, _ = _fetch_benchmarks_and_fx_sync(force=True)
         agg_cnt = _recompute_aggregates_sync(gdp_data)
         return {
@@ -315,9 +337,26 @@ class EconomyHistoricalResyncOrchestrator:
             caa_dislocations = int(((caa_res or {}).get("summary_strip") or {}).get("top_dislocations_count", 0))
             if isinstance(caa_res, dict) and caa_res.get("summary_strip"):
                 gms["cross_asset_alpha"] = dict(caa_res["summary_strip"])
-                GlobalMacroStateManager.set_atomic_state(gms)
         except Exception as caa_err:
             logger.debug(f"[EconomyResync] CrossAssetAlpha hydrate notice: {caa_err}")
+
+        leading_score = None
+        try:
+            try:
+                from app.quant_engine.leading_alpha_synthesizer import LeadingAlphaSynthesizer
+            except ImportError:
+                from backend.app.quant_engine.leading_alpha_synthesizer import LeadingAlphaSynthesizer
+            lead_res = LeadingAlphaSynthesizer.build_leading_payload(force_refresh=True)
+            if isinstance(lead_res, dict):
+                leading_score = lead_res.get("master_leading_composite")
+                gms["leading_indicators"] = LeadingAlphaSynthesizer.get_summary_for_global_state(precomputed=lead_res)
+        except Exception as lead_err:
+            logger.debug(f"[EconomyResync] LeadingAlphaSynthesizer hydrate notice: {lead_err}")
+
+        try:
+            GlobalMacroStateManager.set_atomic_state(gms)
+        except Exception:
+            pass
         ScenariosEngine.build_scenarios_payload(force=True)
         ti2_total = 0
         try:

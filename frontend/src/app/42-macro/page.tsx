@@ -5,6 +5,8 @@ import Link from "next/link";
 import { RefreshCw, AlertTriangle, ShieldCheck, Compass, ArrowRight } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 
 // ============================================================================
 // NULL-SAFE STRING & ARRAY HELPERS (PREVENTS undefined.split() CRASHES)
@@ -169,6 +171,7 @@ export default function FortyTwoMacroSubPage() {
 
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100 p-4 md:p-6 space-y-6">
+      <GlobalMacroRibbon compact />
       {errorMsg && (
         <div className="rounded-xl border border-rose-500/60 bg-rose-950/50 p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-mono text-rose-200">
@@ -191,7 +194,7 @@ export default function FortyTwoMacroSubPage() {
               Project-Global Alignment:
             </span>
             <span className="px-2.5 py-1 rounded-md bg-blue-500/20 border border-blue-500/40 text-blue-300">
-              42 Macro: <strong>{matrix.active_regime_label || "DEFLATION"}</strong>
+              42 Macro: <strong>{matrix.active_regime_label || "SYNCING..."}</strong>
             </span>
             <span className="px-2.5 py-1 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">
               Hedgeye Quad: <strong>{alignment.hedgeye_us_quad || "SYNCING"}</strong>
@@ -251,7 +254,7 @@ export default function FortyTwoMacroSubPage() {
                 : "✗ API Error"}
             </span>
             <span className="px-3 py-1 rounded-full bg-blue-500/20 border border-blue-500/40 text-blue-300 font-semibold">
-              REGIME: {matrix.active_regime_label || "DEFLATION"}
+              REGIME: {matrix.active_regime_label || "DATA_UNAVAILABLE"}
             </span>
             <button
               onClick={() => {
@@ -909,7 +912,7 @@ export default function FortyTwoMacroSubPage() {
             </h2>
             <span className="text-xs font-mono text-amber-300">
               Crowded Bullish Median:{" "}
-              {data.positioning_and_crowding?.median_crowded_bullish_pct ?? 84}%
+              {data.positioning_and_crowding?.median_crowded_bullish_pct ?? "—"}%
             </span>
           </div>
           <div className="grid grid-cols-2 gap-3 mb-4 font-mono text-xs">
@@ -973,7 +976,9 @@ export default function FortyTwoMacroSubPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 font-mono text-xs">
           {/* JOLTS Fake Demand Spread */}
           <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2">
-            <div className="text-slate-400">JOLTS Fake Job Demand Spread</div>
+            <div className="text-slate-400">
+              <MetricTip term="JOLTS">JOLTS Fake Job Demand Spread</MetricTip>
+            </div>
             <div className="text-base font-bold text-amber-400">
               {scouting.jolts_fake_job_demand_spread_bps != null
                 ? `${Number(scouting.jolts_fake_job_demand_spread_bps) >= 0 ? "+" : ""}${scouting.jolts_fake_job_demand_spread_bps} bps`
@@ -983,7 +988,7 @@ export default function FortyTwoMacroSubPage() {
               <div className="font-semibold text-slate-200">Historical Comps:</div>
               <div>• Pre-COVID Baseline: +30 bps</div>
               <div>• 2022 Post-COVID Peak: +310 bps</div>
-              <div>• Status: AI Jobless Recovery & Ghost Listings</div>
+              <div>• Status: {scouting.jolts_fake_job_demand_spread_bps != null ? "Live Hiring Openings Divergence" : "Awaiting JOLTS Print"}</div>
             </div>
             <p className="text-xs text-slate-400 font-sans">
               {scouting.jolts_interpretation}
@@ -992,7 +997,9 @@ export default function FortyTwoMacroSubPage() {
 
           {/* Corporate Profitability Model */}
           <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2">
-            <div className="text-slate-400">Corporate Profitability Model</div>
+            <div className="text-slate-400">
+              Corporate Profitability (<MetricTip term="ULC">ULC</MetricTip>)
+            </div>
             <div className="text-base font-bold text-emerald-400">
               {scouting.corporate_profitability_model_bps != null
                 ? `${Number(scouting.corporate_profitability_model_bps) >= 0 ? "+" : ""}${scouting.corporate_profitability_model_bps} bps`
@@ -1011,7 +1018,9 @@ export default function FortyTwoMacroSubPage() {
 
           {/* OIS-Derived Fed Neutral Spread */}
           <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-2">
-            <div className="text-slate-400">OIS-Derived Fed Neutral Spread</div>
+            <div className="text-slate-400">
+              <MetricTip term="OIS">OIS-Derived Fed Neutral Spread</MetricTip>
+            </div>
             <div className="text-base font-bold text-rose-400">
               {scouting.ois_neutral_rate_model?.cutting_cycle_spread_bps != null
                 ? `${Number(scouting.ois_neutral_rate_model.cutting_cycle_spread_bps) >= 0 ? "+" : ""}${scouting.ois_neutral_rate_model.cutting_cycle_spread_bps}`
@@ -1044,11 +1053,11 @@ export default function FortyTwoMacroSubPage() {
             <div className="rounded bg-slate-950/50 border border-slate-800 p-2 text-xs font-sans text-slate-300">
               <div className="font-semibold text-slate-200">Historical Comps:</div>
               <div>• 10Y Average: ~$7,500B</div>
-              <div>• Expansion: +{comps.treasury_supply?.expansion_pct ?? "63.1"}% vs avg</div>
+              <div>• Expansion vs Avg: {comps.treasury_supply?.expansion_pct != null ? `+${comps.treasury_supply.expansion_pct}%` : "—"}</div>
               <div>• Supply Pressure: Dilutive Wave</div>
             </div>
             <p className="text-xs text-slate-400 font-sans">
-              Maturing 12M (${scouting.ntm_supply_components_bn?.maturing_next_12m_bn ?? 10179}B) + FYTD Deficit (${scouting.ntm_supply_components_bn?.annualized_fytd_deficit_bn ?? 2337}B).
+              Maturing 12M ({scouting.ntm_supply_components_bn?.maturing_next_12m_bn != null ? `$${scouting.ntm_supply_components_bn.maturing_next_12m_bn}B` : "—"}) + FYTD Deficit ({scouting.ntm_supply_components_bn?.annualized_fytd_deficit_bn != null ? `$${scouting.ntm_supply_components_bn.annualized_fytd_deficit_bn}B` : "—"}).
             </p>
           </div>
         </div>
@@ -1109,6 +1118,23 @@ export default function FortyTwoMacroSubPage() {
           </div>
         )}
       </section>
+
+      <SectionVerdictAdvisor
+        sectionTitle="42 Macro • Bayesian Regime, KISS &amp; Fab-5 Verdict"
+        whatItMeans="Combines the Bayesian 15-feature GRID dispersion matrix, 3-week RORO persistence filter, ULC corporate profitability impulse, and Fab-5 coincident recession triggers."
+        ifItChanges="A KISS-Lite shift between Risk-On (VT) and Risk-Off (GLDM/USFR) or an increase in triggered Fab-5 recession series dictates systematic de-grossing before equities finish pricing the slowdown."
+        verdict={
+          matrix?.active_regime_label
+            ? `Active 42 Macro Regime: ${matrix.active_regime_label} (${roroLabel}, ${roroConfirmed ? "3-Wk Confirmed" : `${roroDays}D unconfirmed`}). Fab-5 Recession Status: ${data.fab_5_recession_indicators?.status || "MONITORING"} (${data.fab_5_recession_indicators?.triggered_count ?? 0}/${data.fab_5_recession_indicators?.total_evaluated ?? 5}).`
+            : "Awaiting live 42 Macro Bayesian engine snapshot."
+        }
+        lookNext={[
+          "/command-summary Synthetic Leading Pulse (PROFIT_MARGIN_LEAD & FCI_LIQ_LEAD)",
+          "/global-grid International sovereign GRID divergence (EM Asia vs US)",
+          "/liquidity-allocation Dynamic multi-horizon sector & Dr. Mo tactical sizing",
+        ]}
+        tone={data.fab_5_recession_indicators?.status === "RECESSION_WARNING" ? "rose" : "cyan"}
+      />
     </div>
   );
 }

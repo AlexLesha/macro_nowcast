@@ -661,12 +661,21 @@ class LiquidityEngine:
         return _sanitize_floats(res)
 
     @classmethod
-    def _fetch_live_tbill_share_history(cls) -> List[Tuple[str, float]]:
+    def _fetch_live_tbill_share_history(cls, force_refresh: bool = False) -> List[Tuple[str, float]]:
         """
-        Queries live US Treasury FiscalData API (MSPD Table 1) across recent months
-        for T-Bill share of Total Marketable Debt.
-        Fixes MSPD schema match: 'total marketable' resides in security_type_desc.
+        Monthly US Treasury FiscalData API (MSPD Table 1) T-Bill share of Marketable Debt.
+        Persisted in `macro_liquidity_cache` (`us_treasury_mspd_tbill_share_v1`, 30d TTL)
+        so Global Refresh does not re-download unchanged monthly tables unnecessarily.
         """
+        cache_key = "us_treasury_mspd_tbill_share_v1"
+        if not force_refresh:
+            try:
+                cached = StockCompressedStore.get_macro_liquidity_payload(cache_key, max_age_seconds=30 * 86400)
+                if isinstance(cached, dict) and isinstance(cached.get("series"), list) and cached["series"]:
+                    return [(str(x[0]), float(x[1])) for x in cached["series"] if isinstance(x, (list, tuple)) and len(x) >= 2]
+            except Exception:
+                pass
+
         try:
             url = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/debt/mspd/mspd_table_1?sort=-record_date&page[size]=140"
             with httpx.Client(timeout=8.0) as client:
@@ -696,6 +705,13 @@ class LiquidityEngine:
                         if v.get("bills") and v.get("mkt") and v["mkt"] > 0
                     ]
                     if series:
+                        try:
+                            StockCompressedStore.save_macro_liquidity_payload(
+                                cache_key,
+                                {"series": [[d, v] for d, v in series], "as_of_utc": datetime.now(timezone.utc).isoformat()},
+                            )
+                        except Exception:
+                            pass
                         return series
         except Exception as e:
             logger.debug(f"FiscalData T-Bill share fallback: {e}")

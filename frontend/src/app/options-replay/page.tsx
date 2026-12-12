@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 import {
   CandlestickSeries,
   ColorType,
@@ -224,6 +226,9 @@ export default function OptionsReplayPage() {
 
   useEffect(() => {
     loadReplay(selectedTicker);
+    const onGlobalRefresh = () => loadReplay(selectedTicker);
+    window.addEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
+    return () => window.removeEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
   }, [selectedTicker]);
 
   // Poll backfill status while a background backfill task is active
@@ -576,6 +581,7 @@ export default function OptionsReplayPage() {
 
   return (
     <div className="w-[min(calc(100vw-2rem),1720px)] relative left-1/2 -translate-x-1/2 space-y-3 pb-10">
+      <GlobalMacroRibbon compact />
       {/* Header + 1Y Postmortem Hit-Rate Strip */}
       <div className="rounded-xl bg-[#0b1220] border border-slate-800 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1235,7 +1241,7 @@ export default function OptionsReplayPage() {
                 On any historical day <code className="text-amber-300">D</code>, MarketData.app returns official OCC Open Interest settled after <code className="text-amber-300">D-1</code> alongside Day <code className="text-amber-300">D</code> traded volume. Comparing installed OI Walls against fresh intraday <code className="text-amber-300">vGEX</code> reveals live breakout or breakdown repricing before tomorrow&apos;s OI ledger updates.
               </p>
               <p className="text-[11px] text-slate-400">
-                Badges normalize flows against 20-day Cash ADV ($M) and DTE to Monthly OPEX so small ETFs and mega-caps share comparable strength scales.
+                Badges normalize flows against 20-day Cash <MetricTip term="ADV">ADV ($M)</MetricTip> and DTE to Monthly OPEX so small ETFs and mega-caps share comparable strength scales.
               </p>
             </div>
             <div className="space-y-1.5">
@@ -1259,6 +1265,23 @@ export default function OptionsReplayPage() {
           </div>
         )}
       </div>
+
+      <SectionVerdictAdvisor
+        sectionTitle={`Options Replay (${selectedTicker}) • Dealer Pin vs. Cash Flow Override Verdict`}
+        whatItMeans="Audits 252 trading days of settled D-1 OI walls against intraday Cash Volume (% ADV), VIX/VIX3M backwardation, and Zulauf 3Y Weekly MACD departure Z-score."
+        ifItChanges="When Cash Volume exceeds 125% ADV alongside VIX/VIX3M > 1.02 or ^MOVE > 110, dealer GEX walls break (OVERRIDDEN) and trend momentum overrides pinning."
+        verdict={
+          hitStats?.total_days
+            ? `${selectedTicker} 252D Postmortem: ${hitStats.confirmed_pct ?? 0}% Pin/Expansion Confirmed | ${hitStats.overridden_pct ?? 0}% Overridden by Institutional Cash Volume. Compare live Clock A Circuit Breaker before extrapolating static pin levels.`
+            : `Select or backfill ${selectedTicker} to audit historical GEX pin hit rates vs live macro-vol co-signers.`
+        }
+        lookNext={[
+          "/options-lab Live Dual-Clock Lab & Next OPEX Dealer Microstructure",
+          "/command-summary Synthetic VOL_TAIL_LEAD & TAPE_LEAD_SCORE",
+          "/cross-asset-alpha Hedging Convexity Ratio (^MOVE vs VIX slope)",
+        ]}
+        tone="cyan"
+      />
     </div>
   );
 }

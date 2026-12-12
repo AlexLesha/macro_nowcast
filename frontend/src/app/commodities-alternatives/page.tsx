@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 
 export default function CommoditiesAlternativesPage() {
   const [data, setData] = useState<any>(null);
@@ -79,6 +81,7 @@ export default function CommoditiesAlternativesPage() {
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100">
       <div className="max-w-7xl mx-auto px-4 md:px-6 py-5 space-y-5">
+        <GlobalMacroRibbon compact />
         
         {/* 1. PROJECT-GLOBAL MACRO REGIME ALIGNMENT STRIP */}
         <div className="rounded-xl border border-slate-800 bg-[#111827] p-4 shadow-lg space-y-3">
@@ -332,7 +335,7 @@ export default function CommoditiesAlternativesPage() {
                   2A. On-Chain Whales, Cost-Basis Stack & Funding Source
                 </h3>
                 <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-emerald-300">
-                  Live BTC: ${Number(m2a?.btc_spot_usd || 80300).toLocaleString()}
+                  Live BTC: {m2a?.btc_spot_usd != null ? `$${Number(m2a.btc_spot_usd).toLocaleString()}` : "DATA_UNAVAILABLE"}
                 </span>
               </div>
 
@@ -352,7 +355,9 @@ export default function CommoditiesAlternativesPage() {
                     <span className="text-blue-300">${Number(m2a?.breakeven_lines?.us_etf_vwap_cost_basis_usd).toLocaleString()}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Miner Production Cost Floor (Hash Ribbon):</span>
+                    <span>
+                      <MetricTip term="HASH RIBBON">Miner Production Cost Floor (Hash Ribbon)</MetricTip>:
+                    </span>
                     <span className="text-amber-300">${Number(m2a?.breakeven_lines?.miner_production_cost_floor_usd).toLocaleString()} ({m2a?.hash_ribbon?.miner_status})</span>
                   </div>
                 </div>
@@ -363,11 +368,21 @@ export default function CommoditiesAlternativesPage() {
                   <div className="text-slate-400 font-semibold">Option B — Spot Cash Absorption vs. Leveraged Perp Matrix:</div>
                   <div className="flex justify-between">
                     <span>Coinbase (USD) vs. Binance (USDT) Spot Premium:</span>
-                    <span className="text-emerald-400">+{m2a?.coinbase_vs_binance_premium_bps} bps (Institutional Cash Bid)</span>
+                    <span className={Number(m2a?.coinbase_vs_binance_premium_bps ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                      {m2a?.coinbase_vs_binance_premium_bps != null
+                        ? `${Number(m2a.coinbase_vs_binance_premium_bps) >= 0 ? "+" : ""}${m2a.coinbase_vs_binance_premium_bps} bps (${Number(m2a.coinbase_vs_binance_premium_bps) >= 0 ? "Institutional Cash Bid" : "Spot Discount / Caution"})`
+                        : "DATA_UNAVAILABLE"}
+                    </span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Annualized Perp Funding Rate APR:</span>
-                    <span className="text-cyan-300">{m2a?.perp_funding_apr_pct}% APR (Un-crowded &lt;15% threshold)</span>
+                    <span>
+                      <MetricTip term="PERP FUNDING">Annualized Perp Funding Rate APR</MetricTip>:
+                    </span>
+                    <span className={Number(m2a?.perp_funding_apr_pct ?? 0) >= 15 ? "text-amber-300" : "text-cyan-300"}>
+                      {m2a?.perp_funding_apr_pct != null
+                        ? `${m2a.perp_funding_apr_pct}% APR (${Number(m2a.perp_funding_apr_pct) >= 15 ? "Crowded Leveraged Long" : "Un-crowded <15% threshold"})`
+                        : "DATA_UNAVAILABLE"}
+                    </span>
                   </div>
                 </div>
               )}
@@ -548,11 +563,22 @@ export default function CommoditiesAlternativesPage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Deviation vs. Median:</span>
-                  <span className="font-mono text-rose-400 font-bold">+{auOil.pct_above_median}%</span>
+                  <span className="font-mono text-rose-400 font-bold">
+                    {auOil.pct_above_median != null
+                      ? `${Number(auOil.pct_above_median) >= 0 ? "+" : ""}${auOil.pct_above_median}%`
+                      : "—"}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Capex Cycle Signal:</span>
-                  <span className="font-mono text-emerald-300 font-semibold">Energy Bottom / Capex Deficit</span>
+                  <span className="font-mono text-emerald-300 font-semibold">
+                    {auOil.capex_signal_label ||
+                      (Number(auOil.gold_oil_ratio ?? 0) >= 25
+                        ? "Elevated Ratio / Energy Capex Deficit"
+                        : Number(auOil.gold_oil_ratio ?? 0) <= 14
+                          ? "Low Ratio / Tight Energy Supply"
+                          : "Balanced Historical Mean")}
+                  </span>
                 </div>
               </div>
               <p className="text-xs text-slate-300 border-t border-slate-800 pt-2">{auOil.signal_status}</p>
@@ -668,36 +694,22 @@ export default function CommoditiesAlternativesPage() {
         </section>
 
         {/* PLAIN-ENGLISH ACTIONABLE VERDICT & NEXT TRADE ADVISOR */}
-        {(data.plain_english_verdict || data.next_trade_advisor) && (
-          <section className="rounded-xl border border-emerald-700/40 bg-gradient-to-r from-[#0a1424] via-[#0f1d32] to-[#0a1424] p-5 space-y-3 shadow-lg">
-            <div>
-              <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-300">
-                Plain-English Verdict • Commodities &amp; Real Assets Alignment
-              </span>
-              <p className="text-sm text-slate-200 mt-1 leading-relaxed">{data.plain_english_verdict}</p>
-            </div>
-            {data.next_trade_advisor && (
-              <div className="pt-3 border-t border-slate-800/80 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
-                <div>
-                  <span className="text-slate-500 font-mono uppercase block">Look Next</span>
-                  <span className="text-slate-200">{data.next_trade_advisor.look_next}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500 font-mono uppercase block">Correlated Confirmation</span>
-                  <span className="text-cyan-300">{data.next_trade_advisor.correlated_confirmation}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500 font-mono uppercase block">Causation Channel</span>
-                  <span className="text-slate-300">{data.next_trade_advisor.causation_channel}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500 font-mono uppercase block">Actionable Setup</span>
-                  <span className="text-emerald-300 font-semibold">{data.next_trade_advisor.actionable_setup}</span>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+        <SectionVerdictAdvisor
+          sectionTitle="Commodities, Shadow Liquidity &amp; Real Assets Advisor"
+          whatItMeans="Connects physical futures roll yield (backwardation vs contango), Copper/Gold cyclical demand, and Michael Howell Global Liquidity Impulse to real-asset positioning."
+          ifItChanges="Falling US Net Liquidity alongside negative Coinbase spot premiums warns of speculative de-leveraging in BTC and industrial metals before equities sell off."
+          verdict={
+            data.plain_english_verdict ||
+            `Canonical Regime: ${regime?.active_regime_label || "SYNCING"} (${regime?.hedgeye_quad || "—"}) • Net Liquidity 4W Impulse: ${regime?.net_liquidity_4w_roc_bn ?? "—"}B.`
+          }
+          lookNext={[
+            ...(data.next_trade_advisor?.look_next ? [data.next_trade_advisor.look_next] : []),
+            ...(data.next_trade_advisor?.correlated_confirmation ? [`Confirm with: ${data.next_trade_advisor.correlated_confirmation}`] : []),
+            "/command-summary Synthetic REFLATION_LEAD & COT_UNWIND_LEAD",
+            "/liquidity-allocation Energy & Materials sector VAMS allocation",
+          ]}
+          tone={Number(regime?.net_liquidity_4w_roc_bn ?? 0) >= 0 ? "emerald" : "amber"}
+        />
 
       </div>
     </div>

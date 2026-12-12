@@ -36,6 +36,8 @@ import {
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
 import { LaborPmiScorecard } from "@/components/LaborPmiScorecard";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 
 const REGIME_COLORS: Record<string, string> = {
   RISK_ON: "text-emerald-400 bg-emerald-950/70 border-emerald-700",
@@ -147,6 +149,7 @@ export default function VPRadarPage() {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
+      <GlobalMacroRibbon compact />
       {/* HEADER BAR */}
       <div className="border-b border-slate-800/80 pb-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
@@ -155,7 +158,7 @@ export default function VPRadarPage() {
             <span>VARIANT PERCEPTION (VP) ANALYTIC FRAMEWORK &bull; CYCLE &amp; BUBBLE RADAR</span>
           </div>
           <h1 className="text-xl font-bold font-mono text-slate-100 mt-0.5">
-            Macro Risk Indicator, Hierarchy of Money, LPPL Climax, Market Structure, DTW &amp; Capital Cycle 3.0
+            Macro Risk Indicator, Hierarchy of Money, LPPL Climax &amp; Capital Cycle 3.0
           </h1>
           <p className="text-xs text-slate-400 font-mono mt-0.5">
             Synchronized with Project-Global Macro State using 5-Tier DB persistence across FRED, OECD, BIS Policy Rates, SEC EDGAR &amp; Market OHLCV. Hover underlined terms for definitions.
@@ -194,7 +197,7 @@ export default function VPRadarPage() {
           <RefreshCw className="h-6 w-6 text-cyan-400 animate-spin mx-auto" />
           <div className="text-sm text-cyan-300 font-bold">Warming Live Variant Perception Quantitative Engines...</div>
           <p className="text-xs text-slate-400">
-            Running PLUS LEIs, OECD G10 CLI, BIS BCFI, Filimonov-Sornette LPPL, DTW &amp; SEC EDGAR Capital Cycle 3.0 in background thread.
+            Running PLUS LEIs, OECD G10 CLI, BIS BCFI, Filimonov-Sornette LPPL &amp; SEC EDGAR Capital Cycle 3.0 in background thread.
           </p>
         </div>
       )}
@@ -782,7 +785,7 @@ export default function VPRadarPage() {
             <div>
               <h2 className="text-base font-mono font-bold text-slate-100 flex items-center gap-2">
                 <Layers className="h-4 w-4 text-amber-400" />
-                <span>5. <MetricTip term="CAPITAL CYCLE 3.0">CAPITAL CYCLE 3.0</MetricTip> VS. <MetricTip term="CROWDING SCORE">CROWDING SCORE</MetricTip> (11 GICS SECTORS)</span>
+                <span>4. <MetricTip term="CAPITAL CYCLE 3.0">CAPITAL CYCLE 3.0</MetricTip> VS. <MetricTip term="CROWDING SCORE">CROWDING SCORE</MetricTip> (11 GICS SECTORS)</span>
               </h2>
               <p className="text-xs text-slate-300 font-sans mt-1 flex items-center gap-1.5">
                 <Info className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
@@ -938,6 +941,23 @@ export default function VPRadarPage() {
           )}
         </section>
       )}
+
+      <SectionVerdictAdvisor
+        sectionTitle="Variant Perception Radar • Cycle, Bubble Climax &amp; Capital Scarcity Verdict"
+        whatItMeans="Fuses VP's 5-pillar Hierarchy of Money, OECD G10 CLI breadth, LPPL speculative bubble climax alerts, and SEC EDGAR Capital Cycle 3.0 sector scarcity."
+        ifItChanges="A Risk-Off shift in Macro Risk Score or active LPPL Bubble Climax alerts alongside extreme crowding (>80) signals elevated crash hazard and capital rotation into high-scarcity sectors."
+        verdict={
+          data
+            ? `VP Macro Risk Score: ${riskScore}/100 (${riskRegime}) • Global Context: ${globalCtx?.active_regime_label || "—"} (${globalCtx?.alignment_status || "MONITORING"}). Favor GICS sectors in the Capital Cycle Sweet Spot (Scarcity >=55, Crowding 30–70).`
+            : "Awaiting live Variant Perception Quantitative Engines snapshot."
+        }
+        lookNext={[
+          "/command-summary Synthetic VOL_TAIL_LEAD & COT_UNWIND_LEAD",
+          "/cross-asset-alpha Fair-Value Gap & Systemic Stress Waterfall",
+          "/stock-analysis SEC EDGAR forensic deep-dive on top scarce sector leaders",
+        ]}
+        tone={riskRegime === "RISK_OFF" ? "rose" : riskRegime === "RISK_ON" ? "emerald" : "amber"}
+      />
     </div>
   );
 }

@@ -1000,10 +1000,9 @@ class CommandSummaryEngine:
             out["_cache_tier"] = "database_or_ram"
             return out
 
-        # Single batched DB lookup for OHLCV + Global GRID + Benchmark ETFs (ZERO network downloads!)
+        # Single batched DB lookup for OHLCV + Benchmark ETFs (ZERO network downloads, ZERO hash-synthetic GRID!)
         extra = StockCompressedStore.get_macro_liquidity_payloads_batch({
             "ti2_ohlcv_cache_v1": _BATCH_MAX_AGE_SEC,
-            "global_grid_matrix_complete": _BATCH_MAX_AGE_SEC,
             "benchmark_etf_26_daily_v1": _BATCH_MAX_AGE_SEC,
         })
         ti2_ohlcv = extra.get("ti2_ohlcv_cache_v1") or {}
@@ -1072,14 +1071,7 @@ class CommandSummaryEngine:
                 "plain_english_summary": "Global equity benchmark close history is unavailable in cache.",
             }
 
-        # Build lookup tables for Global GRID, OECD CLI, and BIS BCFI Policy Rates
-        grid_payload = extra.get("global_grid_matrix_complete") or {}
-        grid_by_tk: Dict[str, Dict[str, Any]] = {}
-        for row in (grid_payload.get("current_snapshot") or []):
-            tk_g = str(row.get("ticker") or "").upper()
-            if tk_g:
-                grid_by_tk[tk_g] = row
-
+        # Build lookup tables from live OECD CLI & BIS BCFI Policy Rates (removed synthetic hash-derived GRID)
         oecd_by_iso3: Dict[str, Dict[str, Any]] = {}
         for row in ((oecd_cache or {}).get("countries") or []):
             iso3 = str(row.get("iso3") or "").upper()
@@ -1133,16 +1125,8 @@ class CommandSummaryEngine:
             raw_rel = (0.5 * (etf_6m - bm_6m) + 0.5 * (etf_12m - bm_12m)) / rv_63
             raw_rel_trend[tk] = raw_rel
 
-            # Factor 2: Local Macro / CLI / Rate Cycle Momentum (0 - 100)
+            # Factor 2: Live OECD CLI + BIS CB Policy Stance + Live Commodity Export ToT Momentum (0 - 100)
             macro_parts: List[float] = []
-            g_row = grid_by_tk.get(tk)
-            if g_row:
-                quad_u = str(g_row.get("quad") or "").upper()
-                q_score = 78.0 if "1" in quad_u else (70.0 if "2" in quad_u else (42.0 if "3" in quad_u else 28.0))
-                roc_bps = _sf(g_row.get("gdp_roc_bps"), digits=1) or 0.0
-                q_score = float(np.clip(q_score + roc_bps / 25.0, 5.0, 95.0))
-                macro_parts.append(q_score)
-
             oecd_row = oecd_by_iso3.get(iso3)
             if oecd_row:
                 phase = str(oecd_row.get("phase") or "").upper()
@@ -1156,6 +1140,17 @@ class CommandSummaryEngine:
                 stance = str(bcfi_row.get("stance") or "HOLD").upper()
                 b_sc = 72.0 if stance == "EASING" else (52.0 if stance == "HOLD" else 34.0)
                 macro_parts.append(b_sc)
+
+            # Live Commodity Terms-of-Trade boost from exporter proxies in ti2_ohlcv_cache_v1
+            tot_proxies = meta.get("commodity_export_proxies") or []
+            tot_rets: List[float] = []
+            for cp_tk in tot_proxies:
+                cp_s = df_map.get(str(cp_tk).upper())
+                if cp_s is not None and len(cp_s) >= 65:
+                    tot_rets.append(math.log(max(1e-6, float(cp_s.iloc[-1])) / max(1e-6, float(cp_s.iloc[-64]))) * 100.0)
+            if tot_rets:
+                mean_tot = sum(tot_rets) / len(tot_rets)
+                macro_parts.append(float(np.clip(50.0 + mean_tot * 2.2, 5.0, 95.0)))
 
             macro_score = round(sum(macro_parts) / len(macro_parts), 1) if macro_parts else 50.0
 
@@ -1199,7 +1194,6 @@ class CommandSummaryEngine:
                 "breadth_score": breadth_sc,
                 "rsi_14": rsi14,
                 "above_200d_sma": bool(spot >= sma200),
-                "quad": (g_row or {}).get("quad"),
                 "oecd_phase": (oecd_row or {}).get("phase"),
                 "cb_stance": (bcfi_row or {}).get("stance"),
             }
@@ -1514,6 +1508,7 @@ class CommandSummaryEngine:
             "vp_sector_capcycle_v1": _BATCH_MAX_AGE_SEC,
             "revisions_breadth_master_v1": _BATCH_MAX_AGE_SEC,
             "ibkr_short_borrow_latest_v1": _BATCH_MAX_AGE_SEC,
+            "leading_alpha_synthesizer_v1": _BATCH_MAX_AGE_SEC,
             _COUNTRIES_CACHE_KEY: 0 if force_refresh else _COUNTRIES_CACHE_TTL_SEC,
         })
 
@@ -1566,8 +1561,37 @@ class CommandSummaryEngine:
                 pass
 
         band_1 = cls._build_band_1(gms, raw_liq, scalars, oecd_cache)
+        # Attach Synthetic Leading Pulse directly into Band 1 + Vol Tail-Stress into Band 2 (zero external calls)
+        leading_pl = batch.get("leading_alpha_synthesizer_v1")
+        if force_refresh or not isinstance(leading_pl, dict) or not leading_pl.get("indicators"):
+            try:
+                try:
+                    from app.quant_engine.leading_alpha_synthesizer import LeadingAlphaSynthesizer
+                except ImportError:
+                    from backend.app.quant_engine.leading_alpha_synthesizer import LeadingAlphaSynthesizer
+                leading_pl = LeadingAlphaSynthesizer.build_leading_payload(force_refresh=force_refresh)
+            except Exception:
+                leading_pl = None
+        if isinstance(leading_pl, dict):
+            band_1["leading_pulse"] = {
+                "status": leading_pl.get("status", "DATA_UNAVAILABLE"),
+                "master_leading_composite": leading_pl.get("master_leading_composite"),
+                "master_state": leading_pl.get("master_state"),
+                "dominant_forward_quad": leading_pl.get("dominant_forward_quad"),
+                "forward_quad_probabilities": leading_pl.get("forward_quad_probabilities"),
+                "spy_divergence_warning": bool(leading_pl.get("spy_divergence_warning")),
+                "vol_tail_stress_score": leading_pl.get("vol_tail_stress_score"),
+                "vol_tail_state": leading_pl.get("vol_tail_state"),
+                "indicators": leading_pl.get("indicators") or [],
+            }
+
         cb_status = str((band_1.get("clock_a_circuit_breaker") or {}).get("status") or "DATA_UNAVAILABLE")
         band_2 = cls._build_band_2(opt_spy, scalars, cb_status)
+        if isinstance(leading_pl, dict):
+            band_2["vol_tail_lead"] = {
+                "score_0_100": leading_pl.get("vol_tail_stress_score"),
+                "state": leading_pl.get("vol_tail_state"),
+            }
         band_5 = cls._build_band_5(countries_cached, force_refresh, oecd_cache, bcfi_cache, scalars, gms)
         band_3 = cls._build_band_3(band_1, band_2, cta_cache, capcycle_cache, rev_cache, band_5)
         band_4 = cls._build_band_4(band_1, caa_cache, cta_cache, scalars)

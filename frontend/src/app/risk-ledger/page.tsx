@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
 import {
   Activity,
   AlertTriangle,
@@ -57,6 +58,9 @@ export default function RiskLedgerPage() {
 
   useEffect(() => {
     fetchRiskLedger(false, 100000);
+    const onGlobalRefresh = () => fetchRiskLedger(false, navNumeric);
+    window.addEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
+    return () => window.removeEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
   }, []);
 
   const handleLogSignal = async (e: React.FormEvent) => {
@@ -99,6 +103,7 @@ export default function RiskLedgerPage() {
   return (
     <div className="min-h-screen bg-[#090D16] text-slate-100">
       <div className="max-w-7xl mx-auto px-4 md:px-6 py-6 space-y-6">
+        <GlobalMacroRibbon compact />
         {/* HEADER */}
         <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 shadow-lg space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
@@ -298,8 +303,12 @@ export default function RiskLedgerPage() {
                       <th className="py-2 px-3">Regime</th>
                       <th className="py-2 px-3">N</th>
                       <th className="py-2 px-3">Win Rate</th>
-                      <th className="py-2 px-3">Payoff Ratio</th>
-                      <th className="py-2 px-3">Expectancy</th>
+                      <th className="py-2 px-3">
+                        <MetricTip term="PAYOFF RATIO">Payoff Ratio</MetricTip>
+                      </th>
+                      <th className="py-2 px-3">
+                        <MetricTip term="EXPECTANCY">Expectancy</MetricTip>
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">

@@ -67,9 +67,11 @@ class RiskBudgetEngine:
         active_regime = "UNKNOWN"
         cb_label = "UNKNOWN"
         try:
-            gms = StockCompressedStore.get_macro_liquidity_payload(
-                "global_macro_state_master", max_age_seconds=7 * 86400
-            )
+            try:
+                from app.quant_engine.global_macro_state import GlobalMacroStateManager
+            except ImportError:
+                from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+            gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=False)
             if isinstance(gms, dict):
                 cb = gms.get("early_risk_off_circuit_breaker") or {}
                 if cb.get("status"):
