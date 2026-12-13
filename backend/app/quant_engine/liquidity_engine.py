@@ -1282,7 +1282,7 @@ class LiquidityEngine:
             cur = series_map.get(sid)
             if cur is None or len(cur.dropna()) < min_needed[sid]:
                 try:
-                    live_s = fetch_fred_series_live(sid, limit=lim)
+                    live_s = fetch_fred_series_live(sid, limit=lim, force_network=True)
                     if live_s is not None and not live_s.dropna().empty:
                         series_map[sid] = live_s.dropna().astype(float).sort_index()
                 except Exception as live_err:

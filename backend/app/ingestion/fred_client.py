@@ -274,7 +274,7 @@ class FredClient:
 
                 from sqlalchemy import func as sa_func
                 cnt_rows = (
-                    db.query(MacroSeries.series_id, sa_func.count(MacroSeries.id))
+                    db.query(MacroSeries.series_id, sa_func.count(MacroSeries.date))
                     .filter(MacroSeries.series_id.in_(targets))
                     .group_by(MacroSeries.series_id)
                     .all()

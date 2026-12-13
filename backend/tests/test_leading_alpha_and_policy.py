@@ -3,7 +3,7 @@ import unittest
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
@@ -250,6 +250,82 @@ class TestLeadingAlphaAndOptionsSurfaceHonesty(unittest.TestCase):
         self.assertIsNone(res["put_wall"])
         self.assertIsNone(res["call_wall"])
         self.assertIsNone(res["flip_price"])
+
+
+class TestCreditImpulseAndFredPersistence(unittest.TestCase):
+    def test_persist_live_fred_series_to_db_commits_new_rows(self):
+        from app.config import _persist_live_fred_series_to_db
+
+        fake_db = MagicMock()
+        fake_db.query.return_value.filter.return_value.all.return_value = []
+        fake_cm = MagicMock()
+        fake_cm.__enter__.return_value = fake_db
+        fake_cm.__exit__.return_value = False
+
+        idx = pd.date_range("2026-11-18", periods=3, freq="W-WED")
+        ser = pd.Series([20100.0, 20150.0, 20200.0], index=idx, name="TOTBKCR")
+
+        with patch("app.db.SessionLocal", return_value=fake_cm):
+            _persist_live_fred_series_to_db("TOTBKCR", ser)
+
+        self.assertEqual(fake_db.add.call_count, 3)
+        self.assertEqual(fake_db.commit.call_count, 1)
+
+    def test_credit_impulse_forces_network_when_db_insufficient(self):
+        from app.quant_engine.liquidity_engine import LiquidityEngine
+
+        idx_d = pd.date_range(end="2026-12-11", periods=50, freq="B")
+        idx_w_full = pd.date_range(end="2026-12-09", periods=140, freq="W-WED")
+        idx_q = pd.date_range(end="2026-07-01", periods=24, freq="QS")
+
+        short_totbkcr = pd.Series(np.linspace(19800.0, 20100.0, 10), index=idx_w_full[-10:])
+        full_totbkcr = pd.Series(np.linspace(18500.0, 20200.0, 140) + np.sin(np.linspace(0, 6, 140)) * 120.0, index=idx_w_full)
+
+        prefetched_fred = {
+            "SOFR": pd.Series(np.full(len(idx_d), 4.32), index=idx_d),
+            "IORB": pd.Series(np.full(len(idx_d), 4.40), index=idx_d),
+            "WRESBAL": pd.Series(np.full(20, 3200000.0), index=idx_w_full[-20:]),
+            "GDP": pd.Series(np.full(len(idx_q), 29000.0), index=idx_q),
+            "BAMLH0A0HYM2": pd.Series(np.full(len(idx_d), 3.1), index=idx_d),
+            "BAMLC0A0CM": pd.Series(np.full(len(idx_d), 0.9), index=idx_d),
+            "TOTBKCR": short_totbkcr,
+            "QCNPAM770A": pd.Series(np.linspace(195.0, 205.0, len(idx_q)), index=idx_q),
+            "QXMPAM770A": pd.Series(np.linspace(150.0, 155.0, len(idx_q)), index=idx_q),
+        }
+        prefetched_ohlcv = pd.DataFrame(
+            {"^VIX9D": np.full(10, 13.5), "^VIX": np.full(10, 15.0)},
+            index=idx_d[-10:],
+        )
+
+        # DB query for missing TOTBKCR returns only 10 rows (< min_needed=66)
+        fake_db = MagicMock()
+        fake_db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [
+            ("TOTBKCR", dt.date(), float(val)) for dt, val in short_totbkcr.items()
+        ]
+        fake_cm = MagicMock()
+        fake_cm.__enter__.return_value = fake_db
+        fake_cm.__exit__.return_value = False
+
+        calls = []
+
+        def _fake_live(sid, limit=400, ttl_sec=900, force_network=False):
+            calls.append((sid, limit, force_network))
+            if sid == "TOTBKCR":
+                return full_totbkcr
+            return pd.Series(dtype=float)
+
+        with (
+            patch("app.db.SessionLocal", return_value=fake_cm),
+            patch("app.quant_engine.liquidity_engine.fetch_fred_series_live", side_effect=_fake_live),
+        ):
+            res = LiquidityEngine.compute_funding_plumbing_and_credit_impulse(
+                prefetched_fred=prefetched_fred,
+                prefetched_ohlcv=prefetched_ohlcv,
+            )
+
+        self.assertIn(("TOTBKCR", 140, True), calls)
+        self.assertIsNotNone(res["private_credit_impulse"]["credit_impulse_13w"])
+        self.assertIsNotNone(res["global_credit_impulse"]["us_13w"])
 
 
 if __name__ == "__main__":

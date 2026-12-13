@@ -7,6 +7,8 @@ Includes registered institutional keys for FRED, Finnhub, Tiingo, Polygon, Groq 
 import os
 import io
 import time
+import logging
+from datetime import datetime, timezone
 from pathlib import Path
 from dotenv import load_dotenv
 import httpx
@@ -199,8 +201,8 @@ def _persist_live_fred_series_to_db(series_id: str, s: pd.Series) -> None:
                     changed += 1
             if changed > 0:
                 db.commit()
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger("macropulse.config").debug(f"[config] Persist live FRED series notice ({series_id}): {e}")
 
 
 def fetch_fred_series_live(series_id: str, limit: int = 400, ttl_sec: int = 900, force_network: bool = False) -> pd.Series:
@@ -236,7 +238,6 @@ def fetch_fred_series_live(series_id: str, limit: int = 400, ttl_sec: int = 900,
                     if vals:
                         s = pd.Series(vals, index=pd.DatetimeIndex(dates), name=series_id)
                         _FRED_SERIES_CACHE[series_id] = {"ts": now, "series": s}
-                        _persist_live_fred_series_to_db(series_id, s)
                         return s
         except Exception:
             pass
