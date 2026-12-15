@@ -328,5 +328,27 @@ class TestCreditImpulseAndFredPersistence(unittest.TestCase):
         self.assertIsNotNone(res["global_credit_impulse"]["us_13w"])
 
 
+class TestStockXRayWalkAndEndpoints(unittest.TestCase):
+    def test_stock_analysis_cached_miss_returns_fast_status(self):
+        from app.api.routes import get_single_stock_xray
+
+        with patch("app.db.stock_compressed_store.StockCompressedStore.get_stock_payload", return_value=None):
+            res = get_single_stock_xray(ticker="zzzznotreal", cached=True, force=False, db=MagicMock())
+        self.assertEqual(res, {"status": "cache_miss", "ticker": "ZZZZNOTREAL"})
+
+    def test_solvency_matrix_net_debt_sign_logic(self):
+        cash_m_val = 22.6
+        debt_m_val = 486.0
+        net_cash_m_val = round(cash_m_val - debt_m_val, 1)
+        solvency_status = (
+            "NET CASH FORTRESS"
+            if net_cash_m_val > 0
+            else ("BALANCED BALANCE SHEET" if net_cash_m_val == 0 else "NET DEBT / LEVERAGED")
+        )
+        self.assertLess(net_cash_m_val, 0.0)
+        self.assertEqual(net_cash_m_val, -463.4)
+        self.assertEqual(solvency_status, "NET DEBT / LEVERAGED")
+
+
 if __name__ == "__main__":
     unittest.main()

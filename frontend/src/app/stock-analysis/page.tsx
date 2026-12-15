@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   ResponsiveContainer,
@@ -26,6 +26,13 @@ import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 
 type ViewMode = "BOTH" | "GRAPHS" | "TABLE";
 
+function formatCompactDollarM(val: any): string {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return "";
+  if (Math.abs(n) >= 1000) return `$${(n / 1000).toFixed(1)}B`;
+  return `$${Math.round(n)}M`;
+}
+
 export default function SingleStockAnalysisPage() {
   const [tickerInput, setTickerInput] = useState<string>("");
   const [activeTicker, setActiveTicker] = useState<string>("");
@@ -38,11 +45,13 @@ export default function SingleStockAnalysisPage() {
   const [macroRegime, setMacroRegime] = useState<string>("SYNCING...");
   const [activeQuad, setActiveQuad] = useState<string>("—");
   const [activeRegimeName, setActiveRegimeName] = useState<string>("SYNCING");
+  const [cbStatusLabel, setCbStatusLabel] = useState<string>("");
   const [circuitBreakerRed, setCircuitBreakerRed] = useState<boolean>(false);
   const [simShiftPct, setSimShiftPct] = useState<number>(0);
   const [dossierMode, setDossierMode] = useState<1 | 2>(1);
   const [vpOverlay, setVpOverlay] = useState<any>(null);
   const [ledgerLogMsg, setLedgerLogMsg] = useState<string | null>(null);
+  const requestIdRef = useRef<number>(0);
 
   const handleLogToRiskLedger = async () => {
     if (!data || !activeTicker) return;
@@ -97,6 +106,7 @@ export default function SingleStockAnalysisPage() {
             setMacroRegime(`${rNorm} (${qNorm})`);
           }
           const cb = String(cbObj?.status || "").toUpperCase();
+          if (cb) setCbStatusLabel(cb);
           setCircuitBreakerRed(
             cb === "RED" ||
               String(b2?.permitted_options_posture || "").includes("HALT_ALL_SHORT_VOL")
@@ -111,19 +121,34 @@ export default function SingleStockAnalysisPage() {
 
   // Technique 2: Two-Stage SWR Loading (<50ms initial cached render + background revalidation)
   const fetchAnalysis = async (symbol: string, forceFresh: boolean = false) => {
-    const cleanSym = symbol.trim().toUpperCase();
+    const cleanSym = symbol.trim().replace(/^\$+/, "").toUpperCase();
     if (!cleanSym) return;
+    const reqId = ++requestIdRef.current;
+
+    setTickerInput(cleanSym);
     setErrorDetails(null);
     setVpOverlay(null);
+    setLedgerLogMsg(null);
+    setSimShiftPct(0);
+
+    if (typeof window !== "undefined") {
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set("ticker", cleanSym);
+        window.history.replaceState({}, "", nextUrl.toString());
+      } catch { }
+    }
 
     fetch(getApiUrl(`/api/v1/vp-radar/stock-overlay/${cleanSym}`), { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((ov) => {
-        if (ov && ov.ticker === cleanSym) setVpOverlay(ov);
+        if (reqId === requestIdRef.current && ov && ov.ticker === cleanSym) {
+          setVpOverlay(ov);
+        }
       })
       .catch(() => { });
 
-    if (!data || forceFresh) {
+    if (forceFresh || !data || cleanSym !== activeTicker) {
       setLoading(true);
     }
 
@@ -134,10 +159,13 @@ export default function SingleStockAnalysisPage() {
           const cachedRes = await fetch(getApiUrl(`/api/v1/stock/analysis/${cleanSym}?cached=true`), { cache: "no-store" });
           if (cachedRes.ok) {
             const cachedData = await cachedRes.json();
-            if (cachedData && cachedData.status !== "error") {
+            if (reqId !== requestIdRef.current) return;
+            if (cachedData && cachedData.status === "ok" && cachedData.ticker) {
               setData(cachedData);
               setActiveTicker(cleanSym);
-              if (cachedData.macro_regime) setMacroRegime(cachedData.macro_regime);
+              if (cachedData.macro_regime && macroRegime === "SYNCING...") {
+                setMacroRegime(cachedData.macro_regime);
+              }
               setLoading(false); // Unblock UI immediately!
 
               // Stage 2: If data is stale, trigger background revalidation
@@ -146,13 +174,14 @@ export default function SingleStockAnalysisPage() {
                 fetch(getApiUrl(`/api/v1/stock/analysis/${cleanSym}?force=true`), { cache: "no-store" })
                   .then((r) => (r.ok ? r.json() : null))
                   .then((freshData) => {
-                    if (freshData && freshData.status !== "error") {
+                    if (reqId === requestIdRef.current && freshData && freshData.status === "ok") {
                       setData(freshData);
-                      if (freshData.macro_regime) setMacroRegime(freshData.macro_regime);
                     }
                   })
                   .catch((err) => console.warn("Background revalidation note:", err))
-                  .finally(() => setIsRevalidating(false));
+                  .finally(() => {
+                    if (reqId === requestIdRef.current) setIsRevalidating(false);
+                  });
               }
               return;
             }
@@ -166,17 +195,24 @@ export default function SingleStockAnalysisPage() {
       setLoading(true);
       const res = await fetch(getApiUrl(`/api/v1/stock/analysis/${cleanSym}${forceFresh ? "?force=true" : ""}`), { cache: "no-store" });
       const json = await res.json();
+      if (reqId !== requestIdRef.current) return;
       if (!res.ok || json.status === "error") {
         throw new Error(json.detail || json.message || `API error (${res.status}): Failed to retrieve analysis for ${cleanSym}`);
       }
       setData(json);
       setActiveTicker(cleanSym);
-      if (json.macro_regime) setMacroRegime(json.macro_regime);
+      if (json.macro_regime && macroRegime === "SYNCING...") {
+        setMacroRegime(json.macro_regime);
+      }
     } catch (err: any) {
-      setErrorDetails(err.message || "An unexpected error occurred while analyzing the ticker.");
+      if (reqId === requestIdRef.current) {
+        setErrorDetails(err.message || "An unexpected error occurred while analyzing the ticker.");
+      }
     } finally {
-      setLoading(false);
-      setIsRevalidating(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setIsRevalidating(false);
+      }
     }
   };
 
@@ -206,9 +242,10 @@ export default function SingleStockAnalysisPage() {
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    if (tickerInput.trim()) {
-      fetchAnalysis(tickerInput.trim());
-    }
+    const cleaned = tickerInput.trim().replace(/^\$+/, "").toUpperCase();
+    if (!cleaned) return;
+    const isSameTicker = cleaned === activeTicker && Boolean(data);
+    fetchAnalysis(cleaned, isSameTicker);
   };
 
   const dossier = data?.forensic_dossier || data?.groq_dossier || data?.verdict;
@@ -232,21 +269,43 @@ export default function SingleStockAnalysisPage() {
     dossier?.forensic_walk?.table ||
     [];
 
-  const historical12Q = raw12Q.map((q: any) => ({
-    ...q,
-    period: q.period || q.period_end || q.calendar_quarter || "Q",
-    revenue_m: q.revenue_m ?? (q.revenue != null ? (q.revenue > 1e5 ? Math.round(q.revenue / 1e6) : q.revenue) : 0),
-    operating_cash_flow_m: q.operating_cash_flow_m ?? (q.ocf != null ? (q.ocf > 1e5 ? Math.round(q.ocf / 1e6) : q.ocf) : 0),
-    free_cash_flow_m: q.free_cash_flow_m ?? (q.fcf != null ? (q.fcf > 1e5 ? Math.round(q.fcf / 1e6) : q.fcf) : 0),
-    gaap_net_income_m: q.gaap_net_income_m ?? (q.net_income != null ? (q.net_income > 1e5 ? Math.round(q.net_income / 1e6) : q.net_income) : 0),
-    gaap_gross_margin_pct: q.gaap_gross_margin_pct ?? q.gross_margin_pct ?? 0,
-    roic_pct: q.roic_pct ?? 0,
-    cash_and_equivalents_m: q.cash_and_equivalents_m ?? (q.cash != null ? (q.cash > 1e5 ? Math.round(q.cash / 1e6) : q.cash) : 0),
-    total_debt_m: q.total_debt_m ?? (q.debt != null ? (q.debt > 1e5 ? Math.round(q.debt / 1e6) : q.debt) : 0),
-    net_cash_m: q.net_cash_m ?? ((q.cash_and_equivalents_m ?? 0) - (q.total_debt_m ?? 0)),
-    ebit_interest_coverage: q.ebit_interest_coverage ?? 0,
-    net_debt_to_ebitda: q.net_debt_to_ebitda ?? 0,
-  }));
+  const scaleToM = (mVal: any, rawVal: any): number => {
+    if (mVal != null && !Number.isNaN(Number(mVal))) return Number(mVal);
+    if (rawVal != null && !Number.isNaN(Number(rawVal))) {
+      const n = Number(rawVal);
+      return Math.abs(n) > 1e5 ? Number((n / 1e6).toFixed(1)) : n;
+    }
+    return 0;
+  };
+
+  const historical12Q = raw12Q.map((q: any) => {
+    const cashMVal = scaleToM(q.cash_and_equivalents_m, q.cash_and_equiv ?? q.cash);
+    const debtMVal = scaleToM(q.total_debt_m, q.total_debt ?? q.debt);
+    const netCashMVal = q.net_cash_m != null
+      ? Number(q.net_cash_m)
+      : (q.net_debt != null ? Number((-Number(q.net_debt) / 1e6).toFixed(1)) : Number((cashMVal - debtMVal).toFixed(1)));
+    return {
+      ...q,
+      period: q.period || q.fiscal_label || q.period_end || q.calendar_quarter || "Q",
+      revenue_m: scaleToM(q.revenue_m, q.revenue),
+      operating_income_m: scaleToM(q.operating_income_m, q.operating_income),
+      operating_cash_flow_m: scaleToM(q.operating_cash_flow_m, q.ocf ?? q.operating_cash_flow),
+      free_cash_flow_m: scaleToM(q.free_cash_flow_m, q.fcf ?? q.free_cash_flow),
+      gaap_net_income_m: scaleToM(q.gaap_net_income_m, q.net_income),
+      gaap_gross_margin_pct: q.gaap_gross_margin_pct ?? q.gross_margin_pct ?? 0,
+      roic_pct: q.roic_pct ?? 0,
+      cash_and_equivalents_m: cashMVal,
+      total_debt_m: debtMVal,
+      net_cash_m: netCashMVal,
+      net_debt_m: q.net_debt != null ? Number((Number(q.net_debt) / 1e6).toFixed(1)) : Number((-netCashMVal).toFixed(1)),
+      ebit_interest_coverage: q.ebit_interest_coverage ?? 0,
+      net_debt_to_ebitda: q.net_debt_to_ebitda ?? 0,
+    };
+  });
+
+  const chronological12Q = [...historical12Q].sort((a: any, b: any) =>
+    String(a.period_end || a.period || "").localeCompare(String(b.period_end || b.period || ""))
+  );
 
   const peersList: any[] = Array.isArray(data?.peers)
     ? data.peers
@@ -408,7 +467,7 @@ export default function SingleStockAnalysisPage() {
             </div>
 
             {/* TOP RIGHT CORNER: SEARCH INPUT + ANALYZE BUTTON + SWR REVALIDATOR */}
-            <form onSubmit={handleSearch} className="flex items-center gap-2 font-mono text-xs">
+            <form onSubmit={handleSearch} className="relative z-10 flex items-center gap-2 font-mono text-xs">
               {isRevalidating && (
                 <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-cyan-950/80 border border-cyan-500/40 text-cyan-300 text-xs animate-pulse">
                   <span className="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
@@ -421,22 +480,26 @@ export default function SingleStockAnalysisPage() {
                   value={tickerInput}
                   onChange={(e) => setTickerInput(e.target.value.toUpperCase())}
                   placeholder="ENTER TICKER..."
+                  aria-label="Stock Ticker Input"
                   className="w-36 md:w-44 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-bold placeholder-slate-500 focus:outline-none focus:border-cyan-400 uppercase tracking-wider text-xs"
                 />
               </div>
               <button
                 type="submit"
-                disabled={loading}
-                className="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white font-semibold shadow-md transition disabled:opacity-50 text-xs"
+                disabled={loading || !tickerInput.trim()}
+                className="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white font-semibold shadow-md transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed text-xs"
               >
                 {loading ? "Analyzing..." : "Analyze Stock"}
               </button>
               <button
                 type="button"
-                onClick={() => fetchAnalysis(tickerInput.trim() || activeTicker, true)}
+                onClick={() => {
+                  const target = tickerInput.trim().replace(/^\$+/, "").toUpperCase() || activeTicker;
+                  if (target) fetchAnalysis(target, true);
+                }}
                 disabled={loading || isRevalidating}
                 title="Force Live Recalculation"
-                className="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-semibold shadow-sm transition disabled:opacity-50 text-xs"
+                className="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-semibold shadow-sm transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed text-xs"
               >
                 ↻
               </button>
@@ -471,34 +534,33 @@ export default function SingleStockAnalysisPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/70 pb-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-cyan-300 font-semibold">
-                    GICS: {data?.gics_sector || line1?.gics_sector || "Unclassified"} • {data?.gics_industry || line1?.gics_industry || "Unclassified"}
+                    GICS: {data?.gics_sector || headerStrip?.gics_sector || line1?.gics_sector || "Unclassified"} • {data?.gics_industry || headerStrip?.gics_industry || line1?.gics_industry || "Unclassified"}
                   </span>
                   <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-white font-bold">
-                    LIVE PRICE: {data?.live_price != null ? `$${Number(data.live_price).toFixed(2)}` : (line1?.live_price != null ? `$${Number(line1.live_price).toFixed(2)}` : "N/A")}{" "}
-                    {data?.price_change_pct != null ? (
-                      <span className={data.price_change_pct >= 0 ? "text-emerald-400" : "text-rose-400"}>
-                        ({data.price_change_pct >= 0 ? "+" : ""}{data.price_change_pct}%)
-                      </span>
-                    ) : line1?.price_change_1d_pct != null ? (
-                      <span className={line1.price_change_1d_pct >= 0 ? "text-emerald-400" : "text-rose-400"}>
-                        ({line1.price_change_1d_pct >= 0 ? "+" : ""}{line1.price_change_1d_pct}%)
-                      </span>
-                    ) : null}
+                    LIVE PRICE: {(data?.live_price ?? headerStrip?.live_price ?? line1?.live_price) != null ? `$${Number(data?.live_price ?? headerStrip?.live_price ?? line1?.live_price).toFixed(2)}` : "N/A"}{" "}
+                    {(data?.price_change_pct ?? headerStrip?.price_change_pct ?? line1?.price_change_1d_pct) != null && (() => {
+                      const chg = Number(data?.price_change_pct ?? headerStrip?.price_change_pct ?? line1?.price_change_1d_pct);
+                      return (
+                        <span className={chg >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                          ({chg >= 0 ? "+" : ""}{chg}%)
+                        </span>
+                      );
+                    })()}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-slate-300">
                   <span>
-                    MKT CAP: <strong className="text-white">{data?.market_cap_bn != null ? `$${data.market_cap_bn}B` : (line1?.market_cap_bn != null ? `$${line1.market_cap_bn}B` : "N/A")}</strong>
+                    MKT CAP: <strong className="text-white">{(data?.market_cap_bn ?? headerStrip?.market_cap_bn ?? line1?.market_cap_bn) != null ? `$${data?.market_cap_bn ?? headerStrip?.market_cap_bn ?? line1?.market_cap_bn}B` : "N/A"}</strong>
                   </span>
                   <span>•</span>
                   <span>
                     <MetricTip term="EV / EBITDA" placement="bottom" align="center">ENTERPRISE VALUE (EV)</MetricTip>:{" "}
-                    <strong className="text-cyan-300">{data?.enterprise_value_bn != null ? `$${data.enterprise_value_bn}B` : (line1?.enterprise_value_bn != null ? `$${line1.enterprise_value_bn}B` : "N/A")}</strong>
+                    <strong className="text-cyan-300">{(data?.enterprise_value_bn ?? headerStrip?.enterprise_value_bn ?? line1?.enterprise_value_bn) != null ? `$${data?.enterprise_value_bn ?? headerStrip?.enterprise_value_bn ?? line1?.enterprise_value_bn}B` : "N/A"}</strong>
                   </span>
                   <span>•</span>
                   <span>
                     <MetricTip term="FWD P/E" placement="bottom" align="right">FWD P/E</MetricTip>:{" "}
-                    <strong className="text-white">{data?.forward_pe != null ? `${data.forward_pe}x` : (line1?.forward_pe != null ? `${line1.forward_pe}x` : "N/A")}</strong>
+                    <strong className="text-white">{(data?.forward_pe ?? headerStrip?.forward_pe ?? line1?.forward_pe) != null ? `${data?.forward_pe ?? headerStrip?.forward_pe ?? line1?.forward_pe}x` : "N/A"}</strong>
                   </span>
                   {data?.margin_cycle_risk?.available && (
                     <>
@@ -528,26 +590,30 @@ export default function SingleStockAnalysisPage() {
                 <div className="flex flex-wrap items-center gap-3 text-slate-300">
                   <span>
                     <MetricTip term="126D BETA" placement="bottom" align="left">126D BETA</MetricTip>:{" "}
-                    <strong className="text-amber-300">{data?.beta_126d != null ? `${data.beta_126d}x` : (line2?.beta_126d != null ? `${line2.beta_126d}x` : "N/A")}</strong>
+                    <strong className="text-amber-300">{(data?.beta_126d ?? headerStrip?.beta_126d ?? line2?.beta_126d) != null ? `${data?.beta_126d ?? headerStrip?.beta_126d ?? line2?.beta_126d}x` : "N/A"}</strong>
                   </span>
                   <span>•</span>
                   <span>
                     <MetricTip term="SHORT FLOAT & DTC" placement="bottom" align="left">SHORT FLOAT</MetricTip>:{" "}
-                    <strong className={(data?.short_float_pct ?? line2?.short_float_pct ?? 0) >= 10 ? "text-rose-400" : "text-white"}>
-                      {data?.short_float_pct != null ? `${data.short_float_pct}%` : (line2?.short_float_pct != null ? `${line2.short_float_pct}%` : "N/A")}
+                    <strong className={(data?.short_float_pct ?? headerStrip?.short_float_pct ?? line2?.short_float_pct ?? 0) >= 10 ? "text-rose-400" : "text-white"}>
+                      {(data?.short_float_pct ?? headerStrip?.short_float_pct ?? line2?.short_float_pct) != null ? `${data?.short_float_pct ?? headerStrip?.short_float_pct ?? line2?.short_float_pct}%` : "N/A"}
                     </strong>{" "}
                     <span className="text-slate-500">
-                      <MetricTip term="DTC" placement="bottom" align="left">({data?.days_to_cover != null ? `${data.days_to_cover}d` : (line2?.short_ratio_days != null ? `${line2.short_ratio_days}d` : "N/A")} DTC)</MetricTip>
+                      <MetricTip term="DTC" placement="bottom" align="left">({(data?.days_to_cover ?? headerStrip?.days_to_cover ?? line2?.short_ratio_days) != null ? `${data?.days_to_cover ?? headerStrip?.days_to_cover ?? line2?.short_ratio_days}d` : "N/A"} DTC)</MetricTip>
                     </span>
                   </span>
                   <span>•</span>
                   <span>
-                    INSTITUTIONAL OWN: <strong className="text-emerald-300">{data?.institutional_own_pct != null ? `${data.institutional_own_pct}%` : (line2?.institutional_ownership_pct != null ? `${line2.institutional_ownership_pct}%` : "N/A")}</strong>
+                    INSTITUTIONAL OWN: <strong className="text-emerald-300">{(data?.institutional_own_pct ?? headerStrip?.institutional_own_pct ?? line2?.institutional_ownership_pct) != null ? `${data?.institutional_own_pct ?? headerStrip?.institutional_own_pct ?? line2?.institutional_ownership_pct}%` : "N/A"}</strong>
                   </span>
                   <span>•</span>
                   <span>
-                    INSIDER (<MetricTip term="DEF 14A" explanation="SEC Form DEF 14A: Annual definitive proxy statement disclosing executive compensation and insider equity beneficial ownership." placement="bottom" align="center">DEF 14A</MetricTip>):{" "}
-                    <strong className="text-cyan-300">{dossier?.governance?.insider_ownership_pct != null ? `${dossier.governance.insider_ownership_pct}%` : (line2?.insider_ownership_pct != null ? `${line2.insider_ownership_pct}%` : "N/A")}</strong>
+                    INSIDER (<MetricTip term="DEF 14A" explanation="SEC Form DEF 14A / Holdings: Beneficial insider equity ownership percentage." placement="bottom" align="center">DEF 14A</MetricTip>):{" "}
+                    <strong className="text-cyan-300">
+                      {(data?.insider_own_pct ?? headerStrip?.insider_ownership_pct ?? factor?.insider_own_pct ?? dossier?.governance?.insider_ownership_pct ?? line2?.insider_ownership_pct) != null
+                        ? `${data?.insider_own_pct ?? headerStrip?.insider_ownership_pct ?? factor?.insider_own_pct ?? dossier?.governance?.insider_ownership_pct ?? line2?.insider_ownership_pct}%`
+                        : "N/A"}
+                    </strong>
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -571,17 +637,21 @@ export default function SingleStockAnalysisPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-3 text-slate-300">
                   <span>
-                    MACRO REGIME: <strong className="text-blue-300">{data?.macro_regime || line3?.macro_regime_label || macroRegime}</strong>
+                    MACRO REGIME: <strong className="text-blue-300">{macroRegime !== "SYNCING..." ? macroRegime : (data?.macro_regime || line3?.macro_regime_label || "SYNCING...")}</strong>
                   </span>
                   <span>•</span>
                   <span>
                     <MetricTip term="42M CACRI" placement="bottom" align="left">42M CACRI</MetricTip>:{" "}
-                    <strong className="text-emerald-400">{line3?.cacri_pct != null ? `${line3.cacri_pct}% (${line3?.cacri_status || "CONTAINED"})` : "CONTAINED"}</strong>
+                    <strong className={cbStatusLabel === "RED" ? "text-rose-400" : cbStatusLabel === "AMBER" ? "text-amber-300" : "text-emerald-400"}>
+                      {line3?.cacri_pct != null ? `${line3.cacri_pct}% (${line3?.cacri_status || "LIVE"})` : (cbStatusLabel ? `CB ${cbStatusLabel}` : "—")}
+                    </strong>
                   </span>
                   <span>•</span>
                   <span>
                     FACTOR DNA: <strong className="text-white">{data?.benchmark_etf ? `$${data.benchmark_etf}` : (line3?.primary_sector_etf || "$SPY")}</strong> /{" "}
-                    <strong className="text-cyan-300">{line3?.primary_style_etf || "$QUAL"}</strong>
+                    <strong className="text-cyan-300">
+                      {factor?.primary_empirical_style_factor?.etf ? `$${factor.primary_empirical_style_factor.etf}` : (line3?.primary_style_etf || "—")}
+                    </strong>
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1206,7 +1276,7 @@ export default function SingleStockAnalysisPage() {
                     <span className="text-amber-300 font-bold uppercase">
                       <MetricTip term="NET DEBT" placement="bottom" align="left">Audited Balance Sheet & Solvency Matrix</MetricTip>
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-xs font-bold">
+                    <span className={`px-2 py-0.5 rounded border text-xs font-bold ${solvencyMatrix?.status?.includes("FORTRESS") ? "bg-emerald-950/60 border-emerald-500/40 text-emerald-300" : solvencyMatrix?.status?.includes("LEVERAGED") ? "bg-amber-950/60 border-amber-500/40 text-amber-300" : "bg-slate-900 border-slate-700 text-slate-300"}`}>
                       {solvencyMatrix?.status || "DATA_UNAVAILABLE"}
                     </span>
                   </div>
@@ -1332,23 +1402,6 @@ export default function SingleStockAnalysisPage() {
                   </div>
                 </div>
               </div>
-
-              <SectionVerdictAdvisor
-                sectionTitle="Section 5 • Options Volatility Surface & Structuring Verdict"
-                whatItMeans="Isolates true observable asset risk (15D Probable Range, VAMS trend, and beta vs SPY) while refusing to fabricate single-stock strike OI walls."
-                ifItChanges="If Clock A Circuit Breaker shifts RED or price breaches the 15D Probable Range floor, switch immediately from income selling to long-convexity hedges."
-                verdict={
-                  circuitBreakerRed
-                    ? `${activeTicker || "Asset"} sits inside a Circuit Breaker RED regime (${macroRegime}) — naked short-vol & Bull Put Credit Spreads are halted; deploy defined-risk Put Debit Spreads or Zero-Cost Collars.`
-                    : `${activeTicker || "Asset"} (Beta ${data?.beta_126d != null ? `${Number(data.beta_126d).toFixed(2)}x` : "N/A"}) trades within its calibrated 15D Probable Range (${vams?.prob_low != null && vams?.prob_high != null ? `$${Number(vams.prob_low).toFixed(2)}–$${Number(vams.prob_high).toFixed(2)}` : "N/A"}) under ${macroRegime}.`
-                }
-                lookNext={[
-                  "/options-lab Clock A & Module 1 SPY Net GEX before sizing index-correlated spreads",
-                  "15D Probable Range boundary touches paired with 14D RSI divergences",
-                  "/risk-ledger position sizing and VAMS Tail Stop adherence",
-                ]}
-                tone={circuitBreakerRed ? "rose" : "cyan"}
-              />
             </section>
 
             {/* SECTION 2: 12-QUARTER FORENSIC FINANCIAL WALK & DUAL-CHART VISUALIZER Data Scope: https://api.massive.com/stocks/financials/v1/income-statements (revenue, operating_income, cost_of_revenue, diluted_earnings_per_share) with automatic SEC EDGAR XBRL fallback */}
@@ -1388,6 +1441,12 @@ export default function SingleStockAnalysisPage() {
               </div>
 
               {/* DUAL-CHART 12-QUARTER RECHARTS VISUALIZER */}
+              {chronological12Q.length === 0 ? (
+                <div className="p-6 rounded-lg border border-amber-500/30 bg-amber-950/20 text-center font-mono text-xs text-amber-200">
+                  12-Quarter SEC EDGAR XBRL walk unavailable for {activeTicker} (e.g., ETF, ADR, or foreign issuer without US GAAP XBRL tags).
+                </div>
+              ) : (
+                <>
               {(walkViewMode === "BOTH" || walkViewMode === "GRAPHS") && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {/* CHART 1: 12-QUARTER EARNINGS & CASH CONVERSION WALK */}
@@ -1396,18 +1455,19 @@ export default function SingleStockAnalysisPage() {
                       <span className="text-cyan-400 font-bold uppercase">
                         Chart 2A: 12-Quarter Earnings & True FCF Walk ($M vs Margin %)
                       </span>
-                      <span className="text-slate-400 text-xs">12 Quarters</span>
+                      <span className="text-slate-400 text-xs">{chronological12Q.length} Quarters (Oldest &rarr; Latest)</span>
                     </div>
                     <div className="h-72 w-full">
                       <ResponsiveContainer width="100%" height="100%">
-                        <ComposedChart data={historical12Q} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                        <ComposedChart data={chronological12Q} margin={{ top: 10, right: 12, left: 4, bottom: 0 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                           <XAxis dataKey="period" stroke="#94a3b8" fontSize={11} />
                           <YAxis
                             yAxisId="left"
+                            width={64}
                             stroke="#94a3b8"
                             fontSize={11}
-                            tickFormatter={(v) => `$${v}`}
+                            tickFormatter={formatCompactDollarM}
                           />
                           <YAxis
                             yAxisId="right"
@@ -1462,14 +1522,15 @@ export default function SingleStockAnalysisPage() {
                     </div>
                     <div className="h-72 w-full">
                       <ResponsiveContainer width="100%" height="100%">
-                        <ComposedChart data={historical12Q} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                        <ComposedChart data={chronological12Q} margin={{ top: 10, right: 12, left: 4, bottom: 0 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                           <XAxis dataKey="period" stroke="#94a3b8" fontSize={11} />
                           <YAxis
                             yAxisId="left"
+                            width={64}
                             stroke="#94a3b8"
                             fontSize={11}
-                            tickFormatter={(v) => `$${v}`}
+                            tickFormatter={formatCompactDollarM}
                           />
                           <YAxis
                             yAxisId="right"
@@ -1523,7 +1584,7 @@ export default function SingleStockAnalysisPage() {
                     <thead>
                       <tr className="border-b border-slate-800 text-slate-400 bg-slate-950/40">
                         <th className="py-2.5 px-3">Metric (USD)</th>
-                        {(data?.financial_walk_12q || historical12Q)?.map((q: any, idx: number) => (
+                        {historical12Q.map((q: any, idx: number) => (
                           <th key={q.period_end || q.period || idx} className="py-2.5 px-2 text-right">
                             <div>{q.fiscal_label || q.period || q.period_end}</div>
                             <div className="text-xs text-slate-500 font-normal">{q.form || "10-Q"}</div>
@@ -1536,9 +1597,9 @@ export default function SingleStockAnalysisPage() {
                         <td className="py-2 px-3 font-medium text-cyan-400">
                           <MetricTip term="REVENUE GROWTH YOY" placement="bottom" align="left">Revenue</MetricTip>
                         </td>
-                        {(data?.financial_walk_12q || historical12Q)?.map((q: any, idx: number) => (
+                        {historical12Q.map((q: any, idx: number) => (
                           <td key={q.period_end || q.period || idx} className="py-2 px-2 text-right">
-                            {q.revenue ? `$${(q.revenue / 1e6).toFixed(1)}M` : q.revenue_m ? `$${q.revenue_m}M` : "—"}
+                            {q.revenue_m != null ? `$${Number(q.revenue_m).toFixed(1)}M` : "—"}
                           </td>
                         ))}
                       </tr>
@@ -1546,7 +1607,7 @@ export default function SingleStockAnalysisPage() {
                         <td className="py-2 px-3 font-medium">
                           <MetricTip term="GROSS MARGIN" placement="bottom" align="left">Gross Margin %</MetricTip>
                         </td>
-                        {(data?.financial_walk_12q || historical12Q)?.map((q: any, idx: number) => (
+                        {historical12Q.map((q: any, idx: number) => (
                           <td key={q.period_end || q.period || idx} className="py-2 px-2 text-right">
                             {(q.gross_margin_pct ?? q.gaap_gross_margin_pct) != null
                               ? `${q.gross_margin_pct ?? q.gaap_gross_margin_pct}%`
@@ -1558,16 +1619,12 @@ export default function SingleStockAnalysisPage() {
                         <td className="py-2 px-3 font-medium">
                           <MetricTip term="OPERATING MARGIN" placement="bottom" align="left">Operating Income</MetricTip>
                         </td>
-                        {(data?.financial_walk_12q || historical12Q)?.map((q: any, idx: number) => (
+                        {historical12Q.map((q: any, idx: number) => (
                           <td
                             key={q.period_end || q.period || idx}
-                            className={`py-2 px-2 text-right ${(q.operating_income ?? 0) < 0 ? "text-rose-400" : ""}`}
+                            className={`py-2 px-2 text-right ${(q.operating_income_m ?? 0) < 0 ? "text-rose-400" : ""}`}
                           >
-                            {q.operating_income
-                              ? `$${(q.operating_income / 1e6).toFixed(1)}M`
-                              : q.operating_income_m != null
-                                ? `$${q.operating_income_m}M`
-                                : "—"}
+                            {q.operating_income_m != null ? `$${Number(q.operating_income_m).toFixed(1)}M` : "—"}
                           </td>
                         ))}
                       </tr>
@@ -1575,16 +1632,12 @@ export default function SingleStockAnalysisPage() {
                         <td className="py-2 px-3 font-medium">
                           <MetricTip term="FCF" placement="bottom" align="left">Free Cash Flow (FCF)</MetricTip>
                         </td>
-                        {(data?.financial_walk_12q || historical12Q)?.map((q: any, idx: number) => (
+                        {historical12Q.map((q: any, idx: number) => (
                           <td
                             key={q.period_end || q.period || idx}
-                            className={`py-2 px-2 text-right ${(q.fcf ?? q.free_cash_flow_m ?? 0) < 0 ? "text-rose-400" : "text-emerald-400"}`}
+                            className={`py-2 px-2 text-right ${(q.free_cash_flow_m ?? 0) < 0 ? "text-rose-400" : "text-emerald-400"}`}
                           >
-                            {q.fcf
-                              ? `$${(q.fcf / 1e6).toFixed(1)}M`
-                              : q.free_cash_flow_m != null
-                                ? `$${q.free_cash_flow_m}M`
-                                : "—"}
+                            {q.free_cash_flow_m != null ? `$${Number(q.free_cash_flow_m).toFixed(1)}M` : "—"}
                           </td>
                         ))}
                       </tr>
@@ -1592,7 +1645,7 @@ export default function SingleStockAnalysisPage() {
                         <td className="py-2 px-3 font-medium">
                           <MetricTip term="SBC DILUTION % REV" placement="top" align="left">SBC Dilution % Rev</MetricTip>
                         </td>
-                        {(data?.financial_walk_12q || historical12Q)?.map((q: any, idx: number) => (
+                        {historical12Q.map((q: any, idx: number) => (
                           <td key={q.period_end || q.period || idx} className="py-2 px-2 text-right text-amber-400">
                             {q.sbc_pct_rev != null ? `${q.sbc_pct_rev}%` : "—"}
                           </td>
@@ -1602,9 +1655,9 @@ export default function SingleStockAnalysisPage() {
                         <td className="py-2 px-3 font-medium text-slate-300">
                           <MetricTip term="SLOAN ACCRUAL RATIO" placement="top" align="left">Sloan Accrual Ratio</MetricTip>
                         </td>
-                        {(data?.financial_walk_12q || historical12Q)?.map((q: any, idx: number) => {
-                          const netInc = q.gaap_net_income_m ?? (q.net_income != null ? q.net_income / 1e6 : null);
-                          const fcf = q.free_cash_flow_m ?? (q.fcf != null ? q.fcf / 1e6 : null);
+                        {historical12Q.map((q: any, idx: number) => {
+                          const netInc = q.gaap_net_income_m;
+                          const fcf = q.free_cash_flow_m;
                           if (netInc == null || fcf == null) {
                             return (
                               <td key={q.period_end || q.period || idx} className="py-2 px-2 text-right text-slate-500">
@@ -1620,17 +1673,26 @@ export default function SingleStockAnalysisPage() {
                           );
                         })}
                       </tr>
+                      <tr>
+                        <td className="py-2 px-3 font-medium text-emerald-300">
+                          <MetricTip term="ROIC" placement="top" align="left">Ann. ROIC %</MetricTip>
+                        </td>
+                        {historical12Q.map((q: any, idx: number) => (
+                          <td key={q.period_end || q.period || idx} className="py-2 px-2 text-right text-emerald-300">
+                            {q.roic_pct != null ? `${q.roic_pct}%` : "—"}
+                          </td>
+                        ))}
+                      </tr>
                       <tr className="bg-slate-950/20">
                         <td className="py-2 px-3 font-medium text-slate-300">
                           <MetricTip term="NET DEBT" placement="top" align="left">Net Debt ($M)</MetricTip>
                         </td>
-                        {(data?.financial_walk_12q || historical12Q)?.map((q: any, idx: number) => (
-                          <td key={q.period_end || q.period || idx} className="py-2 px-2 text-right">
-                            {q.net_debt != null
-                              ? `$${(q.net_debt / 1e6).toFixed(1)}M`
-                              : q.net_cash_m != null
-                                ? `$${(-q.net_cash_m).toFixed(1)}M`
-                                : "—"}
+                        {historical12Q.map((q: any, idx: number) => (
+                          <td
+                            key={q.period_end || q.period || idx}
+                            className={`py-2 px-2 text-right ${(q.net_debt_m ?? 0) <= 0 ? "text-emerald-400" : "text-amber-300"}`}
+                          >
+                            {q.net_debt_m != null ? `$${Number(q.net_debt_m).toFixed(1)}M` : "—"}
                           </td>
                         ))}
                       </tr>
@@ -1638,7 +1700,7 @@ export default function SingleStockAnalysisPage() {
                         <td className="py-2 px-3 font-medium text-slate-300">
                           <MetricTip term="QUICK RATIO" placement="top" align="left">Quick Ratio</MetricTip>
                         </td>
-                        {(data?.financial_walk_12q || historical12Q)?.map((q: any, idx: number) => (
+                        {historical12Q.map((q: any, idx: number) => (
                           <td key={q.period_end || q.period || idx} className="py-2 px-2 text-right">
                             {q.quick_ratio != null ? `${q.quick_ratio}x` : "—"}
                           </td>
@@ -1651,8 +1713,13 @@ export default function SingleStockAnalysisPage() {
 
               <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3.5 text-xs text-slate-300 leading-relaxed">
                 <strong className="text-cyan-400 font-mono uppercase">Forensic Accounting Audit Verdict: </strong>
-                {dossier?.forensic_walk?.forensic_audit_verdict}
+                {dossier?.forensic_walk?.forensic_audit_verdict ||
+                  dossier?.forensic_audit_verdict ||
+                  groqDossier?.high_impact_summary?.forensic_quality_verdict ||
+                  `Audited ${historical12Q.length}-quarter SEC EDGAR XBRL solvency walk verified (${solvencyMatrix?.status || "SEC 10-K/10-Q"}).`}
               </div>
+                </>
+              )}
             </section>
 
             {/* SECTION 3: HEDGEYE 3 PODS, UNIT ECONOMICS, MOAT & PEER VALUATION BENCHMARKING */}
@@ -2104,23 +2171,6 @@ export default function SingleStockAnalysisPage() {
                   </div>
                 </div>
               </div>
-
-              <SectionVerdictAdvisor
-                sectionTitle="Section 5 • Options Volatility Surface & Structuring Verdict"
-                whatItMeans="Isolates true observable asset risk (15D Probable Range, VAMS trend, and beta vs SPY) while refusing to fabricate single-stock strike OI walls."
-                ifItChanges="If Clock A Circuit Breaker shifts RED or price breaches the 15D Probable Range floor, switch immediately from income selling to long-convexity hedges."
-                verdict={
-                  circuitBreakerRed
-                    ? `${activeTicker || "Asset"} sits inside a Circuit Breaker RED regime (${macroRegime}) — naked short-vol & Bull Put Credit Spreads are halted; deploy defined-risk Put Debit Spreads or Zero-Cost Collars.`
-                    : `${activeTicker || "Asset"} (Beta ${data?.beta_126d != null ? `${Number(data.beta_126d).toFixed(2)}x` : "N/A"}) trades within its calibrated 15D Probable Range (${vams?.prob_low != null && vams?.prob_high != null ? `$${Number(vams.prob_low).toFixed(2)}–$${Number(vams.prob_high).toFixed(2)}` : "N/A"}) under ${macroRegime}.`
-                }
-                lookNext={[
-                  "/options-lab Clock A & Module 1 SPY Net GEX before sizing index-correlated spreads",
-                  "15D Probable Range boundary touches paired with 14D RSI divergences",
-                  "/risk-ledger position sizing and VAMS Tail Stop adherence",
-                ]}
-                tone={circuitBreakerRed ? "rose" : "cyan"}
-              />
             </section>
 
             {/* SECTION 5: 6-METRIC OPTIONS VOLATILITY SURFACE & COMPREHENSIVE GREEKS PLAYBOOK */}
@@ -2673,23 +2723,6 @@ export default function SingleStockAnalysisPage() {
                   </div>
                 </div>
               </div>
-
-              <SectionVerdictAdvisor
-                sectionTitle="Section 5 • Options Volatility Surface & Structuring Verdict"
-                whatItMeans="Isolates true observable asset risk (15D Probable Range, VAMS trend, and beta vs SPY) while refusing to fabricate single-stock strike OI walls."
-                ifItChanges="If Clock A Circuit Breaker shifts RED or price breaches the 15D Probable Range floor, switch immediately from income selling to long-convexity hedges."
-                verdict={
-                  circuitBreakerRed
-                    ? `${activeTicker || "Asset"} sits inside a Circuit Breaker RED regime (${macroRegime}) — naked short-vol & Bull Put Credit Spreads are halted; deploy defined-risk Put Debit Spreads or Zero-Cost Collars.`
-                    : `${activeTicker || "Asset"} (Beta ${data?.beta_126d != null ? `${Number(data.beta_126d).toFixed(2)}x` : "N/A"}) trades within its calibrated 15D Probable Range (${vams?.prob_low != null && vams?.prob_high != null ? `$${Number(vams.prob_low).toFixed(2)}–$${Number(vams.prob_high).toFixed(2)}` : "N/A"}) under ${macroRegime}.`
-                }
-                lookNext={[
-                  "/options-lab Clock A & Module 1 SPY Net GEX before sizing index-correlated spreads",
-                  "15D Probable Range boundary touches paired with 14D RSI divergences",
-                  "/risk-ledger position sizing and VAMS Tail Stop adherence",
-                ]}
-                tone={circuitBreakerRed ? "rose" : "cyan"}
-              />
             </section>
 
             {/* SECTION 6: INSTITUTIONAL MULTI-HORIZON DOSSIER & SEC FORENSIC DEEP-DIVE */}

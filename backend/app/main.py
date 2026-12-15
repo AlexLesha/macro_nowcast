@@ -255,15 +255,17 @@ async def analyze_stock_endpoint(req: StockAnalyzeRequest):
     """Runs the unified quantitative + Groq Llama 3.3 70B forensic analysis for any ticker."""
     if not req.regime or not req.quad or req.quad == "Quad 2":
         try:
-            from app.quant_engine.macro_nowcast import compute_growth_nowcast, compute_inflation_nowcast, compute_quads_and_base_effects
-            g = compute_growth_nowcast()
-            inf = compute_inflation_nowcast()
-            q_data = compute_quads_and_base_effects(g, inf)
-            active_quad = req.quad if (req.quad and req.quad != "Quad 2") else q_data.get("current_quad", "Quad 3")
-            active_regime = req.regime if (req.regime and req.regime != "REFLATION") else q_data.get("current_regime", "STAGFLATION")
+            from app.quant_engine.global_macro_state import GlobalMacroStateManager
+        except ImportError:
+            from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+        try:
+            gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=False) or {}
+            reg_obj = gms.get("regime") or {}
+            active_quad = req.quad if (req.quad and req.quad != "Quad 2") else str(reg_obj.get("hedgeye_monthly_quad_label") or "UNKNOWN")
+            active_regime = req.regime if (req.regime and req.regime != "REFLATION") else str(reg_obj.get("active_regime_label") or "UNKNOWN")
         except Exception:
-            active_quad = req.quad or "Quad 3"
-            active_regime = req.regime or "STAGFLATION"
+            active_quad = req.quad or "UNKNOWN"
+            active_regime = req.regime or "UNKNOWN"
     else:
         active_quad = req.quad
         active_regime = req.regime
@@ -292,15 +294,17 @@ async def analyze_stock_get_endpoint(
     """GET endpoint for unified quantitative + SEC EDGAR XBRL + Groq Llama 3.3 70B forensic analysis."""
     if not regime or not quad or quad == "Quad 2":
         try:
-            from app.quant_engine.macro_nowcast import compute_growth_nowcast, compute_inflation_nowcast, compute_quads_and_base_effects
-            g = compute_growth_nowcast()
-            inf = compute_inflation_nowcast()
-            q_data = compute_quads_and_base_effects(g, inf)
-            active_quad = quad if (quad and quad != "Quad 2") else q_data.get("current_quad", "Quad 3")
-            active_regime = regime if (regime and regime != "REFLATION") else q_data.get("current_regime", "STAGFLATION")
+            from app.quant_engine.global_macro_state import GlobalMacroStateManager
+        except ImportError:
+            from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+        try:
+            gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=False) or {}
+            reg_obj = gms.get("regime") or {}
+            active_quad = quad if (quad and quad != "Quad 2") else str(reg_obj.get("hedgeye_monthly_quad_label") or "UNKNOWN")
+            active_regime = regime if (regime and regime != "REFLATION") else str(reg_obj.get("active_regime_label") or "UNKNOWN")
         except Exception:
-            active_quad = quad or "Quad 3"
-            active_regime = regime or "STAGFLATION"
+            active_quad = quad or "UNKNOWN"
+            active_regime = regime or "UNKNOWN"
     else:
         active_quad = quad
         active_regime = regime

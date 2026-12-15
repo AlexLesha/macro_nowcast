@@ -818,18 +818,24 @@ class SingleStockXRayEngine:
         }
 
     @classmethod
-    def fetch_12q_financials(cls, ticker: str, cik: Optional[str]) -> List[Dict[str, Any]]:
+    def fetch_12q_financials(cls, ticker: str, cik: Optional[str], force: bool = False) -> List[Dict[str, Any]]:
         """Pulls 12 consecutive quarters with DB cache (OPT-1: 90-day TTL) -> Massive -> SEC EDGAR facts."""
         clean_t = ticker.strip().upper()
 
-        # OPT-1: Check 12Q Walk Cache in DB (<10ms)
-        try:
-            from app.db.stock_compressed_store import StockCompressedStore
-            cached_12q = StockCompressedStore.get_12q_walk(clean_t, max_age_days=90)
-            if cached_12q and len(cached_12q) >= 4:
-                return cached_12q
-        except Exception:
-            pass
+        # OPT-1: Check 12Q Walk Cache in DB (<10ms); auto-invalidate legacy skewed caches
+        if not force:
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+                cached_12q = StockCompressedStore.get_12q_walk(clean_t, max_age_days=90)
+                if cached_12q and len(cached_12q) >= 4:
+                    has_legacy_skew = any(
+                        float(q.get("revenue_m") or 0.0) < 0 or float(q.get("roic_pct") or 0.0) > 200.0
+                        for q in cached_12q
+                    )
+                    if not has_legacy_skew:
+                        return cached_12q
+            except Exception:
+                pass
 
         api_key = cls._get_massive_api_key()
         if api_key:
@@ -895,7 +901,7 @@ class SingleStockXRayEngine:
                 logger.warning(f"Massive financials fetch failed for {clean_t}: {e}")
 
         # Fallback to SEC EDGAR facts if Massive fundamentals are un-entitled or empty
-        edgar = cls.fetch_sec_edgar_12q_financials(clean_t)
+        edgar = cls.fetch_sec_edgar_12q_financials(clean_t, force=force)
         eq = edgar.get("quarters", [])
         if eq and len(eq) >= 4:
             try:
@@ -964,6 +970,14 @@ class SingleStockXRayEngine:
                 cf_data = r_cf.json() or {}
                 cf_reports = {c.get("fiscalDateEnding"): c for c in (cf_data.get("quarterlyReports") or []) if c.get("fiscalDateEnding")}
 
+                def _av_f(v: Any) -> float:
+                    if v in (None, "", "None", "null", "N/A"):
+                        return 0.0
+                    try:
+                        return float(v)
+                    except (TypeError, ValueError):
+                        return 0.0
+
                 for item in inc_reports[:12]:
                     d = item.get("fiscalDateEnding")
                     if not d:
@@ -971,20 +985,22 @@ class SingleStockXRayEngine:
                     b = bal_reports.get(d, {})
                     c = cf_reports.get(d, {})
 
-                    rev = float(item.get("totalRevenue") or 0.0)
-                    cor = float(item.get("costOfRevenue") or item.get("costofGoodsAndServicesSold") or 0.0)
-                    gp = float(item.get("grossProfit") or (rev - cor))
-                    oi = float(item.get("operatingIncome") or 0.0)
-                    ni = float(item.get("netIncome") or 0.0)
+                    rev = _av_f(item.get("totalRevenue"))
+                    cor = _av_f(item.get("costOfRevenue") or item.get("costofGoodsAndServicesSold"))
+                    gp = _av_f(item.get("grossProfit")) if item.get("grossProfit") not in (None, "", "None") else (rev - cor)
+                    oi = _av_f(item.get("operatingIncome"))
+                    ni = _av_f(item.get("netIncome"))
 
-                    cash = float(b.get("cashAndCashEquivalentsAtCarryingValue") or b.get("cashAndShortTermInvestments") or 0.0)
-                    short_debt = float(b.get("shortTermDebt") or b.get("currentDebt") or 0.0)
-                    long_debt = float(b.get("longTermDebt") or b.get("longTermDebtNoncurrent") or 0.0)
-                    total_debt = float(b.get("shortLongTermDebtTotal") or (short_debt + long_debt) or 0.0)
-                    cl = float(b.get("totalCurrentLiabilities") or 0.0)
+                    cash = _av_f(b.get("cashAndCashEquivalentsAtCarryingValue") or b.get("cashAndShortTermInvestments"))
+                    ar = _av_f(b.get("currentNetReceivables"))
+                    short_debt = _av_f(b.get("shortTermDebt") or b.get("currentDebt"))
+                    long_debt = _av_f(b.get("longTermDebt") or b.get("longTermDebtNoncurrent"))
+                    total_debt = _av_f(b.get("shortLongTermDebtTotal")) or (short_debt + long_debt)
+                    cl = _av_f(b.get("totalCurrentLiabilities"))
+                    equity = _av_f(b.get("totalShareholderEquity"))
 
-                    ocf = float(c.get("operatingCashflow") or 0.0)
-                    capex = abs(float(c.get("capitalExpenditures") or 0.0))
+                    ocf = _av_f(c.get("operatingCashflow"))
+                    capex = abs(_av_f(c.get("capitalExpenditures")))
                     fcf = ocf - capex
 
                     fy = d[:4]
@@ -1035,8 +1051,21 @@ class SingleStockXRayEngine:
                         "total_debt_m": debt_m,
                         "net_debt": total_debt - cash,
                         "net_cash_m": round((cash - total_debt) / 1e6, 1),
-                        "quick_ratio": round(cash / cl, 2) if cl > 0 else None,
-                        "roic_pct": round(max(5.0, min(35.0, (op_m * 0.8) / max(1.0, (cash_m + debt_m) * 0.5) * 100.0)), 1),
+                        "quick_ratio": round((cash + ar) / cl, 2) if cl > 0 else None,
+                        "roic_pct": (
+                            round(
+                                max(
+                                    -100.0,
+                                    min(
+                                        200.0,
+                                        ((op_m * 4.0 * 0.79) / max(50.0, ((equity / 1e6) + debt_m - cash_m) if equity > 0 else (debt_m + cash_m))) * 100.0,
+                                    ),
+                                ),
+                                1,
+                            )
+                            if op_m != 0
+                            else 0.0
+                        ),
                         "source": "ALPHA_VANTAGE_12Q_FINANCIALS",
                     })
 
@@ -1272,28 +1301,34 @@ class SingleStockXRayEngine:
         ).strip()
 
     @classmethod
-    def fetch_sec_edgar_12q_financials(cls, ticker: str) -> Dict[str, Any]:
+    def fetch_sec_edgar_12q_financials(cls, ticker: str, force: bool = False) -> Dict[str, Any]:
         """
         Fetches 12 consecutive quarters of audited GAAP facts with DB cache (OPT-1) -> SEC EDGAR XBRL
         for Section 2 (12-Quarter Financial & Solvency Walk) and Section 3 (Hedgeye 3 Pods).
         """
         clean_t = ticker.strip().upper()
 
-        # OPT-1: Check DB 12Q Walk Cache first (<10ms)
-        try:
-            from app.db.stock_compressed_store import StockCompressedStore
-            cached_12q = StockCompressedStore.get_12q_walk(clean_t, max_age_days=90)
-            if cached_12q and len(cached_12q) >= 4:
-                meta = StockCompressedStore.get_sec_metadata(clean_t) or {}
-                return {
-                    "ticker": clean_t,
-                    "cik": meta.get("cik10") or cls.resolve_cik(clean_t),
-                    "entity_name": meta.get("entity_name") or clean_t,
-                    "status": "AUDITED_SEC_EDGAR_DETERMINISTIC",
-                    "quarters": cached_12q,
-                }
-        except Exception:
-            pass
+        # OPT-1: Check DB 12Q Walk Cache first (<10ms); honor force and auto-invalidate legacy skewed caches
+        if not force:
+            try:
+                from app.db.stock_compressed_store import StockCompressedStore
+                cached_12q = StockCompressedStore.get_12q_walk(clean_t, max_age_days=90)
+                if cached_12q and len(cached_12q) >= 4:
+                    has_legacy_skew = any(
+                        float(q.get("revenue_m") or 0.0) < 0 or float(q.get("roic_pct") or 0.0) > 200.0
+                        for q in cached_12q
+                    )
+                    if not has_legacy_skew:
+                        meta = StockCompressedStore.get_sec_metadata(clean_t) or {}
+                        return {
+                            "ticker": clean_t,
+                            "cik": meta.get("cik10") or cls.resolve_cik(clean_t),
+                            "entity_name": meta.get("entity_name") or clean_t,
+                            "status": "AUDITED_SEC_EDGAR_DETERMINISTIC",
+                            "quarters": cached_12q,
+                        }
+            except Exception:
+                pass
 
         result: Dict[str, Any] = {
             "ticker": clean_t,
@@ -1327,10 +1362,12 @@ class SingleStockXRayEngine:
                 tag_hierarchy = {
                     # Income Statement (Quarterly Flow: 60 to 118 days)
                     "revenue": [
-                        "RevenueFromContractWithCustomerExcludingAssessedTax",
                         "Revenues",
+                        "RevenueFromContractWithCustomerExcludingAssessedTax",
                         "SalesRevenueNet",
                         "RevenueFromContractWithCustomerIncludingAssessedTax",
+                        "RealEstateRevenueNet",
+                        "OperatingLeaseLeaseIncome",
                         "RevenuesNetOfInterestExpense",
                     ],
                     "cost_of_revenue": [
@@ -1389,6 +1426,19 @@ class SingleStockXRayEngine:
                     "current_liabilities": [
                         "LiabilitiesCurrent",
                     ],
+                    "accounts_receivable": [
+                        "AccountsReceivableNetCurrent",
+                        "ReceivablesNetCurrent",
+                        "AccountsAndNotesReceivableNet",
+                    ],
+                    "inventory": [
+                        "InventoryNet",
+                        "InventoryFinishedGoodsAndWorkInProcess",
+                    ],
+                    "stockholders_equity": [
+                        "StockholdersEquity",
+                        "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+                    ],
                     "diluted_shares": [
                         "WeightedAverageNumberOfDilutedSharesOutstanding",
                         "CommonStockSharesOutstanding",
@@ -1397,7 +1447,8 @@ class SingleStockXRayEngine:
 
                 # 4. Extract Quarterly Series Indexed by Period End Date (YYYY-MM-DD)
                 quarterly_map: Dict[str, Dict[str, Any]] = {}
-                ytd_map: Dict[str, Dict[str, Dict[int, float]]] = {}
+                ytd_map: Dict[str, Dict[str, Dict[str, Dict[int, float]]]] = {}
+                metric_tag_map: Dict[str, Dict[str, str]] = {}
 
                 flow_metrics = {
                     "revenue",
@@ -1463,24 +1514,33 @@ class SingleStockXRayEngine:
                                     continue
 
                             if period_key not in quarterly_map:
+                                p_yr = period_key[:4]
+                                try:
+                                    p_mo = int(period_key[5:7])
+                                    p_q = f"Q{(p_mo - 1) // 3 + 1}"
+                                except Exception:
+                                    p_q = "Q4" if form in ("10-K", "20-F") else str(row.get("fp") or "Q4")
                                 quarterly_map[period_key] = {
                                     "period_end": period_key,
-                                    "fy": row.get("fy"),
-                                    "fp": "Q4" if form in ("10-K", "20-F") else row.get("fp"),
+                                    "fy": p_yr,
+                                    "fp": p_q,
                                     "form": form,
                                     "filed": row.get("filed"),
                                 }
+                            elif form == "10-Q" and quarterly_map[period_key].get("form") != "10-Q" and quarterly_map[period_key].get("fp") != "Q4":
+                                quarterly_map[period_key]["form"] = "10-Q"
 
                             if is_flow and duration_q > 1:
-                                ytd_map.setdefault(period_key, {}).setdefault(metric, {})
-                                if duration_q not in ytd_map[period_key][metric]:
-                                    ytd_map[period_key][metric][duration_q] = float(val)
+                                ytd_map.setdefault(period_key, {}).setdefault(metric, {}).setdefault(tag, {})
+                                if duration_q not in ytd_map[period_key][metric][tag]:
+                                    ytd_map[period_key][metric][tag][duration_q] = float(val)
                             else:
                                 # Only set if not already set by a higher-priority tag for this period
                                 if metric not in quarterly_map[period_key]:
                                     quarterly_map[period_key][metric] = float(val)
+                                    metric_tag_map.setdefault(period_key, {})[metric] = tag
 
-                # Derive standalone 3M figures from YTD cumulative filings (6M - 3M, 9M - 6M, 12M - 9M)
+                # Derive standalone 3M figures from YTD cumulative filings using strictly matching XBRL tags
                 chron_periods = sorted(quarterly_map.keys())
                 for idx_p, p_key in enumerate(chron_periods):
                     q_entry = quarterly_map[p_key]
@@ -1492,30 +1552,44 @@ class SingleStockXRayEngine:
                     for m_name in flow_metrics:
                         if m_name in q_entry and q_entry[m_name] != 0:
                             continue
-                        m_buckets = p_ytd.get(m_name, {})
-                        if 2 in m_buckets and prev_p:
-                            q1_val = quarterly_map[prev_p].get(m_name)
-                            if q1_val is not None:
-                                q_entry[m_name] = m_buckets[2] - q1_val
-                        elif 3 in m_buckets and prev_p:
-                            prev_ytd2 = ytd_map.get(prev_p, {}).get(m_name, {}).get(2)
-                            if prev_ytd2 is not None:
-                                q_entry[m_name] = m_buckets[3] - prev_ytd2
-                            elif prev2_p:
-                                q1_v = quarterly_map[prev2_p].get(m_name, 0.0)
-                                q2_v = quarterly_map[prev_p].get(m_name, 0.0)
-                                if q1_v or q2_v:
-                                    q_entry[m_name] = m_buckets[3] - (q1_v + q2_v)
-                        elif 4 in m_buckets and prev_p:
-                            prev_ytd3 = ytd_map.get(prev_p, {}).get(m_name, {}).get(3)
-                            if prev_ytd3 is not None:
-                                q_entry[m_name] = m_buckets[4] - prev_ytd3
-                            elif prev2_p and prev3_p:
-                                q1_v = quarterly_map[prev3_p].get(m_name, 0.0)
-                                q2_v = quarterly_map[prev2_p].get(m_name, 0.0)
-                                q3_v = quarterly_map[prev_p].get(m_name, 0.0)
-                                if q1_v or q2_v or q3_v:
-                                    q_entry[m_name] = m_buckets[4] - (q1_v + q2_v + q3_v)
+                        tag_buckets = p_ytd.get(m_name, {})
+                        for tag_name, m_buckets in tag_buckets.items():
+                            derived_val: Optional[float] = None
+                            if 2 in m_buckets and prev_p and metric_tag_map.get(prev_p, {}).get(m_name) == tag_name:
+                                q1_val = quarterly_map[prev_p].get(m_name)
+                                if q1_val is not None:
+                                    derived_val = m_buckets[2] - q1_val
+                            elif 3 in m_buckets and prev_p:
+                                prev_ytd2 = ytd_map.get(prev_p, {}).get(m_name, {}).get(tag_name, {}).get(2)
+                                if prev_ytd2 is not None:
+                                    derived_val = m_buckets[3] - prev_ytd2
+                                elif prev2_p and metric_tag_map.get(prev_p, {}).get(m_name) == tag_name and metric_tag_map.get(prev2_p, {}).get(m_name) == tag_name:
+                                    q1_v = quarterly_map[prev2_p].get(m_name)
+                                    q2_v = quarterly_map[prev_p].get(m_name)
+                                    if q1_v is not None and q2_v is not None:
+                                        derived_val = m_buckets[3] - (q1_v + q2_v)
+                            elif 4 in m_buckets and prev_p:
+                                prev_ytd3 = ytd_map.get(prev_p, {}).get(m_name, {}).get(tag_name, {}).get(3)
+                                if prev_ytd3 is not None:
+                                    derived_val = m_buckets[4] - prev_ytd3
+                                elif (
+                                    prev2_p and prev3_p
+                                    and metric_tag_map.get(prev_p, {}).get(m_name) == tag_name
+                                    and metric_tag_map.get(prev2_p, {}).get(m_name) == tag_name
+                                    and metric_tag_map.get(prev3_p, {}).get(m_name) == tag_name
+                                ):
+                                    q1_v = quarterly_map[prev3_p].get(m_name)
+                                    q2_v = quarterly_map[prev2_p].get(m_name)
+                                    q3_v = quarterly_map[prev_p].get(m_name)
+                                    if q1_v is not None and q2_v is not None and q3_v is not None:
+                                        derived_val = m_buckets[4] - (q1_v + q2_v + q3_v)
+
+                            if derived_val is not None:
+                                if m_name == "revenue" and derived_val < 0:
+                                    continue
+                                q_entry[m_name] = derived_val
+                                metric_tag_map.setdefault(p_key, {})[m_name] = tag_name
+                                break
 
                 # 5. Sort Periods & Take Last 12 Quarters with Valid Flow Data
                 all_sorted = sorted(
@@ -1545,6 +1619,9 @@ class SingleStockXRayEngine:
                     debt = q.get("long_term_debt", 0.0) + q.get("short_term_debt", 0.0)
                     ca = q.get("current_assets", 0.0)
                     cl = q.get("current_liabilities", 0.0)
+                    ar = q.get("accounts_receivable", 0.0)
+                    inv = q.get("inventory", 0.0)
+                    equity = q.get("stockholders_equity", 0.0)
 
                     fcf = ocf - capex
                     gm_pct = round((gp / rev * 100.0), 2) if rev > 0 and gp != 0 else None
@@ -1552,7 +1629,12 @@ class SingleStockXRayEngine:
                     fcf_margin_pct = round((fcf / rev * 100.0), 2) if rev > 0 else None
                     sbc_pct_rev = round((sbc / rev * 100.0), 2) if rev > 0 else None
                     clean_cash_conv = round(((fcf - sbc) / ni * 100.0), 1) if ni > 0 else None
-                    quick_ratio = round((cash / cl), 2) if cl > 0 else None
+                    if cl > 0 and (cash > 0 or ar > 0):
+                        quick_ratio = round(((cash + ar) / cl), 2)
+                    elif cl > 0 and ca > 0:
+                        quick_ratio = round((max(0.0, ca - inv) / cl), 2)
+                    else:
+                        quick_ratio = None
 
                     # YoY revenue growth if 4 quarters back is available in all_sorted
                     rev_yoy_pct = None
@@ -1576,11 +1658,23 @@ class SingleStockXRayEngine:
                     fcf_m = round(fcf / 1e6, 1)
                     cash_m = round(cash / 1e6, 1)
                     debt_m = round(debt / 1e6, 1)
+                    equity_m = round(equity / 1e6, 1)
                     net_cash_m = round((cash - debt) / 1e6, 1)
-                    ebitda_ann_m = max(1.0, (oi_m * 4.0) * 1.15)
-                    net_debt_to_ebitda = round(max(0.0, (debt_m - cash_m)) / ebitda_ann_m, 2) if debt_m > cash_m else 0.0
-                    invested_cap_m = max(50.0, debt_m + max(100.0, cash_m * 0.6))
-                    roic_pct = round(((oi_m * 4.0 * 0.79) / invested_cap_m) * 100.0, 1)
+                    ebitda_ann_m = max(1.0, (oi_m * 4.0) * 1.15) if oi_m > 0 else 0.0
+                    net_debt_to_ebitda = (
+                        round(max(0.0, (debt_m - cash_m)) / ebitda_ann_m, 2)
+                        if (debt_m > cash_m and ebitda_ann_m > 0)
+                        else (0.0 if cash_m >= debt_m else None)
+                    )
+                    if equity_m > 0:
+                        raw_ic = equity_m + debt_m - cash_m
+                        invested_cap_m = raw_ic if raw_ic > 50.0 else (equity_m + debt_m)
+                    else:
+                        invested_cap_m = max(50.0, debt_m + cash_m)
+                    if oi_m != 0 and invested_cap_m > 0:
+                        roic_pct = round(max(-100.0, min(200.0, ((oi_m * 4.0 * 0.79) / invested_cap_m) * 100.0)), 1)
+                    else:
+                        roic_pct = 0.0
 
                     processed_quarters.append({
                         "period_end": p_key,
@@ -1622,7 +1716,7 @@ class SingleStockXRayEngine:
                         "total_debt_m": debt_m,
                         "net_cash_m": net_cash_m,
                         "net_debt_to_ebitda": net_debt_to_ebitda,
-                        "ebit_interest_coverage": round(max(0.1, oi_m / max(1.0, debt_m * 0.012)), 1) if debt_m > 0 else 45.0,
+                        "ebit_interest_coverage": round(max(0.1, oi_m / max(1.0, debt_m * 0.012)), 1) if (debt_m > 0 and oi_m > 0) else (0.0 if oi_m <= 0 and debt_m > 0 else 45.0),
                         "roic_pct": roic_pct,
                         "source": "SEC_EDGAR_XBRL_10Q_10K",
                     })
@@ -1867,7 +1961,7 @@ class SingleStockXRayEngine:
         }
 
     @classmethod
-    def fetch_sec_edgar_xbrl_facts(cls, ticker: str) -> Dict[str, Any]:
+    def fetch_sec_edgar_xbrl_facts(cls, ticker: str, force: bool = False) -> Dict[str, Any]:
         """
         Keyless SEC EDGAR XBRL fallback client (https://data.sec.gov/api/xbrl/companyfacts/).
         Uses SEC_EDGAR_HEADERS (User-Agent: MacroPulseAlpha/2.0)
@@ -1875,7 +1969,7 @@ class SingleStockXRayEngine:
         Operating Cash Flow, SBC, Capex, DD&A, and 12-quarter walk via fetch_sec_edgar_12q_financials.
         """
         clean_t = ticker.strip().upper()
-        edgar_12q = cls.fetch_sec_edgar_12q_financials(clean_t)
+        edgar_12q = cls.fetch_sec_edgar_12q_financials(clean_t, force=force)
         quarters_desc = edgar_12q.get("quarters", [])
         out: Dict[str, Any] = {
             "cik": edgar_12q.get("cik"),
@@ -2004,6 +2098,20 @@ class SingleStockXRayEngine:
                             return parsed
             except Exception as e:
                 logger.debug(f"Massive v1 income-statements fetch note for {clean_t}: {e}")
+
+        # OPT-1: Reuse fresh 12Q walk already persisted in DB (respecting historical_policy.py) before hitting Alpha Vantage
+        try:
+            from app.db.stock_compressed_store import StockCompressedStore
+            cached_12q = StockCompressedStore.get_12q_walk(clean_t, max_age_days=90)
+            if cached_12q and len(cached_12q) >= 4:
+                has_legacy_skew = any(
+                    float(q.get("revenue_m") or 0.0) < 0 or float(q.get("roic_pct") or 0.0) > 200.0
+                    for q in cached_12q
+                )
+                if not has_legacy_skew:
+                    return cached_12q[:limit]
+        except Exception:
+            pass
 
         # Clean fallback cascade: Alpha Vantage -> SEC EDGAR XBRL facts -> yfinance
         alpha_q = cls.fetch_alpha_12q_financials(clean_t)
@@ -2154,12 +2262,14 @@ class SingleStockXRayEngine:
                     ticker=str(ticker),
                     active_market_regime=active_market_regime,
                     active_economic_quad=active_economic_quad,
+                    force=force,
                 )
         return cls._analyze_ticker_with_db(
             db=db,
             ticker=str(ticker),
             active_market_regime=active_market_regime,
             active_economic_quad=active_economic_quad,
+            force=force,
         )
 
     @classmethod
@@ -2169,6 +2279,7 @@ class SingleStockXRayEngine:
         ticker: str,
         active_market_regime: Optional[str] = None,
         active_economic_quad: Optional[str] = None,
+        force: bool = False,
     ) -> Dict[str, Any]:
         clean_ticker = str(ticker).strip().upper()
         if not clean_ticker:
@@ -2205,7 +2316,7 @@ class SingleStockXRayEngine:
 
         # 3. Fetch 12-Quarter Financial Statements (Massive with SEC EDGAR fallback)
         cik10 = overview.get("cik") or cls.resolve_cik(clean_ticker)
-        quarters_12q = cls.fetch_12q_financials(clean_ticker, cik10)
+        quarters_12q = cls.fetch_12q_financials(clean_ticker, cik10, force=force)
         pod2_unit_economics = cls._compute_pod2_unit_economics_from_12q(quarters_12q)
 
         # 4. Fetch Market Price & Compute Rolling OLS Alpha / Beta (Optimized via Pre-Warmed Benchmark ETF Cache)
@@ -2291,10 +2402,18 @@ class SingleStockXRayEngine:
         raw_fpe = header_metrics.get("forward_pe")
         fwd_pe_val = round(float(raw_fpe), 1) if (raw_fpe is not None and float(raw_fpe) > 0) else None
 
-        # Fast Path: Check if overview + header_metrics already provide all core metadata
+        # Hydrate live equity/short-interest/valuation header metadata via yfinance when any core header field is missing
         info: Dict[str, Any] = {}
-        # Only query tk.info as a fallback if essential stats are missing
-        if not mkt_cap_bn or entity_name == clean_ticker:
+        needs_yf_info = (
+            not mkt_cap_bn
+            or entity_name == clean_ticker
+            or fwd_pe_val is None
+            or header_metrics.get("short_float_pct") is None
+            or header_metrics.get("days_to_cover") is None
+            or header_metrics.get("institutional_own_pct") is None
+            or header_metrics.get("insider_own_pct") is None
+        )
+        if needs_yf_info:
             try:
                 tk = yf.Ticker(clean_ticker)
                 info = tk.info or {}
@@ -2302,8 +2421,20 @@ class SingleStockXRayEngine:
                     mkt_cap_bn = round(info.get("marketCap") / 1e9, 2)
                 if not ev_bn and info.get("enterpriseValue"):
                     ev_bn = round(info.get("enterpriseValue") / 1e9, 2)
-                if fwd_pe_val is None and info.get("forwardPE"):
-                    fwd_pe_val = round(float(info.get("forwardPE")), 1)
+                if fwd_pe_val is None and info.get("forwardPE") is not None:
+                    try:
+                        fpe_cand = float(info.get("forwardPE"))
+                        if fpe_cand > 0:
+                            fwd_pe_val = round(fpe_cand, 1)
+                    except (TypeError, ValueError):
+                        pass
+                if fwd_pe_val is None and info.get("trailingPE") is not None:
+                    try:
+                        tpe_cand = float(info.get("trailingPE"))
+                        if tpe_cand > 0:
+                            fwd_pe_val = round(tpe_cand, 1)
+                    except (TypeError, ValueError):
+                        pass
                 if entity_name == clean_ticker and (info.get("shortName") or info.get("longName")):
                     entity_name = info.get("shortName") or info.get("longName")
                 if sector == "Unclassified" and info.get("sector"):
@@ -2428,6 +2559,15 @@ class SingleStockXRayEngine:
                 else round(float(info.get("heldPercentInstitutions", 0)), 1)
             ) if info.get("heldPercentInstitutions") is not None else None
         )
+        insider_own_pct = header_metrics.get("insider_own_pct") or (
+            (
+                round(float(info.get("heldPercentInsiders", 0.0) or 0.0) * 100.0, 1)
+                if float(info.get("heldPercentInsiders", 0) or 0) <= 1.0
+                else round(float(info.get("heldPercentInsiders", 0)), 1)
+            ) if info.get("heldPercentInsiders") is not None else None
+        ) or factor_dna.get("insider_own_pct")
+        if insider_own_pct is not None:
+            factor_dna["insider_own_pct"] = insider_own_pct
 
         spot_price = float(info.get("currentPrice") or info.get("regularMarketPrice") or curr_px)
 
@@ -2489,17 +2629,30 @@ class SingleStockXRayEngine:
         latest_12q = quarters_12q[0] if quarters_12q else {}
         cash_m_val = float(latest_12q.get("cash_and_equivalents_m") or (float(header_metrics.get("total_cash_bn") or 0.0) * 1000.0) or 0.0)
         debt_m_val = float(latest_12q.get("total_debt_m") or (float(header_metrics.get("total_debt_bn") or 0.0) * 1000.0) or 0.0)
-        net_cash_m_val = float(header_metrics.get("net_debt_m") if header_metrics.get("net_debt_m") is not None else (cash_m_val - debt_m_val))
+        net_cash_m_val = round(cash_m_val - debt_m_val, 1)
 
+        solvency_status = (
+            "NET CASH FORTRESS"
+            if net_cash_m_val > 0
+            else ("BALANCED BALANCE SHEET" if net_cash_m_val == 0 else "NET DEBT / LEVERAGED")
+        )
         solvency_matrix = {
             "cash_and_equivalents_m": cash_m_val,
             "total_debt_m": debt_m_val,
             "net_cash_m": net_cash_m_val,
-            "net_debt_to_ebitda": net_debt_ebitda_val or rate_sensitivity.get("net_debt_to_ebitda") or "N/A",
-            "interest_coverage_x": rate_sensitivity.get("interest_coverage_x") or "N/A",
-            "status": "NET CASH FORTRESS" if net_cash_m_val >= 0 else "LEVERAGED BALANCE SHEET",
-            "roe_pct": roe_val or 18.5,
-            "roic_pct": cash_conversion.get("roic_pct") or 15.2,
+            "net_debt_to_ebitda": (
+                latest_12q.get("net_debt_to_ebitda")
+                if latest_12q.get("net_debt_to_ebitda") is not None
+                else (net_debt_ebitda_val if net_debt_ebitda_val is not None else rate_sensitivity.get("net_debt_to_ebitda"))
+            ),
+            "interest_coverage_x": (
+                latest_12q.get("ebit_interest_coverage")
+                if latest_12q.get("ebit_interest_coverage") is not None
+                else rate_sensitivity.get("interest_coverage_x")
+            ),
+            "status": solvency_status,
+            "roe_pct": roe_val,
+            "roic_pct": cash_conversion.get("roic_pct") if cash_conversion.get("roic_pct") is not None else latest_12q.get("roic_pct"),
         }
 
         groq_dossier = cls.generate_groq_stock_dossier(
@@ -2748,6 +2901,7 @@ class SingleStockXRayEngine:
             "short_float_pct": short_float_pct,
             "days_to_cover": days_to_cover,
             "institutional_own_pct": inst_own_pct,
+            "insider_own_pct": insider_own_pct,
             "metrics_source_tier": header_metrics.get("metrics_source_tier"),
             "header_strip": {
                 "live_price": curr_px,
@@ -2760,6 +2914,7 @@ class SingleStockXRayEngine:
                 "short_float_pct": short_float_pct,
                 "days_to_cover": days_to_cover,
                 "institutional_own_pct": inst_own_pct,
+                "insider_ownership_pct": insider_own_pct,
                 "gics_sector": sector,
                 "gics_industry": industry,
                 "company_name": entity_name,
@@ -3316,6 +3471,10 @@ You MUST respond strictly with valid JSON conforming to this schema:
         put_wall = options_surface.get("put_wall")
         call_wall = options_surface.get("call_wall")
         mean_iv_pct = options_surface.get("mean_implied_volatility_pct")
+        vrp_val = options_surface.get("vrp_spread_pts") or options_surface.get("volatility_risk_premium_pts")
+        put_wall_desc = f"the ${float(put_wall):.2f} Put Wall" if put_wall is not None else "options-implied support zones"
+        vrp_desc = f"+{float(vrp_val):.1f} vol pts VRP" if vrp_val is not None else "volatility risk premium"
+        spread_strikes_desc = f" (${round(float(put_wall) * 0.95, 2):.2f}/${round(float(put_wall) * 0.88, 2):.2f})" if put_wall is not None else ""
 
         solv_desc = f"Net Cash Fortress of +${net_cash_m:,.0f}M" if net_cash_m >= 0 else f"Net Debt of -${abs(round(net_cash_m)):,.0f}M"
 
@@ -3324,7 +3483,7 @@ You MUST respond strictly with valid JSON conforming to this schema:
             f"resilience ({solv_desc}, {net_debt_ebitda}x Net Debt/EBITDA, {interest_coverage}x EBIT interest coverage). Trailing 4-quarter "
             f"Free Cash Flow conversion stands at {fcf_conversion_pct}% of GAAP net income with a verified clean SEC Regulation S-K Item 401(f) "
             f"regulatory standing. The franchise exhibits systematic factor alignment with {active_market_regime} ({active_economic_quad}), "
-            f"providing asymmetric multi-horizon risk/reward supported by {short_float_pct or 'N/A'}% short interest squeeze optionality and the ${put_wall:.2f} Put Wall floor."
+            f"providing asymmetric multi-horizon risk/reward supported by {short_float_pct or 'N/A'}% short interest squeeze optionality and {put_wall_desc} floor."
         )
 
         high_impact = {
@@ -3357,8 +3516,8 @@ You MUST respond strictly with valid JSON conforming to this schema:
                 },
             ],
             "tactical_setup": (
-                f"Exploit options dealer Gamma Pinning: Accumulate into the ${put_wall:.2f} Put Wall floor; sell 30–45 DTE Bull Put Credit Spreads "
-                f"to monetize elevated volatility risk premium (+{vrp_pts} vol pts VRP)."
+                f"Exploit options dealer Gamma Pinning: Accumulate into {put_wall_desc} floor; sell 30–45 DTE Bull Put Credit Spreads "
+                f"to monetize elevated volatility risk premium ({vrp_desc})."
             ),
         }
 
@@ -3420,7 +3579,7 @@ You MUST respond strictly with valid JSON conforming to this schema:
                 "title": "SECTION 4: MULTI-HORIZON THESIS & TRADE STRUCTURING",
                 "bull_bear_asymmetry": (
                     f"Bull Case Catalysts: Sequential gross margin expansion (+{gross_margin_delta_bps} bps), organic volume acceleration, and target multiple expansion toward {round(float(fwd_pe or 20) * 1.2, 1)}x Forward P/E. "
-                    f"Bear Case Risks: Macro contraction multiple compression, with structural valuation downside protected by the ${put_wall:.2f} Put Wall and audited tangible balance sheet equity."
+                    f"Bear Case Risks: Macro contraction multiple compression, with structural valuation downside protected by {put_wall_desc} and audited tangible balance sheet equity."
                 ),
                 "valuation_multiples": (
                     f"Trading at an Enterprise Value of ${ev_bn or 'N/A'}B and Market Cap of ${mkt_cap_bn or 'N/A'}B. Forward P/E is {fwd_pe or 'N/A'}x vs peer group medians, "
@@ -3431,8 +3590,8 @@ You MUST respond strictly with valid JSON conforming to this schema:
                     f"and {beta}x systematic market sensitivity, the franchise offers superior risk-adjusted equity compounding."
                 ),
                 "tactical_options_setup": (
-                    f"1–3 Month Tactical Execution: Monetize positive volatility risk premium (+{vrp_pts} vol pts VRP) by initiating 30–45 DTE Bull Put Credit Spreads "
-                    f"anchored at or below the ${put_wall:.2f} Put Wall floor (${round(put_wall * 0.95, 2):.2f}/${round(put_wall * 0.88, 2):.2f}), capturing systematic theta decay with defined risk."
+                    f"1–3 Month Tactical Execution: Monetize positive volatility risk premium ({vrp_desc}) by initiating 30–45 DTE Bull Put Credit Spreads "
+                    f"anchored at or below {put_wall_desc} floor{spread_strikes_desc}, capturing systematic theta decay with defined risk."
                 ),
             },
         }

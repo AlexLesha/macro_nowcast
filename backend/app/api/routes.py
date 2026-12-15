@@ -1711,18 +1711,21 @@ def get_single_stock_xray(
                 return _sanitize_floats(cached_payload)
         except Exception as e:
             logger.warning(f"[StockStore] Fast cache lookup error for {clean_t}: {e}")
+        return {"status": "cache_miss", "ticker": clean_t}
 
     if not regime or not quad or quad == "Quad 2":
         try:
-            from app.quant_engine.macro_nowcast import compute_growth_nowcast, compute_inflation_nowcast, compute_quads_and_base_effects
-            g = compute_growth_nowcast()
-            inf = compute_inflation_nowcast()
-            q_data = compute_quads_and_base_effects(g, inf)
-            active_quad = quad if (quad and quad != "Quad 2") else q_data.get("current_quad", "Quad 3")
-            active_regime = regime if (regime and regime != "REFLATION") else q_data.get("current_regime", "STAGFLATION")
+            try:
+                from app.quant_engine.global_macro_state import GlobalMacroStateManager
+            except ImportError:
+                from backend.app.quant_engine.global_macro_state import GlobalMacroStateManager
+            gms = GlobalMacroStateManager.get_global_macro_state(force_refresh=False) or {}
+            reg_obj = gms.get("regime") or {}
+            active_quad = quad if (quad and quad != "Quad 2") else str(reg_obj.get("hedgeye_monthly_quad_label") or "UNKNOWN")
+            active_regime = regime if (regime and regime != "REFLATION") else str(reg_obj.get("active_regime_label") or "UNKNOWN")
         except Exception:
-            active_quad = quad or "Quad 3"
-            active_regime = regime or "STAGFLATION"
+            active_quad = quad or "UNKNOWN"
+            active_regime = regime or "UNKNOWN"
     else:
         active_quad = quad
         active_regime = regime
