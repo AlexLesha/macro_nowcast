@@ -141,9 +141,11 @@ export const Navigation: React.FC = () => {
           ? "Connecting..."
           : "API Offline (Click to Retry)";
 
+  const isUnfrozenRoute = pathname === "/stock-xray" || pathname === "/stock-analysis";
+
   return (
     <>
-      <header className="sticky top-0 z-40 w-full border-b border-slate-800 bg-[#090D16]/95 backdrop-blur-md">
+      <header className={`${isUnfrozenRoute ? "relative" : "sticky top-0"} z-40 w-full border-b border-slate-800 bg-[#090D16]/95 backdrop-blur-md`}>
         {/* Compact, smaller height container */}
         <div className="max-w-7xl mx-auto px-4 md:px-6 py-2 space-y-1.5">
           {/* TOP UTILITY BAR: Brand & Regime Left | Date, API Status, Refresh & Export Aligned Right */}

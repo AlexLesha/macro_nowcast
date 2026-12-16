@@ -33,9 +33,11 @@ _IBKR_FTP_ENDPOINTS = [
 ]
 _IBKR_CACHE_KEY = "ibkr_short_borrow_latest_v1"
 _IBKR_CACHE_TTL_SEC = 86400  # 24 hours
+_FTP_RETRY_COOLDOWN_SEC = 900  # 15 minutes backoff after FTP attempt
 
 _RAM_LOCK = threading.Lock()
 _RAM_CACHE: Dict[str, Any] = {"payload": None, "ts": 0.0}
+_LAST_FTP_ATTEMPT_TS: float = 0.0
 
 
 def _parse_float(raw: str) -> Optional[float]:
@@ -201,15 +203,49 @@ class IBKRBorrowClient:
         return await asyncio.to_thread(cls.fetch_and_cache, force_refresh)
 
     @classmethod
-    def get_borrow_metrics(cls, ticker: str) -> Optional[Dict[str, Any]]:
+    def get_borrow_metrics(cls, ticker: str, allow_refresh: bool = True) -> Optional[Dict[str, Any]]:
         """
         O(1) lookup of cached IBKR shortable shares & annualized borrow fee rate for `ticker`.
-        Never triggers FTP network calls from a page request. Returns None if unavailable/unlisted.
+        Refreshes at most once daily (or after 15m FTP retry cooldown) when `allow_refresh=True`,
+        and falls back to the last persisted DB snapshot (up to 14d) if FTP is unavailable.
         """
+        global _LAST_FTP_ATTEMPT_TS
         clean_tk = (ticker or "").strip().upper().lstrip("$")
         if not clean_tk:
             return None
-        cached = cls._load_cached_payload(max_age_seconds=3 * 86400)
+
+        cached = cls._load_cached_payload(max_age_seconds=_IBKR_CACHE_TTL_SEC)
+        is_stale = False
+
+        if not cached and allow_refresh:
+            should_attempt = False
+            now = time.time()
+            with _RAM_LOCK:
+                if (now - _LAST_FTP_ATTEMPT_TS) >= _FTP_RETRY_COOLDOWN_SEC:
+                    _LAST_FTP_ATTEMPT_TS = now
+                    should_attempt = True
+            if should_attempt:
+                try:
+                    cls.fetch_and_cache(force_refresh=True)
+                except Exception as exc:
+                    logger.debug(f"[IBKRBorrow] On-demand FTP refresh note: {exc}")
+                cached = cls._load_cached_payload(max_age_seconds=_IBKR_CACHE_TTL_SEC)
+
+        if not cached:
+            cached = cls._load_cached_payload(max_age_seconds=14 * 86400)
+            if cached:
+                as_of_raw = cached.get("as_of_utc")
+                is_stale = True
+                if as_of_raw:
+                    try:
+                        age_sec = (
+                            datetime.now(timezone.utc)
+                            - datetime.fromisoformat(str(as_of_raw).replace("Z", "+00:00"))
+                        ).total_seconds()
+                        is_stale = age_sec > _IBKR_CACHE_TTL_SEC
+                    except Exception:
+                        is_stale = True
+
         if not cached:
             return None
         entry = (cached.get("tickers") or {}).get(clean_tk)
@@ -219,4 +255,5 @@ class IBKRBorrowClient:
             **entry,
             "as_of_utc": cached.get("as_of_utc"),
             "source": cached.get("source"),
+            "stale": is_stale,
         }

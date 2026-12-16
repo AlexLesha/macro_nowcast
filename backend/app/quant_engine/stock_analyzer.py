@@ -2125,13 +2125,254 @@ class SingleStockXRayEngine:
         return cls.fetch_yfinance_12q_financials(clean_t)
 
     @classmethod
-    def fetch_massive_options_snapshot(cls, ticker: str) -> Dict[str, Any]:
+    def _fetch_yfinance_options_chain_snapshot(
+        cls,
+        ticker: str,
+        spot_price: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """
+        Queries observable single-stock options chains from yfinance and computes
+        strictly empirical dealer GEX, Put/Call Walls, ATM IV, and 25-Delta Put/Call Skew.
+        Never fabricates strikes, walls, or IV when chains are empty or thin.
+        """
+        clean_t = ticker.strip().upper()
+        try:
+            from scipy.stats import norm
+
+            tk = yf.Ticker(clean_t)
+            exps = list(tk.options or [])
+            if not exps:
+                return {}
+
+            spot = float(spot_price or 0.0)
+            if spot <= 0 and hasattr(tk, "fast_info"):
+                try:
+                    spot = float(tk.fast_info.get("lastPrice") or 0.0)
+                except Exception:
+                    spot = 0.0
+            if spot <= 0:
+                return {}
+
+            today = datetime.now(timezone.utc).date()
+            dtes: List[Tuple[str, int]] = []
+            for e in exps:
+                try:
+                    d_val = (datetime.strptime(e, "%Y-%m-%d").date() - today).days
+                    if d_val >= 0:
+                        dtes.append((e, d_val))
+                except ValueError:
+                    continue
+            if not dtes:
+                return {}
+
+            front_pair = dtes[0]
+            candidates_14 = [x for x in dtes if x[1] >= 14]
+            m30_pair = min(candidates_14, key=lambda x: abs(x[1] - 30)) if candidates_14 else front_pair
+
+            to_fetch: List[Tuple[str, int]] = [front_pair]
+            if m30_pair[0] != front_pair[0]:
+                to_fetch.append(m30_pair)
+
+            r_rf = 0.045
+            contracts_sampled = 0
+            total_oi = 0
+            call_oi_total = 0
+            put_oi_total = 0
+            front_volume = 0
+            front_oi = 0
+            put_oi_by_strike: Dict[float, int] = {}
+            call_oi_by_strike: Dict[float, int] = {}
+            strike_gex_m: Dict[float, float] = {}
+            valid_ivs: List[float] = []
+            m30_chain_tuple: Optional[Tuple[pd.DataFrame, pd.DataFrame, int, str]] = None
+
+            for exp_str, dte in to_fetch:
+                try:
+                    ch = tk.option_chain(exp_str)
+                    calls = ch.calls if ch and ch.calls is not None else pd.DataFrame()
+                    puts = ch.puts if ch and ch.puts is not None else pd.DataFrame()
+                except Exception:
+                    continue
+
+                contracts_sampled += len(calls) + len(puts)
+                if exp_str == m30_pair[0]:
+                    m30_chain_tuple = (calls, puts, dte, exp_str)
+
+                T = max(dte, 1) / 365.0
+                sqrt_T = float(np.sqrt(T))
+
+                for is_call, df_side in ((True, calls), (False, puts)):
+                    if df_side.empty:
+                        continue
+                    oi_s = pd.to_numeric(df_side.get("openInterest"), errors="coerce").fillna(0.0)
+                    vol_s = pd.to_numeric(df_side.get("volume"), errors="coerce").fillna(0.0)
+                    k_s = pd.to_numeric(df_side.get("strike"), errors="coerce")
+                    iv_s = pd.to_numeric(df_side.get("impliedVolatility"), errors="coerce")
+
+                    side_oi_sum = int(oi_s.sum())
+                    total_oi += side_oi_sum
+                    if is_call:
+                        call_oi_total += side_oi_sum
+                    else:
+                        put_oi_total += side_oi_sum
+
+                    if exp_str == front_pair[0]:
+                        front_oi += side_oi_sum
+                        front_volume += int(vol_s.sum())
+
+                    for k_raw, oi_raw, iv_raw in zip(k_s, oi_s, iv_s):
+                        if pd.isna(k_raw):
+                            continue
+                        k_val = float(k_raw)
+                        oi_val = int(oi_raw)
+                        if spot * 0.70 <= k_val <= spot * 1.30 and oi_val > 0:
+                            if is_call:
+                                call_oi_by_strike[k_val] = call_oi_by_strike.get(k_val, 0) + oi_val
+                            else:
+                                put_oi_by_strike[k_val] = put_oi_by_strike.get(k_val, 0) + oi_val
+
+                        if not pd.isna(iv_raw) and 0.03 < float(iv_raw) < 3.0:
+                            iv_val = float(iv_raw)
+                            if spot * 0.85 <= k_val <= spot * 1.15:
+                                valid_ivs.append(iv_val)
+                            if oi_val > 0 and spot * 0.65 <= k_val <= spot * 1.35:
+                                d1 = (np.log(spot / k_val) + (r_rf + 0.5 * iv_val * iv_val) * T) / (iv_val * sqrt_T)
+                                gamma = float(norm.pdf(d1) / (spot * iv_val * sqrt_T))
+                                gex_m = oi_val * gamma * 100.0 * (spot * spot) * 0.01 / 1e6
+                                signed_gex = gex_m if is_call else -gex_m
+                                strike_gex_m[k_val] = strike_gex_m.get(k_val, 0.0) + signed_gex
+
+            if contracts_sampled == 0:
+                return {}
+
+            put_candidates = [(k, oi) for k, oi in put_oi_by_strike.items() if k <= spot * 1.02 and oi >= 10]
+            call_candidates = [(k, oi) for k, oi in call_oi_by_strike.items() if k >= spot * 0.98 and oi >= 10]
+            put_wall_pair = max(put_candidates, key=lambda x: x[1]) if put_candidates else None
+            call_wall_pair = max(call_candidates, key=lambda x: x[1]) if call_candidates else None
+            put_wall = round(float(put_wall_pair[0]), 2) if put_wall_pair else None
+            put_wall_oi = int(put_wall_pair[1]) if put_wall_pair else None
+            call_wall = round(float(call_wall_pair[0]), 2) if call_wall_pair else None
+            call_wall_oi = int(call_wall_pair[1]) if call_wall_pair else None
+            has_chain_walls = (put_wall is not None and call_wall is not None)
+
+            net_gex_total_m = round(sum(strike_gex_m.values()), 2) if strike_gex_m else None
+            gex_regime = (
+                ("POSITIVE GAMMA (Pinning / Vol Dampener)" if net_gex_total_m >= 0 else "NEGATIVE GAMMA (Trend Accelerator)")
+                if net_gex_total_m is not None
+                else None
+            )
+
+            flip_price = None
+            band_strikes = sorted(k for k, g in strike_gex_m.items() if spot * 0.75 <= k <= spot * 1.25 and abs(g) > 0)
+            if len(band_strikes) >= 4:
+                crossings: List[float] = []
+                for idx in range(len(band_strikes) - 1):
+                    k1, k2 = band_strikes[idx], band_strikes[idx + 1]
+                    g1, g2 = strike_gex_m[k1], strike_gex_m[k2]
+                    if (g1 < 0 <= g2) or (g1 > 0 >= g2):
+                        denom = g2 - g1
+                        if abs(denom) > 1e-12:
+                            crossings.append(k1 + (k2 - k1) * (-g1) / denom)
+                if crossings:
+                    flip_price = round(float(min(crossings, key=lambda x: abs(x - spot))), 2)
+
+            skew_25d_pct = None
+            atm_iv_pct = None
+            skew_25d_status = "THIN_CHAIN_INSUFFICIENT_STRIKES"
+            if m30_chain_tuple is not None:
+                c_df, p_df, m30_dte, _ = m30_chain_tuple
+                T_m30 = max(m30_dte, 1) / 365.0
+                sqrt_T_m30 = float(np.sqrt(T_m30))
+
+                def _valid_side(df_in: pd.DataFrame, is_c: bool):
+                    if df_in is None or df_in.empty:
+                        return [], [], []
+                    ks, ivs, ds = [], [], []
+                    k_col = pd.to_numeric(df_in.get("strike"), errors="coerce")
+                    iv_col = pd.to_numeric(df_in.get("impliedVolatility"), errors="coerce")
+                    for kv, ivv in zip(k_col, iv_col):
+                        if pd.isna(kv) or pd.isna(ivv):
+                            continue
+                        kf, ivf = float(kv), float(ivv)
+                        if not (spot * 0.65 <= kf <= spot * 1.35 and 0.03 < ivf < 2.5):
+                            continue
+                        d1 = (np.log(spot / kf) + (r_rf + 0.5 * ivf * ivf) * T_m30) / (ivf * sqrt_T_m30)
+                        delta = float(norm.cdf(d1)) if is_c else float(norm.cdf(d1) - 1.0)
+                        ks.append(kf)
+                        ivs.append(ivf)
+                        ds.append(delta)
+                    return ks, ivs, ds
+
+                c_ks, c_ivs, c_ds = _valid_side(c_df, True)
+                p_ks, p_ivs, p_ds = _valid_side(p_df, False)
+
+                atm_samples: List[float] = []
+                if c_ks:
+                    ic_atm = int(np.argmin(np.abs(np.array(c_ks) - spot)))
+                    atm_samples.append(c_ivs[ic_atm])
+                if p_ks:
+                    ip_atm = int(np.argmin(np.abs(np.array(p_ks) - spot)))
+                    atm_samples.append(p_ivs[ip_atm])
+                if atm_samples:
+                    atm_iv_pct = round(float(np.mean(atm_samples) * 100.0), 2)
+
+                if len(c_ks) >= 3 and len(p_ks) >= 3:
+                    ic_25 = int(np.argmin(np.abs(np.array(c_ds) - 0.25)))
+                    ip_25 = int(np.argmin(np.abs(np.array(p_ds) - (-0.25))))
+                    if 0.10 <= c_ds[ic_25] <= 0.45 and -0.45 <= p_ds[ip_25] <= -0.10:
+                        cand_skew = round(float((p_ivs[ip_25] - c_ivs[ic_25]) * 100.0), 2)
+                        if not (min(len(c_ks), len(p_ks)) < 5 and abs(cand_skew) > 35.0):
+                            skew_25d_pct = cand_skew
+                            skew_25d_status = "LIVE_CHAIN"
+
+            mean_iv_dec = (
+                round(atm_iv_pct / 100.0, 4)
+                if atm_iv_pct is not None
+                else (round(float(np.median(valid_ivs)), 4) if valid_ivs else None)
+            )
+            pc_oi_ratio = round(put_oi_total / call_oi_total, 2) if call_oi_total > 0 else None
+
+            return {
+                "status": "ONLINE (YFINANCE LIVE OPTIONS CHAIN)",
+                "source": "Yahoo Finance Live Options Chain (yfinance)",
+                "contracts_sampled": contracts_sampled,
+                "underlying_price": round(spot, 2),
+                "mean_implied_volatility": mean_iv_dec,
+                "atm_iv_pct": atm_iv_pct,
+                "total_open_interest": total_oi,
+                "call_oi_total": call_oi_total,
+                "put_oi_total": put_oi_total,
+                "put_call_oi_ratio": pc_oi_ratio,
+                "front_dte": front_pair[1],
+                "has_0dte": front_pair[1] == 0,
+                "front_expiry": front_pair[0],
+                "front_volume": front_volume,
+                "front_oi": front_oi,
+                "has_chain_walls": has_chain_walls,
+                "put_wall": put_wall,
+                "put_wall_oi": put_wall_oi,
+                "call_wall": call_wall,
+                "call_wall_oi": call_wall_oi,
+                "flip_price": flip_price,
+                "net_gex_total_m": net_gex_total_m,
+                "gex_regime": gex_regime,
+                "skew_25d_pct": skew_25d_pct,
+                "skew_25d_dte": m30_pair[1],
+                "skew_25d_expiry": m30_pair[0],
+                "skew_25d_status": skew_25d_status,
+            }
+        except Exception as e:
+            logger.debug(f"yfinance live options chain note for {clean_t}: {e}")
+            return {}
+
+    @classmethod
+    def fetch_massive_options_snapshot(cls, ticker: str, spot_price: Optional[float] = None) -> Dict[str, Any]:
         """
         Routes options/price snapshot queries through:
           https://api.massive.com/v3/snapshot/options/{ticker}
-        when MASSIVE_API_KEY is present (`Authorization: Bearer {MASSIVE_API_KEY}`).
-        For environments without a paid Massive subscription, falls back cleanly to
-        public Yahoo v7 CSV OHLCV price statistics + SEC EDGAR XBRL facts.
+        when MASSIVE_API_KEY is present (`Authorization: Bearer {MASSIVE_API_KEY}`),
+        falling back to live strike-level Yahoo Finance options chains (`yfinance`),
+        and only using public OHLCV stats when no options chain exists.
         """
         clean_t = ticker.strip().upper()
         massive_key = (os.getenv("MASSIVE_API_KEY") or getattr(settings, "MASSIVE_API_KEY", "") or "").strip()
@@ -2149,42 +2390,48 @@ class SingleStockXRayEngine:
                         results = payload.get("results") or []
                         if isinstance(results, dict):
                             results = [results]
-                        underlying_price = None
-                        iv_list: List[float] = []
-                        total_oi = 0
-                        for contract in results:
-                            if not isinstance(contract, dict):
-                                continue
-                            u_asset = contract.get("underlying_asset") or {}
-                            if underlying_price is None and u_asset.get("price"):
-                                underlying_price = float(u_asset["price"])
-                            iv = contract.get("implied_volatility")
-                            if iv is not None:
-                                iv_list.append(float(iv))
-                            oi = contract.get("open_interest")
-                            if oi is not None:
-                                total_oi += int(oi)
-                        return {
-                            "status": "ONLINE (MASSIVE V3 OPTIONS SNAPSHOT)",
-                            "source": "https://api.massive.com/v3/snapshot/options",
-                            "contracts_sampled": len(results),
-                            "underlying_price": underlying_price,
-                            "mean_implied_volatility": round(float(np.mean(iv_list)), 4) if iv_list else None,
-                            "total_open_interest": total_oi,
-                        }
+                        if results:
+                            underlying_price = None
+                            iv_list: List[float] = []
+                            total_oi = 0
+                            for contract in results:
+                                if not isinstance(contract, dict):
+                                    continue
+                                u_asset = contract.get("underlying_asset") or {}
+                                if underlying_price is None and u_asset.get("price"):
+                                    underlying_price = float(u_asset["price"])
+                                iv = contract.get("implied_volatility")
+                                if iv is not None:
+                                    iv_list.append(float(iv))
+                                oi = contract.get("open_interest")
+                                if oi is not None:
+                                    total_oi += int(oi)
+                            return {
+                                "status": "ONLINE (MASSIVE V3 OPTIONS SNAPSHOT)",
+                                "source": "https://api.massive.com/v3/snapshot/options",
+                                "contracts_sampled": len(results),
+                                "underlying_price": underlying_price,
+                                "mean_implied_volatility": round(float(np.mean(iv_list)), 4) if iv_list else None,
+                                "total_open_interest": total_oi,
+                            }
             except Exception as e:
                 logger.debug(f"Massive v3 options snapshot note for {clean_t}: {e}")
 
-        # Fallback to public daily OHLCV CSV download + SEC EDGAR XBRL
+        yf_chain = cls._fetch_yfinance_options_chain_snapshot(clean_t, spot_price=spot_price)
+        if yf_chain and int(yf_chain.get("contracts_sampled") or 0) > 0:
+            return yf_chain
+
+        # Fallback to public daily OHLCV CSV download + SEC EDGAR XBRL when ticker has no live options chain
         csv_df = cls.fetch_public_yahoo_csv_ohlcv(clean_t, days=90)
         last_close = float(csv_df["Close"].dropna().iloc[-1]) if not csv_df.empty and "Close" in csv_df else None
         return {
-            "status": "FALLBACK (SEC EDGAR XBRL + YAHOO V7 CSV OHLCV)",
+            "status": "NO_OPTIONS_CHAIN",
             "source": "query1.finance.yahoo.com/v7/finance/download",
             "contracts_sampled": 0,
-            "underlying_price": round(last_close, 2) if last_close else None,
+            "underlying_price": round(last_close, 2) if last_close else spot_price,
             "mean_implied_volatility": None,
             "total_open_interest": 0,
+            "skew_25d_status": "NO_OPTIONS_CHAIN",
         }
 
     @classmethod
@@ -2444,7 +2691,7 @@ class SingleStockXRayEngine:
             except Exception:
                 pass
 
-        options_snapshot = cls.fetch_massive_options_snapshot(clean_ticker)
+        options_snapshot = cls.fetch_massive_options_snapshot(clean_ticker, spot_price=curr_px)
 
         if quarters_12q:
             latest_q = quarters_12q[0]
@@ -3078,50 +3325,120 @@ class SingleStockXRayEngine:
         contracts_sampled = int(snap.get("contracts_sampled") or 0)
         mean_iv_raw = snap.get("mean_implied_volatility")
         mean_iv_pct = round(float(mean_iv_raw) * 100.0, 2) if mean_iv_raw is not None else None
+        atm_iv_pct = snap.get("atm_iv_pct")
+        if mean_iv_pct is None and atm_iv_pct is not None:
+            mean_iv_pct = round(float(atm_iv_pct), 2)
         total_oi = int(snap.get("total_open_interest") or 0)
         has_live_chain = contracts_sampled > 0 and (mean_iv_pct is not None or total_oi > 0)
+
+        has_chain_walls = bool(
+            has_live_chain
+            and snap.get("has_chain_walls")
+            and snap.get("put_wall") is not None
+            and snap.get("call_wall") is not None
+        )
+        put_wall = float(snap["put_wall"]) if has_chain_walls else (float(snap["put_wall"]) if snap.get("put_wall") is not None and has_live_chain else None)
+        call_wall = float(snap["call_wall"]) if has_chain_walls else (float(snap["call_wall"]) if snap.get("call_wall") is not None and has_live_chain else None)
+        put_wall_oi = snap.get("put_wall_oi") if has_live_chain else None
+        call_wall_oi = snap.get("call_wall_oi") if has_live_chain else None
+        flip_price = float(snap["flip_price"]) if (has_live_chain and snap.get("flip_price") is not None) else None
+        net_gex_total_m = float(snap["net_gex_total_m"]) if (has_live_chain and snap.get("net_gex_total_m") is not None) else None
+        gex_regime = snap.get("gex_regime") if has_live_chain else None
+        skew_25d_pct = float(snap["skew_25d_pct"]) if (has_live_chain and snap.get("skew_25d_pct") is not None) else None
+        skew_25d_dte = snap.get("skew_25d_dte") if has_live_chain else None
+        skew_25d_expiry = snap.get("skew_25d_expiry") if has_live_chain else None
+        skew_25d_status = snap.get("skew_25d_status") or ("LIVE_CHAIN" if skew_25d_pct is not None else "NO_OPTIONS_CHAIN")
+        pc_oi_ratio = snap.get("put_call_oi_ratio") if has_live_chain else None
+        front_dte = snap.get("front_dte") if has_live_chain else None
+        has_0dte = bool(snap.get("has_0dte")) if has_live_chain else False
+        front_expiry = snap.get("front_expiry") if has_live_chain else None
+        front_volume = snap.get("front_volume") if has_live_chain else None
+        front_oi = snap.get("front_oi") if has_live_chain else None
+        source_label = snap.get("source") or "Public OHLCV"
+        is_yf_chain = "yfinance" in str(source_label).lower()
 
         if mean_iv_pct is not None and spot_price > 0:
             move_15d = spot_price * (mean_iv_pct / 100.0) * float(np.sqrt(15.0 / 252.0)) * 1.2816
             prob_low = round(max(0.01, spot_price - move_15d), 2)
             prob_high = round(spot_price + move_15d, 2)
             range_str = f"${prob_low:.2f} – ${prob_high:.2f}"
-            range_sub = f"~80% envelope from live Massive mean IV ({mean_iv_pct:.1f}%)"
+            range_src = "live chain ATM IV" if is_yf_chain else "live Massive mean IV"
+            range_sub = f"~80% envelope from {range_src} ({mean_iv_pct:.1f}%)"
         else:
             prob_low = None
             prob_high = None
             range_str = "Refer to VAMS 15D Range"
-            range_sub = "Calibrated from realized 21D ATR/EWMA volatility in Section 2"
+            range_sub = "Calibrated from realized 21D ATR/EWMA volatility in Section 4"
+
+        gex_card_val = "UNAVAILABLE (No Strike-Level Chain)"
+        gex_card_sub = "Single-stock strike-by-strike GEX/Flip requires full options OI chain (see /options-lab for SPY index GEX)."
+        if has_live_chain and net_gex_total_m is not None:
+            gex_dir = "POS GEX" if net_gex_total_m >= 0 else "NEG GEX"
+            gex_card_val = f"{gex_dir}: ${net_gex_total_m:+.2f}M / 1%" + (f" (Flip: ${flip_price:.2f})" if flip_price is not None else "")
+            gex_card_sub = f"{gex_regime or 'LIVE CHAIN'} • OI Sampled: {total_oi:,} ({contracts_sampled} contracts)"
+        elif has_live_chain:
+            gex_card_val = f"OI Sampled: {total_oi:,} ({contracts_sampled} contracts)"
+
+        if skew_25d_pct is not None:
+            skew_card_val = f"{skew_25d_pct:+.2f} vol pts (30D 25Δ)"
+            skew_card_sub = (
+                f"ATM IV: {atm_iv_pct or mean_iv_pct}% • Exp: {skew_25d_expiry or 'N/A'} ({skew_25d_dte}D)"
+                + (f" • P/C OI: {pc_oi_ratio:.2f}x" if pc_oi_ratio is not None else "")
+            )
+            skew_tone = "amber" if skew_25d_pct >= 8.0 else "cyan"
+        elif mean_iv_pct is not None:
+            skew_card_val = f"ATM IV: {mean_iv_pct:.1f}% (Thin Chain — Skew Withheld)"
+            skew_card_sub = "Insufficient liquid OTM strikes around 25Δ to publish a reliable Put/Call skew spread."
+            skew_tone = "amber"
+        else:
+            skew_card_val = "DATA_UNAVAILABLE"
+            skew_card_sub = "No listed single-stock options chain available for 25-delta IV skew."
+            skew_tone = "amber"
+
+        dte_card_val = "DATA_UNAVAILABLE"
+        dte_card_sub = f"Source: {source_label}"
+        if has_live_chain:
+            dte_tag = "0DTE Active" if has_0dte else (f"Front Exp: {front_dte}D ({front_expiry})" if front_dte is not None else "Live Chain")
+            dte_card_val = f"{contracts_sampled} Contracts • {dte_tag}"
+            dte_card_sub = f"Front Vol: {(front_volume or 0):,} • Total OI: {total_oi:,} ({source_label})"
+
+        walls_card_val = "Requires Strike OI Chain"
+        walls_card_sub = "Single-stock Put/Call Wall strike levels are withheld unless computed from live strike open interest."
+        if has_chain_walls:
+            walls_card_val = f"Put Wall: ${put_wall:.2f} | Call Wall: ${call_wall:.2f}"
+            walls_card_sub = f"Peak OI — Put: {(put_wall_oi or 0):,} | Call: {(call_wall_oi or 0):,} contracts"
+        elif has_live_chain:
+            walls_card_val = f"Aggregate OI: {total_oi:,} (Insufficient Wall OI)"
 
         cards = [
             {
                 "id": "dealer_gex",
                 "title": "Net Dealer Gamma Exposure (GEX) & Flip Price",
-                "value": "UNAVAILABLE (No Strike-Level Chain)" if not has_live_chain else f"OI Sampled: {total_oi:,} ({contracts_sampled} contracts)",
-                "subvalue": "Single-stock strike-by-strike GEX/Flip requires full options OI chain (see /options-lab for SPY index GEX).",
-                "tone": "amber",
+                "value": gex_card_val,
+                "subvalue": gex_card_sub,
+                "tone": "emerald" if (net_gex_total_m is not None and net_gex_total_m >= 0) else "amber",
                 "plain_english": "Dealer gamma exposure measures how market makers hedge share inventory across strike prices.",
-                "impact_of_changes": "Single-stock chain GEX is never synthetic-mocked here; index GEX lives in /options-lab.",
-                "meaningful_amplitude": "Use VAMS Probable Range & /options-lab SPY Clock A regime as the observable volatility anchor.",
+                "impact_of_changes": "Positive GEX dampens realized volatility via dealer mean-reversion; negative GEX amplifies breakouts.",
+                "meaningful_amplitude": "Use Flip Price, VAMS Probable Range & /options-lab SPY Clock A regime together.",
             },
             {
                 "id": "skew_25d",
                 "title": "25-Delta Put/Call Volatility Skew",
-                "value": f"Mean IV: {mean_iv_pct:.1f}%" if mean_iv_pct is not None else "DATA_UNAVAILABLE",
-                "subvalue": "Single-stock 25D Put/Call skew requires strike-delta surface; showing Massive aggregate IV when live." if mean_iv_pct is not None else "Requires MASSIVE_API_KEY live options chain for 25-delta IV skew.",
-                "tone": "amber" if mean_iv_pct is None else "cyan",
-                "plain_english": "Compares the price of downside crash insurance (puts) against upside speculation (calls).",
-                "impact_of_changes": "Rising skew indicates institutions are bidding up downside protection vs upside calls.",
+                "value": skew_card_val,
+                "subvalue": skew_card_sub,
+                "tone": skew_tone,
+                "plain_english": "Compares the implied volatility of 25-delta downside puts against 25-delta upside calls.",
+                "impact_of_changes": "Rising positive skew indicates institutions are bidding up downside crash protection vs upside calls.",
                 "meaningful_amplitude": "A shift of > 1.5 to 2.0 vol points over 5 days indicates institutional repositioning.",
             },
             {
                 "id": "volume_0dte",
                 "title": "0DTE & Contract Activity Snapshot",
-                "value": f"{contracts_sampled} Contracts Sampled" if has_live_chain else "DATA_UNAVAILABLE",
-                "subvalue": f"Source: {snap.get('source', 'Public OHLCV')}",
+                "value": dte_card_val,
+                "subvalue": dte_card_sub,
                 "tone": "cyan",
-                "plain_english": "Tracks live sampled options contracts and open interest where a live chain feed is connected.",
-                "impact_of_changes": "Most single equities lack daily 0DTE expirations; weekly/monthly chains dominate.",
+                "plain_english": "Tracks live sampled options contracts, nearest expiration DTE, and open interest.",
+                "impact_of_changes": "High short-dated concentration pulls spot toward high-OI strikes into Friday OPEX.",
                 "meaningful_amplitude": "Check /options-lab Module 1 for observable SPY/index OPEX microstructure.",
             },
             {
@@ -3137,12 +3454,12 @@ class SingleStockXRayEngine:
             {
                 "id": "call_put_walls",
                 "title": "Call Wall & Put Wall Open Interest",
-                "value": "Requires Strike OI Chain" if not has_live_chain else f"Aggregate OI: {total_oi:,}",
-                "subvalue": "Single-stock Put/Call Wall strike levels are withheld unless computed from live strike open interest.",
-                "tone": "amber",
+                "value": walls_card_val,
+                "subvalue": walls_card_sub,
+                "tone": "emerald" if has_chain_walls else "amber",
                 "plain_english": "Major strike levels where market makers hold peak open interest (resistance at Call Wall, support at Put Wall).",
-                "impact_of_changes": "Without strike-level OI, use VWAP, VAMS Tail Risk Stop, and /options-lab SPY walls.",
-                "meaningful_amplitude": "Never assume arbitrary % offsets around spot as dealer walls.",
+                "impact_of_changes": "Breaks above Call Wall or below Put Wall force delta-hedging acceleration into the trend.",
+                "meaningful_amplitude": "Only derived from live strike open interest — never assumed from arbitrary % offsets.",
             },
             {
                 "id": "multi_horizon_playbook",
@@ -3156,12 +3473,34 @@ class SingleStockXRayEngine:
             },
         ]
 
+        surface_status = (
+            ("LIVE_YFINANCE_CHAIN" if is_yf_chain else "LIVE_MASSIVE_SNAPSHOT")
+            if has_live_chain
+            else "OBSERVABLE_VOL_ONLY"
+        )
+
         return {
-            "status": "LIVE_MASSIVE_SNAPSHOT" if has_live_chain else "OBSERVABLE_VOL_ONLY",
-            "has_chain_walls": False,
-            "put_wall": None,
-            "call_wall": None,
-            "flip_price": None,
+            "status": surface_status,
+            "source": source_label,
+            "has_chain_walls": has_chain_walls,
+            "put_wall": put_wall,
+            "put_wall_oi": put_wall_oi,
+            "call_wall": call_wall,
+            "call_wall_oi": call_wall_oi,
+            "flip_price": flip_price,
+            "net_gex_total_m": net_gex_total_m,
+            "gex_regime": gex_regime,
+            "skew_25d_pct": skew_25d_pct,
+            "skew_25d_dte": skew_25d_dte,
+            "skew_25d_expiry": skew_25d_expiry,
+            "skew_25d_status": skew_25d_status,
+            "atm_iv_pct": round(float(atm_iv_pct), 2) if atm_iv_pct is not None else mean_iv_pct,
+            "put_call_oi_ratio": pc_oi_ratio,
+            "front_dte": front_dte,
+            "has_0dte": has_0dte,
+            "front_expiry": front_expiry,
+            "front_volume": front_volume,
+            "front_oi": front_oi,
             "mean_implied_volatility_pct": mean_iv_pct,
             "contracts_sampled": contracts_sampled,
             "total_open_interest": total_oi,
@@ -3169,11 +3508,11 @@ class SingleStockXRayEngine:
             "prob_high_iv": prob_high,
             "cards_6": cards,
             "metrics_6": [
-                {"id": "dealer_gex", "label": "Dealer Gamma Exposure (Single-Stock)", "value": cards[0]["value"], "subvalue": cards[0]["subvalue"], "tone": "amber"},
-                {"id": "skew_25d", "label": "Implied Vol / 25D Skew", "value": cards[1]["value"], "subvalue": cards[1]["subvalue"], "tone": "amber"},
+                {"id": "dealer_gex", "label": "Dealer Gamma Exposure (Single-Stock)", "value": cards[0]["value"], "subvalue": cards[0]["subvalue"], "tone": cards[0]["tone"]},
+                {"id": "skew_25d", "label": "Implied Vol / 25D Skew", "value": cards[1]["value"], "subvalue": cards[1]["subvalue"], "tone": cards[1]["tone"]},
                 {"id": "volume_0dte", "label": "Options Snapshot Coverage", "value": cards[2]["value"], "subvalue": cards[2]["subvalue"], "tone": "cyan"},
                 {"id": "probable_range", "label": "15-Day Probable Range Channel", "value": range_str, "subvalue": range_sub, "tone": "cyan"},
-                {"id": "put_wall", "label": "Single-Stock Strike OI Walls", "value": cards[4]["value"], "subvalue": cards[4]["subvalue"], "tone": "amber"},
+                {"id": "put_wall", "label": "Single-Stock Strike OI Walls", "value": cards[4]["value"], "subvalue": cards[4]["subvalue"], "tone": cards[4]["tone"]},
                 {"id": "beta_anchor", "label": "126D SPY Systematic Beta", "value": f"{beta:.2f}x", "subvalue": f"Calibrated to {active_market_regime} ({active_economic_quad})", "tone": "emerald"},
             ],
         }

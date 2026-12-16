@@ -432,8 +432,8 @@ export default function SingleStockAnalysisPage() {
       <div className="max-w-7xl mx-auto px-4 md:px-6 py-6 space-y-6">
         <GlobalMacroRibbon />
 
-        {/* STICKY TOP COCKPIT WITH SEARCH INPUT */}
-        <section className="sticky top-16 z-30 rounded-xl border border-slate-800 bg-[#111827]/95 backdrop-blur-md p-4 shadow-xl space-y-3">
+        {/* TOP COCKPIT WITH SEARCH INPUT */}
+        <section className="rounded-xl border border-slate-800 bg-[#111827] p-4 shadow-xl space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -729,7 +729,7 @@ export default function SingleStockAnalysisPage() {
         {/* SECTIONS 1 TO 6: RENDERED ONLY WHEN DATA IS LOADED */}
         {data && (
           <>
-            {/* MODULE 4: SINGLE-STOCK CONVICTION & SUPPLY-CHAIN SCORECARD (6 LIVE PILLARS) */}
+            {/* MODULE 1: SINGLE-STOCK CONVICTION & SUPPLY-CHAIN SCORECARD (6 LIVE PILLARS) */}
             {(data.insider_clusters || data.filing_bottleneck_diff || data.ibkr_short_borrow || data.eps_revisions_breadth || data.sector_capital_cycle || data.ibkr_payoff_suggestion) && (() => {
               const ins = data.insider_clusters || {};
               const diff10q = data.filing_bottleneck_diff || {};
@@ -743,10 +743,10 @@ export default function SingleStockAnalysisPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                     <div>
                       <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-bold">
-                        Module 4 &bull; Single-Stock Conviction &amp; Supply-Chain Desk (6 Live Pillars)
+                        Module 1 &bull; Single-Stock Conviction &amp; Supply-Chain Desk (6 Live Pillars)
                       </span>
                       <h2 className="text-base font-bold text-white mt-0.5">
-                        {data.company_name || activeTicker} (${activeTicker}) Institutional Conviction Scorecard
+                        1. Single-Stock Conviction &amp; Supply-Chain Desk ({data.company_name || activeTicker})
                       </h2>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
@@ -852,14 +852,34 @@ export default function SingleStockAnalysisPage() {
                       {borrow.status === "ok" ? (
                         <>
                           <div className="text-sm font-black text-cyan-300">
-                            Fee: {borrow.fee_rate_pct != null ? `${borrow.fee_rate_pct}%` : "N/A"} / yr
+                            Fee: {borrow.fee_rate_pct != null ? `${Number(borrow.fee_rate_pct).toFixed(2)}%` : "N/A"} / yr
+                            {borrow.rebate_rate_pct != null && (
+                              <span className="ml-2 text-[11px] font-normal text-emerald-300">
+                                (Rebate: {Number(borrow.rebate_rate_pct).toFixed(2)}%)
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-400">
                             Available: {borrow.available_shares != null ? `${Number(borrow.available_shares).toLocaleString()} shares` : "N/A"}
+                            {borrow.as_of_utc && (
+                              <span className="text-slate-500">
+                                {" "}• As of {String(borrow.as_of_utc).slice(0, 10)}{borrow.stale ? " (cached)" : ""}
+                              </span>
+                            )}
                           </div>
                         </>
                       ) : (
-                        <div className="text-xs text-slate-400">{borrow.error || "DATA_UNAVAILABLE"}</div>
+                        <div className="text-xs text-slate-400 space-y-0.5">
+                          <div>{borrow.error || "Not listed in IBKR usa.txt"}</div>
+                          {(data?.short_float_pct ?? headerStrip?.short_float_pct) != null && (
+                            <div className="text-[11px] text-slate-500">
+                              Short Float: {data?.short_float_pct ?? headerStrip?.short_float_pct}%
+                              {(data?.days_to_cover ?? headerStrip?.days_to_cover) != null
+                                ? ` • DTC: ${data?.days_to_cover ?? headerStrip?.days_to_cover}d`
+                                : ""}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -955,17 +975,17 @@ export default function SingleStockAnalysisPage() {
               );
             })()}
 
-            {/* HOT NEWS INTELLIGENCE (2-WEEK WORKING DAYS) */}
+            {/* MODULE 2: HOT NEWS INTELLIGENCE (2-WEEK WORKING DAYS) */}
             {hotNews && (hotNews?.columns || (hotNews?.days && hotNews.days.length > 0)) && (
               <section className="bg-slate-900/60 border border-slate-800 rounded-lg p-4 space-y-4">
                 {/* SECTION HEADER */}
                 <div className="flex flex-wrap items-center justify-between pb-3 border-b border-slate-800/80 gap-3">
                   <div>
                     <span className="text-xs font-mono font-bold uppercase tracking-wider text-amber-400 block mb-1">
-                      Hot News Intelligence
+                      2. Hot News Intelligence
                     </span>
                     <h2 className="text-base font-bold font-mono text-slate-100 flex items-center gap-2">
-                      Hot News Intelligence: {data?.company_name || activeTicker} ({activeTicker})
+                      2. Hot News Intelligence: {data?.company_name || activeTicker} ({activeTicker})
                     </h2>
                   </div>
 
@@ -1173,11 +1193,11 @@ export default function SingleStockAnalysisPage() {
             )}
 
 
-            {/* SECTION 1: THE EXECUTIVE COCKPIT & TRAFFIC-LIGHT SCORECARD */}
+            {/* MODULE 3: THE EXECUTIVE COCKPIT & TRAFFIC-LIGHT SCORECARD */}
             <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-4">
               <div className="border-b border-slate-800 pb-3 flex flex-wrap justify-between items-center gap-2">
                 <h2 className="text-base font-bold text-white">
-                  1. Executive Cockpit & &quot;Traffic Light&quot; Quality Scorecard
+                  3. Executive Cockpit & &quot;Traffic Light&quot; Quality Scorecard
                 </h2>
                 <span className="text-xs font-mono text-slate-400">
                   Evaluated in Macro Regime: <strong className="text-cyan-300">{data?.macro_regime || line3?.macro_regime_label || macroRegime}</strong>
@@ -1404,12 +1424,12 @@ export default function SingleStockAnalysisPage() {
               </div>
             </section>
 
-            {/* SECTION 2: 12-QUARTER FORENSIC FINANCIAL WALK & DUAL-CHART VISUALIZER Data Scope: https://api.massive.com/stocks/financials/v1/income-statements (revenue, operating_income, cost_of_revenue, diluted_earnings_per_share) with automatic SEC EDGAR XBRL fallback */}
+            {/* MODULE 4: 12-QUARTER FORENSIC FINANCIAL WALK & DUAL-CHART VISUALIZER Data Scope: https://api.massive.com/stocks/financials/v1/income-statements (revenue, operating_income, cost_of_revenue, diluted_earnings_per_share) with automatic SEC EDGAR XBRL fallback */}
             <section className="bg-slate-900/60 border border-slate-800 rounded-lg p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between pb-4 border-b border-slate-800/80 mb-2 gap-2">
                 <div>
                   <h2 className="text-base font-bold font-mono text-slate-100">
-                    2. 12-Quarter Forensic Financial Walk & Solvency Visualizer
+                    4. 12-Quarter Forensic Financial Walk & Solvency Visualizer
                   </h2>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1722,11 +1742,11 @@ export default function SingleStockAnalysisPage() {
               )}
             </section>
 
-            {/* SECTION 3: HEDGEYE 3 PODS, UNIT ECONOMICS, MOAT & PEER VALUATION BENCHMARKING */}
+            {/* MODULE 5: HEDGEYE 3 PODS, UNIT ECONOMICS, MOAT & PEER VALUATION BENCHMARKING */}
             <section className="bg-slate-900/60 border border-slate-800 rounded-lg p-5 space-y-5">
               <div>
                 <h2 className="text-base font-bold font-mono text-slate-100 mb-1">
-                  3. Hedgeye 3 Pods, Unit Economics & Peer Valuation Scorecard
+                  5. Hedgeye 3 Pods, Unit Economics & Peer Valuation Scorecard
                 </h2>
               </div>
 
@@ -2075,11 +2095,11 @@ export default function SingleStockAnalysisPage() {
               </div>
             </section>
 
-            {/* SECTION 4: MACRO SCENARIOS & SIDE-BY-SIDE 6-12M BULL CATALYSTS VS BEAR VULNERABILITIES */}
+            {/* MODULE 6: MACRO SCENARIOS & SIDE-BY-SIDE 6-12M BULL CATALYSTS VS BEAR VULNERABILITIES */}
             <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-5">
               <div className="border-b border-slate-800 pb-3">
                 <h2 className="text-base font-bold text-white">
-                  4. Macro Regime Transmission Channels & 6–12M Bull Catalysts vs. Bear Vulnerabilities
+                  6. Macro Regime Transmission Channels & 6–12M Bull Catalysts vs. Bear Vulnerabilities
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
                   Top-Down Macro Scenario Sensitivity + Bottom-Up 6–12 Month Catalyst & Vulnerability Matrix
@@ -2173,22 +2193,22 @@ export default function SingleStockAnalysisPage() {
               </div>
             </section>
 
-            {/* SECTION 5: 6-METRIC OPTIONS VOLATILITY SURFACE & COMPREHENSIVE GREEKS PLAYBOOK */}
+            {/* MODULE 7: 6-METRIC OPTIONS VOLATILITY SURFACE & COMPREHENSIVE GREEKS PLAYBOOK */}
             <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-6">
               <div className="border-b border-slate-800 pb-3 flex flex-wrap justify-between items-center gap-2">
                 <div>
                   <h2 className="text-base font-bold text-white flex items-center gap-2">
-                    <span>5. Options Volatility Surface, Greeks Matrix & Tactical Playbook</span>
+                    <span>7. Options Volatility Surface, Greeks Matrix & Tactical Playbook</span>
                     <span className={`text-xs font-mono px-2 py-0.5 rounded border ${circuitBreakerRed ? "bg-rose-950 border-rose-500/60 text-rose-300 font-bold" : "bg-cyan-950 border-cyan-500/40 text-cyan-300"}`}>
                       {circuitBreakerRed
                         ? "CLOCK A CIRCUIT BREAKER RED — SHORT VOL BANNED"
                         : optionsSurface?.mean_implied_volatility_pct != null
-                          ? `OBSERVABLE MEAN IV: ${optionsSurface.mean_implied_volatility_pct}%`
+                          ? `OBSERVABLE ATM/MEAN IV: ${optionsSurface.mean_implied_volatility_pct}%`
                           : "OBSERVABLE VOLATILITY & PROBABLE RANGE"}
                     </span>
                   </h2>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Black-Scholes Greeks Sensitivity • Dealer Net GEX Positioning • Gamma Flip Corridor • Institutional Defined-Risk Execution
+                    Black-Scholes Greeks Sensitivity • Dealer Net GEX Positioning • Gamma Flip Corridor • {optionsSurface?.source || "Observable Options Chain"}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
@@ -2208,58 +2228,75 @@ export default function SingleStockAnalysisPage() {
                   <span className="uppercase font-bold text-cyan-400">
                     Options Volatility Surface & Microstructure Pillars (6 Core Models)
                   </span>
-                  <span>Calibrated to Market Cap & Beta</span>
+                  <span>{optionsSurface?.contracts_sampled > 0 ? `Source: ${optionsSurface?.source || "Live Chain"}` : "Calibrated to Market Cap & Beta"}</span>
                 </div>
 
                 {(() => {
-                  const spot = Number(data?.live_price ?? line1?.live_price ?? quant?.price ?? 0);
                   const hasChainWalls = Boolean(optionsSurface?.has_chain_walls && optionsSurface?.put_wall != null && optionsSurface?.call_wall != null);
-                  const pWall = hasChainWalls ? Number(optionsSurface.put_wall) : null;
-                  const cWall = hasChainWalls ? Number(optionsSurface.call_wall) : null;
+                  const pWall = optionsSurface?.put_wall != null ? Number(optionsSurface.put_wall) : null;
+                  const cWall = optionsSurface?.call_wall != null ? Number(optionsSurface.call_wall) : null;
+                  const flipPx = optionsSurface?.flip_price != null ? Number(optionsSurface.flip_price) : null;
+                  const netGexM = optionsSurface?.net_gex_total_m != null ? Number(optionsSurface.net_gex_total_m) : null;
+                  const skew25d = optionsSurface?.skew_25d_pct != null ? Number(optionsSurface.skew_25d_pct) : null;
+                  const atmIv = optionsSurface?.atm_iv_pct ?? optionsSurface?.mean_implied_volatility_pct ?? null;
                   const probLow = vams?.prob_low ?? optionsSurface?.prob_low_iv ?? null;
                   const probHigh = vams?.prob_high ?? optionsSurface?.prob_high_iv ?? null;
                   const meanIv = optionsSurface?.mean_implied_volatility_pct ?? null;
                   const contractsSampled = Number(optionsSurface?.contracts_sampled ?? 0);
+                  const totalOi = Number(optionsSurface?.total_open_interest ?? 0);
+                  const pcOiRatio = optionsSurface?.put_call_oi_ratio != null ? Number(optionsSurface.put_call_oi_ratio) : null;
 
                   const cards = [
                     {
                       id: "card_1_gex",
                       title: "1. Net Dealer Gamma Exposure (GEX) & Flip Price",
                       metricTerm: "DEALER GEX",
-                      value: hasChainWalls
-                        ? `${optionsSurface?.gex_regime || "LIVE CHAIN"} (Flip: $${Number(optionsSurface.flip_price).toFixed(2)})`
-                        : "UNAVAILABLE (No Strike-Level Chain)",
-                      subvalue: hasChainWalls
-                        ? `Corridor: $${pWall!.toFixed(2)} – $${cWall!.toFixed(2)}`
-                        : "Single-stock strike-by-strike GEX requires live chain OI; index GEX is tracked in /options-lab.",
-                      tone: hasChainWalls ? "emerald" : "amber",
+                      value: netGexM != null
+                        ? `${netGexM >= 0 ? "POS GEX" : "NEG GEX"}: ${netGexM >= 0 ? "+" : ""}$${netGexM.toFixed(2)}M / 1%${flipPx != null ? ` (Flip: $${flipPx.toFixed(2)})` : ""}`
+                        : hasChainWalls
+                          ? `${optionsSurface?.gex_regime || "LIVE CHAIN"}${flipPx != null ? ` (Flip: $${flipPx.toFixed(2)})` : ""}`
+                          : "UNAVAILABLE (No Strike-Level Chain)",
+                      subvalue: netGexM != null
+                        ? `${optionsSurface?.gex_regime || "LIVE CHAIN"}${pWall != null && cWall != null ? ` • Corridor: $${pWall.toFixed(2)} – $${cWall.toFixed(2)}` : ""}`
+                        : hasChainWalls
+                          ? `Corridor: $${pWall!.toFixed(2)} – $${cWall!.toFixed(2)}`
+                          : "Single-stock strike-by-strike GEX requires live chain OI; index GEX is tracked in /options-lab.",
+                      tone: netGexM != null ? (netGexM >= 0 ? "emerald" : "amber") : (hasChainWalls ? "emerald" : "amber"),
                       plainEnglish: "Shows whether options dealers hold long or short strike gamma around current spot.",
-                      impactOfChanges: "Single-stock GEX is withheld unless backed by an observable strike chain — never extrapolated from arbitrary % offsets.",
-                      amplitude: "Monitor /options-lab Module 1 (SPY index GEX & Clock A Circuit Breaker) for systemic market pinning.",
+                      impactOfChanges: "Positive GEX dampens realized swings via mean-reversion; negative GEX accelerates trend breakouts.",
+                      amplitude: "Monitor Gamma Flip Price alongside /options-lab Module 1 (SPY index GEX & Clock A Circuit Breaker).",
                     },
                     {
                       id: "card_2_skew",
                       title: "2. 25-Delta Put/Call Volatility Skew",
                       metricTerm: "25D SKEW",
-                      value: meanIv != null ? `Massive Mean IV: ${meanIv}%` : "DATA_UNAVAILABLE",
-                      subvalue: meanIv != null
-                        ? "Strike-delta skew withheld unless full delta surface is queried; displaying aggregate Massive IV."
-                        : "Live 25D Put/Call skew requires an observable single-stock options delta feed.",
-                      tone: meanIv != null ? "cyan" : "amber",
-                      plainEnglish: "Compares downside crash insurance (puts) against upside calls across 30–60 DTE.",
-                      impactOfChanges: "Rising put skew indicates institutional tail-risk hedging demand.",
+                      value: skew25d != null
+                        ? `${skew25d >= 0 ? "+" : ""}${skew25d.toFixed(2)} vol pts (25Δ)`
+                        : atmIv != null
+                          ? `ATM IV: ${Number(atmIv).toFixed(1)}% (Thin Chain — Skew Withheld)`
+                          : "DATA_UNAVAILABLE",
+                      subvalue: skew25d != null
+                        ? `30D ATM IV: ${atmIv != null ? `${Number(atmIv).toFixed(1)}%` : "N/A"} • Exp: ${optionsSurface?.skew_25d_expiry || "N/A"} (${optionsSurface?.skew_25d_dte ?? "—"}D)${pcOiRatio != null ? ` • P/C OI: ${pcOiRatio.toFixed(2)}x` : ""}`
+                        : atmIv != null
+                          ? "Insufficient liquid OTM strikes around 25Δ on this chain to publish a reliable Put/Call skew spread."
+                          : "No listed single-stock options chain available for 25D Put/Call skew.",
+                      tone: skew25d != null ? (skew25d >= 8 ? "amber" : "cyan") : (meanIv != null ? "amber" : "amber"),
+                      plainEnglish: "Compares downside crash insurance (25Δ puts) against upside calls across ~30 DTE.",
+                      impactOfChanges: "Rising positive skew indicates institutional downside hedging demand vs upside call speculation.",
                       amplitude: "Check /options-lab Observable Vol Surface (SPY COR1M & 25D Skew) for systemic stress.",
                     },
                     {
                       id: "card_3_0dte",
                       title: "3. 0DTE & Contract Activity Snapshot",
                       metricTerm: "0DTE HEAT",
-                      value: contractsSampled > 0 ? `${contractsSampled} Contracts Sampled` : "DATA_UNAVAILABLE",
+                      value: contractsSampled > 0
+                        ? `${contractsSampled} Contracts • ${optionsSurface?.has_0dte ? "0DTE Active" : (optionsSurface?.front_dte != null ? `Front: ${optionsSurface.front_dte}D` : "Live Chain")}`
+                        : "DATA_UNAVAILABLE",
                       subvalue: contractsSampled > 0
-                        ? `Total Sampled OI: ${Number(optionsSurface?.total_open_interest ?? 0).toLocaleString()}`
-                        : "Most single equities do not carry daily 0DTE chains; requires live chain telemetry.",
+                        ? `Front Exp: ${optionsSurface?.front_expiry || "N/A"} • Vol: ${Number(optionsSurface?.front_volume ?? 0).toLocaleString()} • Total OI: ${totalOi.toLocaleString()}`
+                        : "No listed options contracts found for this ticker on Yahoo/Massive chains.",
                       tone: "cyan",
-                      plainEnglish: "Measures live options contract sampling and aggregate open interest.",
+                      plainEnglish: "Measures live options contract sampling, nearest expiry DTE, volume, and aggregate open interest.",
                       impactOfChanges: "High short-dated concentration pulls spot toward high-OI strikes into Friday OPEX.",
                       amplitude: "For index OPEX pinning & unpin risk, inspect /options-lab Module 1.",
                     },
@@ -2282,13 +2319,17 @@ export default function SingleStockAnalysisPage() {
                       metricTerm: "PUT WALL",
                       value: hasChainWalls
                         ? `Put Wall: $${pWall!.toFixed(2)} | Call Wall: $${cWall!.toFixed(2)}`
-                        : "Requires Strike OI Chain",
+                        : pWall != null
+                          ? `Put Wall: $${pWall.toFixed(2)} (No Call Wall OI)`
+                          : cWall != null
+                            ? `Call Wall: $${cWall.toFixed(2)} (No Put Wall OI)`
+                            : (totalOi > 0 ? `Aggregate OI: ${totalOi.toLocaleString()} (Thin Strikes)` : "Requires Strike OI Chain"),
                       subvalue: hasChainWalls
-                        ? "Observed peak strike open interest barriers"
-                        : "Use VAMS Tail Stop & VWAP support/resistance rather than fabricated strike walls.",
+                        ? `Peak OI — Put: ${Number(optionsSurface?.put_wall_oi ?? 0).toLocaleString()} | Call: ${Number(optionsSurface?.call_wall_oi ?? 0).toLocaleString()} contracts`
+                        : "Peak open interest strikes require >=10 contracts per side within ±30% of spot.",
                       tone: hasChainWalls ? "emerald" : "amber",
                       plainEnglish: "Peak put and call open-interest strikes that act as structural support and resistance when observable.",
-                      impactOfChanges: "Without live single-stock strike OI, anchor stops to VAMS probable range low.",
+                      impactOfChanges: "Without deep strike OI, anchor stops to VAMS probable range low.",
                       amplitude: "Re-evaluate immediately if active macro regime shifts into Quad 3/Quad 4.",
                     },
                     {
@@ -2425,14 +2466,18 @@ export default function SingleStockAnalysisPage() {
                       </tr>
                       <tr>
                         <td className="py-2.5 px-3 font-bold text-amber-400 flex items-center gap-1">
-                          <MetricTip term="GAMMA" placement="bottom" align="left">Gamma (Γ) & Index GEX Anchor</MetricTip>
+                          <MetricTip term="GAMMA" placement="bottom" align="left">Gamma (Γ) &amp; Single-Stock GEX</MetricTip>
                           <FinancialTooltip term="GAMMA" placement="bottom" align="left" />
                         </td>
                         <td className="py-2.5 px-3 text-amber-300">
-                          {optionsSurface?.has_chain_walls ? optionsSurface?.gex_regime : "Single-Stock GEX Unavailable"}
+                          {optionsSurface?.net_gex_total_m != null
+                            ? `${Number(optionsSurface.net_gex_total_m) >= 0 ? "+" : ""}$${Number(optionsSurface.net_gex_total_m).toFixed(2)}M / 1% (${optionsSurface?.gex_regime?.split(" ")[0] || "LIVE"})`
+                            : (optionsSurface?.has_chain_walls ? optionsSurface?.gex_regime : "Single-Stock GEX Unavailable")}
                         </td>
                         <td className="py-2.5 px-3 text-cyan-300">
-                          Cross-check SPY index GEX in /options-lab before selling wing spreads
+                          {optionsSurface?.flip_price != null
+                            ? `Gamma Flip at $${Number(optionsSurface.flip_price).toFixed(2)}; confirm SPY GEX in /options-lab`
+                            : "Cross-check SPY index GEX in /options-lab before selling wing spreads"}
                         </td>
                         <td className="py-2.5 px-3 text-slate-300 font-sans text-xs">
                           Beta {data?.beta_126d != null ? `${Number(data.beta_126d).toFixed(2)}x` : "—"} amplifies index short-gamma selloffs.
@@ -2440,11 +2485,13 @@ export default function SingleStockAnalysisPage() {
                       </tr>
                       <tr>
                         <td className="py-2.5 px-3 font-bold text-purple-400 flex items-center gap-1">
-                          <MetricTip term="VEGA" placement="bottom" align="left">Vega (ν) & Mean IV</MetricTip>
+                          <MetricTip term="VEGA" placement="bottom" align="left">Vega (ν) &amp; ATM/Mean IV</MetricTip>
                           <FinancialTooltip term="VEGA" placement="bottom" align="left" />
                         </td>
                         <td className="py-2.5 px-3 text-amber-300">
-                          {optionsSurface?.mean_implied_volatility_pct != null ? `${optionsSurface.mean_implied_volatility_pct}% Mean IV` : "Live IV Unavailable"}
+                          {(optionsSurface?.atm_iv_pct ?? optionsSurface?.mean_implied_volatility_pct) != null
+                            ? `${optionsSurface?.atm_iv_pct ?? optionsSurface?.mean_implied_volatility_pct}% Live IV`
+                            : "Live IV Unavailable"}
                         </td>
                         <td className="py-2.5 px-3 text-amber-300">
                           {circuitBreakerRed ? "SHORT VOL BANNED (CB RED) — buy defined debit structures" : "Compare IV vs realized vol before structuring credit vs debit"}
@@ -2455,7 +2502,7 @@ export default function SingleStockAnalysisPage() {
                       </tr>
                       <tr>
                         <td className="py-2.5 px-3 font-bold text-emerald-400 flex items-center gap-1">
-                          <MetricTip term="THETA" placement="top" align="left">Theta (Θ) & Tenor Window</MetricTip>
+                          <MetricTip term="THETA" placement="top" align="left">Theta (Θ) &amp; Tenor Window</MetricTip>
                           <FinancialTooltip term="THETA" placement="top" align="left" />
                         </td>
                         <td className="py-2.5 px-3 text-white">30–45 DTE Target Tenor</td>
@@ -2471,14 +2518,26 @@ export default function SingleStockAnalysisPage() {
                           <MetricTip term="25D SKEW" placement="top" align="left">25Δ Put/Call Skew</MetricTip>
                           <FinancialTooltip term="SKEW_25D" placement="top" align="left" />
                         </td>
-                        <td className="py-2.5 px-3 text-slate-300">
-                          {optionsSurface?.contracts_sampled > 0 ? `${optionsSurface.contracts_sampled} Contracts Sampled` : "DATA_UNAVAILABLE"}
+                        <td className="py-2.5 px-3 text-slate-200 font-bold">
+                          {optionsSurface?.skew_25d_pct != null
+                            ? `${Number(optionsSurface.skew_25d_pct) >= 0 ? "+" : ""}${Number(optionsSurface.skew_25d_pct).toFixed(2)} vol pts (${optionsSurface?.skew_25d_dte ?? 30}D)`
+                            : (optionsSurface?.contracts_sampled > 0
+                                ? `Thin Chain (${optionsSurface.contracts_sampled} contracts)`
+                                : "DATA_UNAVAILABLE")}
                         </td>
-                        <td className="py-2.5 px-3 text-slate-300">
-                          Requires full strike delta chain for exact 25D skew spread
+                        <td className="py-2.5 px-3 text-cyan-300">
+                          {optionsSurface?.skew_25d_pct != null
+                            ? (Number(optionsSurface.skew_25d_pct) >= 5
+                                ? "Put Skew Bid (Downside Hedging) — favor put spreads / collars"
+                                : Number(optionsSurface.skew_25d_pct) <= -2
+                                  ? "Call Skew Bid (Upside Chasing) — monetize call verticals"
+                                  : "Balanced 25Δ Skew — neutral wing pricing")
+                            : "Requires liquid 25Δ strike chain for put/call IV spread"}
                         </td>
                         <td className="py-2.5 px-3 text-slate-300 font-sans text-xs">
-                          Inspect /options-lab Observable Vol Surface for index-level 25D Put Skew.
+                          {optionsSurface?.skew_25d_expiry
+                            ? `30D Ref Exp: ${optionsSurface.skew_25d_expiry}${optionsSurface?.put_call_oi_ratio != null ? ` • P/C OI: ${Number(optionsSurface.put_call_oi_ratio).toFixed(2)}x` : ""}`
+                            : "Inspect /options-lab Observable Vol Surface for index-level 25D Put Skew."}
                         </td>
                       </tr>
                     </tbody>
@@ -2725,7 +2784,7 @@ export default function SingleStockAnalysisPage() {
               </div>
             </section>
 
-            {/* SECTION 6: INSTITUTIONAL MULTI-HORIZON DOSSIER & SEC FORENSIC DEEP-DIVE */}
+            {/* MODULE 8: INSTITUTIONAL MULTI-HORIZON DOSSIER & SEC FORENSIC DEEP-DIVE */}
             <section className="bg-slate-900/60 border border-slate-800 rounded-lg p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between pb-4 border-b border-slate-800/80 mb-2 gap-3">
                 <div>
@@ -2741,7 +2800,7 @@ export default function SingleStockAnalysisPage() {
                     </span>
                   </div>
                   <h2 className="text-base font-bold font-mono text-slate-100">
-                    6. Multi-Horizon Forensic Dossier & SEC S-K Item 401(f) Research Engine: {data?.company_name || activeTicker} ({activeTicker})
+                    8. Multi-Horizon Forensic Dossier & SEC S-K Item 401(f) Research Engine: {data?.company_name || activeTicker} ({activeTicker})
                   </h2>
                 </div>
 
@@ -3132,7 +3191,7 @@ export default function SingleStockAnalysisPage() {
               )}
 
               <SectionVerdictAdvisor
-                sectionTitle="Section 6 • Institutional Multi-Horizon Advisor"
+                sectionTitle="Section 8 • Institutional Multi-Horizon Advisor"
                 whatItMeans="Synthesizes audited SEC EDGAR fundamentals, forward EPS revisions, and Clock A macro regime into an execution stance."
                 ifItChanges="A Sloan accrual deterioration (>+5%), YoY gross margin compression >150bps, or Quad 3->Quad 4 downshift invalidates compounder sizing."
                 verdict={

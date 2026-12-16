@@ -349,6 +349,81 @@ class TestStockXRayWalkAndEndpoints(unittest.TestCase):
         self.assertEqual(net_cash_m_val, -463.4)
         self.assertEqual(solvency_status, "NET DEBT / LEVERAGED")
 
+    def test_single_stock_options_surface_propagates_live_chain_metrics(self):
+        res = SingleStockXRayEngine._generate_options_surface(
+            clean_ticker="NVDA",
+            spot_price=120.0,
+            beta=2.1,
+            mcap_bn=3000.0,
+            active_market_regime="DEFLATION",
+            active_economic_quad="QUAD_1",
+            options_snapshot={
+                "source": "Yahoo Finance Live Options Chain (yfinance)",
+                "contracts_sampled": 158,
+                "mean_implied_volatility": 0.6216,
+                "atm_iv_pct": 62.16,
+                "total_open_interest": 145000,
+                "has_chain_walls": True,
+                "put_wall": 110.0,
+                "put_wall_oi": 18500,
+                "call_wall": 130.0,
+                "call_wall_oi": 24000,
+                "flip_price": 118.5,
+                "net_gex_total_m": 42.3,
+                "gex_regime": "POSITIVE GAMMA (Pinning / Vol Dampener)",
+                "skew_25d_pct": 7.25,
+                "skew_25d_dte": 30,
+                "skew_25d_expiry": "2027-01-15",
+                "skew_25d_status": "LIVE_CHAIN",
+                "put_call_oi_ratio": 0.82,
+                "front_dte": 0,
+                "has_0dte": True,
+                "front_expiry": "2026-12-16",
+                "front_volume": 55000,
+                "front_oi": 60000,
+            },
+        )
+        self.assertEqual(res["status"], "LIVE_YFINANCE_CHAIN")
+        self.assertTrue(res["has_chain_walls"])
+        self.assertEqual(res["put_wall"], 110.0)
+        self.assertEqual(res["call_wall"], 130.0)
+        self.assertEqual(res["flip_price"], 118.5)
+        self.assertEqual(res["net_gex_total_m"], 42.3)
+        self.assertEqual(res["skew_25d_pct"], 7.25)
+        self.assertEqual(res["atm_iv_pct"], 62.16)
+
+    def test_ibkr_borrow_falls_back_to_stale_db_cache_when_ftp_fails(self):
+        from app.ingestion.ibkr_borrow_client import IBKRBorrowClient
+
+        stale_payload = {
+            "status": "ok",
+            "as_of_utc": "2026-12-10T00:00:00+00:00",
+            "source": "ftp://ftp2.interactivebrokers.com/usa.txt",
+            "tickers": {
+                "NVDA": {
+                    "symbol": "NVDA",
+                    "fee_rate_pct": 0.28,
+                    "rebate_rate_pct": 3.85,
+                    "available_shares": 10000000,
+                    "hard_to_borrow": False,
+                    "squeeze_borrow_alert": False,
+                }
+            },
+        }
+
+        def _fake_load(max_age_seconds=86400):
+            return stale_payload if max_age_seconds > 86400 else None
+
+        with (
+            patch.object(IBKRBorrowClient, "_load_cached_payload", side_effect=_fake_load),
+            patch.object(IBKRBorrowClient, "fetch_and_cache", return_value={"status": "UPSTREAM_UNAVAILABLE"}),
+        ):
+            res = IBKRBorrowClient.get_borrow_metrics("NVDA", allow_refresh=True)
+
+        self.assertIsNotNone(res)
+        self.assertEqual(res["fee_rate_pct"], 0.28)
+        self.assertTrue(res["stale"])
+
 
 if __name__ == "__main__":
     unittest.main()

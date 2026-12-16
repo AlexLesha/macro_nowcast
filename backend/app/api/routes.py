@@ -1707,6 +1707,17 @@ def get_single_stock_xray(
         try:
             cached_payload = StockCompressedStore.get_stock_payload(clean_t)
             if cached_payload:
+                if (cached_payload.get("ibkr_short_borrow") or {}).get("status") != "ok":
+                    try:
+                        try:
+                            from app.ingestion.ibkr_borrow_client import IBKRBorrowClient
+                        except ImportError:
+                            from backend.app.ingestion.ibkr_borrow_client import IBKRBorrowClient
+                        borrow_row = IBKRBorrowClient.get_borrow_metrics(clean_t, allow_refresh=False)
+                        if isinstance(borrow_row, dict):
+                            cached_payload["ibkr_short_borrow"] = {"status": "ok", **borrow_row}
+                    except Exception:
+                        pass
                 logger.info(f"[StockStore] Fast cache hit for {clean_t} (<10ms)")
                 return _sanitize_floats(cached_payload)
         except Exception as e:
