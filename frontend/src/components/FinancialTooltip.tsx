@@ -1547,6 +1547,42 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "Cross-Asset Risk Regime Diffusion / Dispersion Indicator",
     explanation: "Tracks the probability of cross-asset risk-off synchronization vs constructive reflationary breadth.",
   },
+  "PFE": {
+    formula: "Implied 5D ETF Flow ($) ÷ (5 × 20D Average Dollar Volume) × 100",
+    explanation: "Passive Flow Elasticity measures how strongly institutional ETF creations/redemptions push a stock relative to its normal trading liquidity.",
+  },
+  "CROWD RATIO": {
+    formula: "Tracked ETF Ownership ($) ÷ Free-Float Market Cap × 100",
+    explanation: "Measures structural passive crowding. Ratios >= 20% across multiple sleeves flag Hydraulic Super-Nodes vulnerable to forced outflows.",
+  },
+  "EOD REBALANCE": {
+    formula: "AUM × L × (L − 1) × Daily Return",
+    explanation: "Mechanical end-of-day buying or selling required by leveraged and inverse ETFs (e.g., TQQQ, SQQQ, NVDL) to reset daily target exposure.",
+  },
+  "NET GEX": {
+    formula: "Σ [(Call OI × Γ − Put OI × Γ) × 100 × Spot² × 0.01]",
+    explanation: "Aggregate dealer gamma exposure in $M per 1% spot move. Positive GEX dampens swings (mean-reversion); negative GEX amplifies breakouts.",
+  },
+  "VEX/CEX": {
+    formula: "Vanna (∂Δ/∂σ) & Charm (∂Δ/∂t) Dollar Exposure",
+    explanation: "Post-event volatility drops (Vanna) and time decay into OPEX (Charm) force mechanical dealer stock buying/selling independent of fundamentals.",
+  },
+  "^COR1M": {
+    formula: "Cboe 1-Month Implied Correlation Index",
+    explanation: "Measures how tightly S&P 500 stocks are priced to move together. Low (<26) signals stock-picking dispersion; >=38 signals forced macro liquidation.",
+  },
+  "IV DISPERSION": {
+    formula: "Stock 30D ATM IV − Primary Sector ETF 30D ATM IV",
+    explanation: "Low dispersion (<+8 pts) on a high-PFE leader favors cheap Bull Call Spreads/LEAPS; extreme (>+25 pts) favors shares or short put spreads.",
+  },
+  "25D RR": {
+    formula: "25-Delta Put IV − 25-Delta Call IV (30D Risk Reversal)",
+    explanation: "Positive values show downside crash protection trading rich vs upside calls; falling/flattening skew alongside inflows signals stealth accumulation.",
+  },
+  "BEAR/BULL FLOW": {
+    formula: "5D Creations (SQQQ+SOXS+SPXU) ÷ 5D Creations (TQQQ+SOXL+UPRO)",
+    explanation: "Measures retail/tactical hedging capitulation into 3x inverse funds relative to 3x bull funds; spikes flag coiled snapback setups.",
+  },
 };
 
 export interface MetricTipProps {

@@ -1042,6 +1042,42 @@ async def log_signal_to_ledger(payload: dict):
         raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}")
 
 
+@app.get("/api/v1/capital-flows/regime")
+@app.get("/api/capital-flows/regime")
+async def get_capital_flows_regime(force: bool = False):
+    """Phase 5B: 4-State Capital Flows Rotation Regime, Sleeve Z-scores & 14-ETF Options x Flow Pairing."""
+    import asyncio
+    try:
+        from app.quant_engine.options_flow_pairing import OptionsFlowPairingEngine
+    except ImportError:
+        from backend.app.quant_engine.options_flow_pairing import OptionsFlowPairingEngine
+    return _sanitize_floats(await asyncio.to_thread(OptionsFlowPairingEngine.get_regime_payload, force))
+
+
+@app.get("/api/v1/capital-flows/super-nodes")
+@app.get("/api/capital-flows/super-nodes")
+async def get_capital_flows_super_nodes(force: bool = False):
+    """Phase 5B: Ranked Top 20 PFE Leaders, Top 15 Crowded Exits & Hydraulic Super-Nodes."""
+    import asyncio
+    try:
+        from app.quant_engine.options_flow_pairing import OptionsFlowPairingEngine
+    except ImportError:
+        from backend.app.quant_engine.options_flow_pairing import OptionsFlowPairingEngine
+    return _sanitize_floats(await asyncio.to_thread(OptionsFlowPairingEngine.get_super_nodes_payload, force))
+
+
+@app.get("/api/v1/capital-flows/stock/{ticker}")
+@app.get("/api/capital-flows/stock/{ticker}")
+async def get_capital_flows_stock_footprint(ticker: str):
+    """Phase 5B: Single-stock institutional ETF ownership breakdown, PFE_5d, Crowd Ratio & IV Dispersion."""
+    import asyncio
+    try:
+        from app.quant_engine.options_flow_pairing import OptionsFlowPairingEngine
+    except ImportError:
+        from backend.app.quant_engine.options_flow_pairing import OptionsFlowPairingEngine
+    return _sanitize_floats(await asyncio.to_thread(OptionsFlowPairingEngine.get_stock_footprint, ticker))
+
+
 # ==============================================================================
 # REGISTER FALLBACK API ROUTER AFTER DYNAMIC ENDPOINTS (FIXES ROUTE SHADOWING)
 # ==============================================================================

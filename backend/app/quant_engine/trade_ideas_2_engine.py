@@ -1938,6 +1938,98 @@ class TradeIdeas2Engine:
 
         s7_ideas = _isolate_scanner("S7", _scan_s7)
 
+        # S8: Phase 5B Capital Flows & PFE Super-Nodes (with SignalLedger logging for score >= 75)
+        def _scan_s8() -> List[Dict[str, Any]]:
+            out: List[Dict[str, Any]] = []
+            cf_sn = StockCompressedStore.get_macro_liquidity_payload("capital_flows_regime_master_v1", max_age_seconds=7 * 86400)
+            if not isinstance(cf_sn, dict):
+                return out
+            regime_lbl = cf_sn.get("rotation_regime") or "TRANSITION_MIXED"
+            cands = list((cf_sn.get("pfe_leaders") or [])[:12]) + list((cf_sn.get("crowded_exits") or [])[:6])
+            seen_s8: Set[str] = set()
+            today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+            for r in cands:
+                tk = str(r.get("ticker") or "").upper()
+                if not tk or tk in seen_s8:
+                    continue
+                seen_s8.add(tk)
+                is_sh = bool(r.get("is_short_candidate"))
+                if is_sh and r.get("short_blocked_htb"):
+                    continue
+                px_val = _safe_float(closes_df[tk].dropna().iloc[-1]) if (tk in closes_df.columns and not closes_df[tk].dropna().empty) else 0.0
+                if px_val <= 0:
+                    continue
+                sc_val = float(r.get("pairing_score") or 55.0)
+                pfe_v = r.get("pfe_5d_pct_adv")
+                crowd_v = r.get("crowd_ratio_pct")
+                disp_v = r.get("iv_dispersion_pts")
+                summary = (
+                    f"{regime_lbl} • {r.get('eisman_bucket')} • PFE {pfe_v}% ADV, "
+                    f"Crowd {crowd_v if crowd_v is not None else 'N/A'}% float, "
+                    f"IV Disp {disp_v if disp_v is not None else 'N/A'} pts vs {r.get('primary_sector_etf')}."
+                )
+                out.append(
+                    _build_scorecard(
+                        ticker=tk,
+                        name=f"{tk} ({r.get('eisman_bucket', 'EQUITY')})",
+                        asset_class="US_EQUITY",
+                        algorithm="S8",
+                        horizon="SHORT_HORIZON",
+                        live_price=px_val,
+                        raw_score=sc_val,
+                        macro_boost=0,
+                        macro_throttle=macro_throttle,
+                        plain_english_summary=summary,
+                        actionable_direction=str(r.get("ibkr_structure") or ("Defined-Risk Put Debit Spread" if is_sh else "Shares / Bull Call Spread")),
+                        invalidation_stop=f"Close {'above' if is_sh else 'below'} 20D pivot or ETF flow reversal",
+                        metric_tags=["CAPITAL_FLOWS_PFE", str(r.get("eisman_bucket") or "")],
+                        is_short=is_sh,
+                        extra_fields={
+                            "pfe_5d_pct_adv": pfe_v,
+                            "crowd_ratio_pct": crowd_v,
+                            "iv_dispersion_pts": disp_v,
+                            "pairing_score": sc_val,
+                            "overlap_count_2pct": r.get("overlap_count_2pct"),
+                        },
+                    )
+                )
+
+                if sc_val >= 75.0:
+                    try:
+                        from app.db import SessionLocal as _SL
+                        from app.models.db_models import SignalLedger as _SigL
+                        with _SL() as _sdb:
+                            exists = (
+                                _sdb.query(_SigL.id)
+                                .filter_by(signal_date=today_str, engine_source="CAPITAL_FLOWS_PFE", ticker=tk)
+                                .first()
+                            )
+                            if not exists:
+                                _sdb.add(
+                                    _SigL(
+                                        signal_date=today_str,
+                                        engine_source="CAPITAL_FLOWS_PFE",
+                                        ticker=tk,
+                                        direction="SHORT" if is_sh else "LONG",
+                                        ibkr_structure=str(r.get("ibkr_structure") or ""),
+                                        entry_price=round(px_val, 2),
+                                        stop_price=round(px_val * (1.07 if is_sh else 0.93), 2),
+                                        risk_budget_pct=1.0,
+                                        regime_at_entry=str(regime_lbl)[:64],
+                                        circuit_breaker_at_entry=str(cb_status)[:16],
+                                        outcome_status="OPEN",
+                                    )
+                                )
+                                _sdb.commit()
+                    except Exception as log_err:
+                        logger.debug(f"[TradeIdeas2] SignalLedger S8 log note for {tk}: {log_err}")
+
+            out.sort(key=lambda x: x["outlier_score"], reverse=True)
+            return out[:10]
+
+        s8_ideas = _isolate_scanner("S8", _scan_s8)
+
         # L1: Capital Cycle 3.0 + No-Dilution + Open-Market Form 4 Cluster
         if isinstance(capcycle_sectors, dict):
             contraction_secs = {
@@ -2297,7 +2389,7 @@ class TradeIdeas2Engine:
         # ======================================================================
         # Dynamic Bottom-of-Section Actionable Verdicts & Next Trade Advisors
         # ======================================================================
-        short_all = s1_ideas + s2_ideas + s3_ideas + s4_ideas + s5_ideas + s6_ideas + s7_ideas
+        short_all = s1_ideas + s2_ideas + s3_ideas + s4_ideas + s5_ideas + s6_ideas + s7_ideas + s8_ideas
         long_all = l1_ideas + l2_ideas + l4_ideas
 
         # Phase 3 Module 3 Post-Enrichment: Attach IBKR Payoff Structure + IBKR Borrow Fee & Short-Squeeze Guard
@@ -2443,6 +2535,7 @@ class TradeIdeas2Engine:
                     "s5_cross_asset_gaps": s5_ideas,
                     "s6_cta_trend_carry": s6_ideas,
                     "s7_revisions_breadth": s7_ideas,
+                    "s8_capital_flows_pfe": s8_ideas,
                     "all": short_all,
                 },
                 "long_horizon": {
@@ -2474,6 +2567,7 @@ class TradeIdeas2Engine:
                 "s5": len(s5_ideas),
                 "s6": len(s6_ideas),
                 "s7": len(s7_ideas),
+                "s8": len(s8_ideas),
                 "l1": len(l1_ideas),
                 "l2": len(l2_ideas),
                 "l3": len(l3_ideas),

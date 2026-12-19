@@ -17,6 +17,10 @@ Policy:
 3. Full Historical Economy Resync:
    Explicitly opted-in via `full_historical_resync=True` from the dedicated
    Economy Historical Resync endpoint, still skipping identical values.
+4. Append-Only Non-Revisable Market Tables (Phase 5A):
+   `etf_daily_flows` and `etf_constituent_weights` are strictly append-only
+   market-settled tables (never overwrite past settled dates during Global
+   Refresh; excluded from `economy_resync.py`).
 """
 
 import hashlib
@@ -26,6 +30,13 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, FrozenSet, Optional
 
 REVISABLE_LOOKBACK_DAYS = 90  # 3-month revision window for Global Refresh
+
+# Market-settled tables that are strictly append-only (never overwritten past release,
+# excluded from economy_resync.py because they are market data, not agency macro series).
+APPEND_ONLY_MARKET_TABLES: FrozenSet[str] = frozenset({
+    "etf_daily_flows",
+    "etf_constituent_weights",
+})
 
 # Market-settled / final-on-release series that NEVER revise past release
 FRED_NON_REVISABLE_SERIES: FrozenSet[str] = frozenset({

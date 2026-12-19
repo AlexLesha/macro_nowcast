@@ -13,6 +13,7 @@ from sqlalchemy import (
     LargeBinary,
     Index,
     PrimaryKeyConstraint,
+    UniqueConstraint,
 )
 from app.db import Base
 
@@ -861,5 +862,69 @@ class SignalLedger(Base):
     fwd_20d_pct = Column(Float, nullable=True)
     fwd_60d_pct = Column(Float, nullable=True)
     outcome_status = Column(String(24), default="OPEN")  # OPEN | PARTIAL | CLOSED_60D
+
+
+class EtfDailyFlow(Base):
+    """Append-only daily institutional ETF flows, NAV/premium, and leveraged EOD rebalance (Phase 5A)."""
+    __tablename__ = "etf_daily_flows"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    trade_date = Column(Date, nullable=False, index=True)
+    etf_ticker = Column(String(16), nullable=False, index=True)
+    sleeve = Column(String(24), nullable=False)
+    leverage_factor = Column(Float, nullable=False, default=1.0)
+    close_price = Column(Float, nullable=False)
+    nav_price = Column(Float, nullable=True)
+    premium_discount_pct = Column(Float, nullable=True)
+    shares_outstanding = Column(Float, nullable=True)
+    aum_usd = Column(Float, nullable=True)
+    net_flow_usd = Column(Float, nullable=True)
+    eod_rebalance_usd = Column(Float, nullable=False, default=0.0)
+    split_anomaly_flag = Column(Boolean, nullable=False, default=False)
+    source_provider = Column(String(32), nullable=False, default="YFINANCE")
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("etf_ticker", "trade_date", name="uq_etf_daily_flows_ticker_date"),
+        Index("idx_etf_daily_flows_lookup", "etf_ticker", "trade_date"),
+    )
+
+
+class EtfConstituentWeight(Base):
+    """Append-only weekly institutional ETF constituent weight snapshots (Phase 5A)."""
+    __tablename__ = "etf_constituent_weights"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    as_of_date = Column(Date, nullable=False, index=True)
+    etf_ticker = Column(String(16), nullable=False, index=True)
+    stock_ticker = Column(String(16), nullable=False, index=True)
+    weight_pct = Column(Float, nullable=False)
+    shares_held = Column(Float, nullable=True)
+    market_value_usd = Column(Float, nullable=True)
+    source_provider = Column(String(32), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("etf_ticker", "stock_ticker", "as_of_date", name="uq_etf_constituent_weights_key"),
+        Index("idx_etf_constituent_weights_lookup", "etf_ticker", "as_of_date"),
+    )
+
+
+class CapitalFlowSnapshot(Base):
+    """Daily ZLIB-compressed Capital Flows, Rotation Regime & PFE Super-Node snapshot (Phase 5A)."""
+    __tablename__ = "capital_flow_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    as_of_date = Column(Date, nullable=False, unique=True, index=True)
+    rotation_regime = Column(String(32), nullable=False, default="TRANSITION_MIXED")
+    growth_flow_z_5d = Column(Float, nullable=True)
+    cyclical_flow_z_5d = Column(Float, nullable=True)
+    safety_flow_z_5d = Column(Float, nullable=True)
+    thematic_vs_core_div_z = Column(Float, nullable=True)
+    leveraged_eod_rebalance_bn = Column(Float, nullable=False, default=0.0)
+    bear_bull_flow_ratio = Column(Float, nullable=True)
+    payload_zlib = Column(LargeBinary, nullable=False)
+    semantic_hash = Column(String(64), nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
 
 

@@ -50,6 +50,7 @@ export default function SingleStockAnalysisPage() {
   const [simShiftPct, setSimShiftPct] = useState<number>(0);
   const [dossierMode, setDossierMode] = useState<1 | 2>(1);
   const [vpOverlay, setVpOverlay] = useState<any>(null);
+  const [etfFootprint, setEtfFootprint] = useState<any>(null);
   const [ledgerLogMsg, setLedgerLogMsg] = useState<string | null>(null);
   const requestIdRef = useRef<number>(0);
 
@@ -128,6 +129,7 @@ export default function SingleStockAnalysisPage() {
     setTickerInput(cleanSym);
     setErrorDetails(null);
     setVpOverlay(null);
+    setEtfFootprint(null);
     setLedgerLogMsg(null);
     setSimShiftPct(0);
 
@@ -144,6 +146,15 @@ export default function SingleStockAnalysisPage() {
       .then((ov) => {
         if (reqId === requestIdRef.current && ov && ov.ticker === cleanSym) {
           setVpOverlay(ov);
+        }
+      })
+      .catch(() => { });
+
+    fetch(getApiUrl(`/api/v1/capital-flows/stock/${cleanSym}`), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((fp) => {
+        if (reqId === requestIdRef.current && fp) {
+          setEtfFootprint(fp);
         }
       })
       .catch(() => { });
@@ -970,6 +981,95 @@ export default function SingleStockAnalysisPage() {
                         Log validated setups to <Link href="/risk-ledger" className="text-cyan-300 underline">/risk-ledger</Link> enforcing 1.0% NAV max stop loss and IBKR Margin Guardrail checks.
                       </span>
                     </div>
+                  </div>
+
+                  {/* PHASE 5B: ETF FLOW & OPTIONS FOOTPRINT */}
+                  <div className="rounded-lg border border-cyan-500/30 bg-[#090e18] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                      <div>
+                        <span className="text-xs font-mono font-bold uppercase text-cyan-300">
+                          ETF Flow &amp; Options Footprint
+                        </span>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          {etfFootprint?.plain_english_summary || `Tracked institutional ETF ownership, passive flow elasticity, and volatility dispersion vs. primary sector ETF for $${activeTicker}.`}
+                        </p>
+                      </div>
+                      {etfFootprint?.status === "ok" && (
+                        <span className="px-2 py-0.5 rounded bg-slate-900 border border-cyan-500/40 text-cyan-200 text-[10px] font-mono font-bold">
+                          {etfFootprint.eisman_bucket} &bull; {etfFootprint.etf_count} ETFs
+                        </span>
+                      )}
+                    </div>
+
+                    {!etfFootprint || etfFootprint.status !== "ok" ? (
+                      <div className="text-xs font-mono text-slate-400">
+                        {etfFootprint?.status === "DATA_UNAVAILABLE"
+                          ? `DATA_UNAVAILABLE: ${etfFootprint?.plain_english_summary || "No tracked ETF holdings recorded for this ticker."}`
+                          : "Syncing ETF Flow & Options Footprint..."}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs">
+                          <div className="p-2.5 rounded bg-slate-950/80 border border-slate-800">
+                            <div className="text-[10px] text-slate-400"><MetricTip term="PFE">PFE 5D (% ADV)</MetricTip></div>
+                            <div className="font-bold text-emerald-300 mt-0.5">
+                              {etfFootprint.pfe_5d_pct_adv != null ? `${Number(etfFootprint.pfe_5d_pct_adv).toFixed(2)}%` : "N/A"}
+                            </div>
+                          </div>
+                          <div className="p-2.5 rounded bg-slate-950/80 border border-slate-800">
+                            <div className="text-[10px] text-slate-400"><MetricTip term="CROWD RATIO">Crowd Ratio (% Float)</MetricTip></div>
+                            <div className="font-bold text-amber-300 mt-0.5">
+                              {etfFootprint.crowd_ratio_pct != null ? `${Number(etfFootprint.crowd_ratio_pct).toFixed(2)}%` : "N/A"}
+                            </div>
+                          </div>
+                          <div className="p-2.5 rounded bg-slate-950/80 border border-slate-800">
+                            <div className="text-[10px] text-slate-400"><MetricTip term="IV DISPERSION">IV Disp vs {etfFootprint.primary_sector_etf}</MetricTip></div>
+                            <div className="font-bold text-cyan-300 mt-0.5">
+                              {etfFootprint.iv_dispersion_pts != null ? `${Number(etfFootprint.iv_dispersion_pts) >= 0 ? "+" : ""}${Number(etfFootprint.iv_dispersion_pts).toFixed(1)} pts` : "N/A"}
+                            </div>
+                          </div>
+                          <div className="p-2.5 rounded bg-slate-950/80 border border-slate-800">
+                            <div className="text-[10px] text-slate-400">Implied 5D Flow</div>
+                            <div className="font-bold text-white mt-0.5">
+                              ${Number(etfFootprint.implied_5d_etf_flow_m || 0).toFixed(2)}M
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs font-mono">
+                            <thead className="border-b border-slate-800 text-slate-400 bg-slate-950/50">
+                              <tr>
+                                <th className="py-1.5 px-2.5">ETF</th>
+                                <th className="py-1.5 px-2.5">Sleeve</th>
+                                <th className="py-1.5 px-2.5">Weight %</th>
+                                <th className="py-1.5 px-2.5">ETF 5D Flow ($M)</th>
+                                <th className="py-1.5 px-2.5">Implied Stock Flow ($M)</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800/60">
+                              {(etfFootprint.holding_etfs || []).map((h: any) => (
+                                <tr key={h.etf_ticker} className="hover:bg-slate-900/50">
+                                  <td className="py-1.5 px-2.5 font-bold text-white">${h.etf_ticker}</td>
+                                  <td className="py-1.5 px-2.5 text-slate-300">{h.sleeve}</td>
+                                  <td className="py-1.5 px-2.5 text-cyan-300">{Number(h.weight_pct).toFixed(2)}%</td>
+                                  <td className="py-1.5 px-2.5 text-slate-300">{h.etf_5d_flow_m != null ? `$${Number(h.etf_5d_flow_m).toFixed(1)}M` : "—"}</td>
+                                  <td className="py-1.5 px-2.5 text-emerald-300">{h.implied_stock_flow_m != null ? `$${Number(h.implied_stock_flow_m).toFixed(2)}M` : "—"}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="text-[11px] font-mono text-slate-300 border-t border-slate-800 pt-2">
+                          <strong className="text-cyan-300">Actionable Verdict:</strong> {etfFootprint.actionable_verdict} &bull;{" "}
+                          <strong className="text-emerald-300">Next Step:</strong>{" "}
+                          <Link href="/trade-ideas-2?tab=capital_flows_pairing" className="text-cyan-300 underline">
+                            Inspect Capital Flows &amp; Super-Nodes
+                          </Link>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </section>
               );

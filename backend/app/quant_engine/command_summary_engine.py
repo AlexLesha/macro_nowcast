@@ -833,6 +833,7 @@ class CommandSummaryEngine:
         caa_cache: Optional[Dict[str, Any]],
         cta_cache: Optional[Dict[str, Any]],
         scalars: Dict[str, Any],
+        cf_regime_cache: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         traj = band1.get("clock_b_regime_trajectory") or {}
         cycle_bias = str((traj.get("global_credit_impulse") or {}).get("global_cycle_bias") or "DATA_UNAVAILABLE")
@@ -965,15 +966,59 @@ class CommandSummaryEngine:
                 for m in cands[:4]
             ]
 
+        # Phase 5B: Compact Institutional Rotation Strip from single batched cache (zero live network calls)
+        inst_rotation: Dict[str, Any] = {"status": "DATA_UNAVAILABLE"}
+        if isinstance(cf_regime_cache, dict) and cf_regime_cache.get("rotation_regime"):
+            inst_rotation = {
+                "status": "ok",
+                "as_of_date": cf_regime_cache.get("as_of_date"),
+                "flow_mode": cf_regime_cache.get("flow_mode"),
+                "rotation_regime": cf_regime_cache.get("rotation_regime"),
+                "mode_code": cf_regime_cache.get("mode_code"),
+                "sleeve_flow_z_5d": cf_regime_cache.get("sleeve_flow_z_5d") or {},
+                "thematic_vs_core_div_z": cf_regime_cache.get("thematic_vs_core_div_z"),
+                "leveraged_eod_rebalance_bn": cf_regime_cache.get("leveraged_eod_rebalance_bn"),
+                "bear_bull_flow_ratio": cf_regime_cache.get("bear_bull_flow_ratio"),
+                "top_3_pfe_beneficiaries": (cf_regime_cache.get("top_3_pfe_beneficiaries") or [])[:3],
+                "plain_english_summary": cf_regime_cache.get("plain_english_summary"),
+            }
+        else:
+            try:
+                from app.db import SessionLocal as _SL
+                from app.models.db_models import CapitalFlowSnapshot as _CFS
+                with _SL() as _cdb:
+                    _row = _cdb.query(_CFS).order_by(_CFS.as_of_date.desc()).first()
+                    if _row:
+                        inst_rotation = {
+                            "status": "ok",
+                            "as_of_date": _row.as_of_date.isoformat() if _row.as_of_date else None,
+                            "flow_mode": "SNAPSHOT_ONLY",
+                            "rotation_regime": _row.rotation_regime,
+                            "mode_code": "Mode 0",
+                            "sleeve_flow_z_5d": {
+                                "growth": _row.growth_flow_z_5d,
+                                "cyclical": _row.cyclical_flow_z_5d,
+                                "safety": _row.safety_flow_z_5d,
+                            },
+                            "thematic_vs_core_div_z": _row.thematic_vs_core_div_z,
+                            "leveraged_eod_rebalance_bn": _row.leveraged_eod_rebalance_bn,
+                            "bear_bull_flow_ratio": _row.bear_bull_flow_ratio,
+                            "top_3_pfe_beneficiaries": [],
+                            "plain_english_summary": f"Latest persisted Capital Flows snapshot reads {_row.rotation_regime}.",
+                        }
+            except Exception:
+                pass
+
         lying_lbl = pca_block.get("lying_asset_class") or "None"
         gap_cnt = len(actionable_gaps)
         return {
-            "status": "ok" if (waterfall.get("status") == "ok" or caa_status == "ok" or cta_status == "ok") else "CACHE_EMPTY",
+            "status": "ok" if (waterfall.get("status") == "ok" or caa_status == "ok" or cta_status == "ok" or inst_rotation.get("status") == "ok") else "CACHE_EMPTY",
             "macro_waterfall": waterfall,
             "who_is_lying": pca_block,
             "top_fair_value_gaps": actionable_gaps,
             "cta_flows": cta_flows,
             "cta_status": cta_status,
+            "institutional_rotation": inst_rotation,
             "plain_english_summary": (
                 f"Cross-asset PCA flags `{lying_lbl}` as the top macro outlier while {gap_cnt} liquid assets trade >=1.5s from cross-asset fair value; "
                 f"combining 60D DFII10 momentum with {cycle_bias} Credit Impulse ranks the 6-12M flow waterfall."
@@ -1283,6 +1328,8 @@ class CommandSummaryEngine:
             return "CROSS_ASSET_GAP"
         if a in ("S2", "L4") or "COT" in a:
             return "COT_UNWIND_156W"
+        if a in ("S8",) or "PFE" in a or "CAPITAL_FLOW" in a:
+            return "CAPITAL_FLOWS_PFE"
         if a in ("S7",) or "REV" in a:
             return "REVISIONS_BREADTH"
         if a in ("S4",) or "BOTTLE" in a:
@@ -1295,6 +1342,8 @@ class CommandSummaryEngine:
 
     @classmethod
     def _deep_link_for_sleeve(cls, sleeve: str, raw_ticker: str) -> str:
+        if sleeve == "CAPITAL_FLOWS_PFE":
+            return f"/stock-xray?ticker={raw_ticker}" if (raw_ticker and raw_ticker.isalpha() and len(raw_ticker) <= 5) else "/trade-ideas-2?tab=capital_flows_pairing"
         if sleeve == "CROSS_ASSET_GAP":
             return "/cross-asset-alpha"
         if sleeve == "VOL_VRP_ALPHA" and raw_ticker in ("SPY", "QQQ", "IWM", "TLT", "GLD"):
@@ -1312,6 +1361,7 @@ class CommandSummaryEngine:
         ti2_cache: Optional[Dict[str, Any]],
         cta_cache: Optional[Dict[str, Any]],
         caa_cache: Optional[Dict[str, Any]],
+        cf_regime_cache: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         cb_status = str((band1.get("clock_a_circuit_breaker") or {}).get("status") or "DATA_UNAVAILABLE")
         barbell = band1.get("ibkr_barbell") or {}
@@ -1408,6 +1458,35 @@ class CommandSummaryEngine:
                     "ibkr_available_shares": None,
                     "summary": f"CTA Trend {float(t_sc):+.2f}, Carry {m.get('carry_ann_pct') if m.get('carry_ann_pct') is not None else 'UNAVAILABLE'}",
                     "deep_link": "/trade-ideas-2",
+                })
+
+        # Phase 5B: Include up to 2 highest-conviction CAPITAL_FLOWS_PFE setups from cached pairing engine
+        if isinstance(cf_regime_cache, dict):
+            cf_cands = sorted(
+                (cf_regime_cache.get("pfe_leaders") or [])[:10],
+                key=lambda r: float(r.get("pairing_score") or 0.0),
+                reverse=True,
+            )[:2]
+            for row in cf_cands:
+                tk = str(row.get("ticker") or "").upper()
+                if not tk:
+                    continue
+                fee_pct = _sf(row.get("ibkr_borrow_fee_pct"), digits=2)
+                pool.append({
+                    "ticker": tk,
+                    "name": f"{tk} ETF PFE Leader",
+                    "engine_source": "CAPITAL_FLOWS_PFE",
+                    "algorithm": "S8",
+                    "direction": "LONG",
+                    "conviction_score": _sf(row.get("pairing_score"), default=68.0, digits=1) or 68.0,
+                    "ibkr_structure": row.get("ibkr_structure") or "Shares or 45–60 DTE Call Spread",
+                    "ibkr_borrow_fee_pct": fee_pct,
+                    "ibkr_available_shares": _si(row.get("ibkr_available_shares")),
+                    "summary": (
+                        f"PFE {row.get('pfe_5d_pct_adv')}% ADV ({row.get('eisman_bucket')}), "
+                        f"{row.get('overlap_count_2pct', 0)} ETFs >=2%, IV Disp {row.get('iv_dispersion_pts')} pts."
+                    ),
+                    "deep_link": f"/stock-xray?ticker={tk}",
                 })
 
         if not pool:
@@ -1509,6 +1588,7 @@ class CommandSummaryEngine:
             "revisions_breadth_master_v1": _BATCH_MAX_AGE_SEC,
             "ibkr_short_borrow_latest_v1": _BATCH_MAX_AGE_SEC,
             "leading_alpha_synthesizer_v1": _BATCH_MAX_AGE_SEC,
+            "capital_flows_regime_master_v1": _BATCH_MAX_AGE_SEC,
             _COUNTRIES_CACHE_KEY: 0 if force_refresh else _COUNTRIES_CACHE_TTL_SEC,
         })
 
@@ -1529,6 +1609,7 @@ class CommandSummaryEngine:
         capcycle_cache = batch.get("vp_sector_capcycle_v1")
         rev_cache = batch.get("revisions_breadth_master_v1")
         countries_cached = batch.get(_COUNTRIES_CACHE_KEY)
+        cf_regime_cache = batch.get("capital_flows_regime_master_v1")
 
         obs_surface = (opt_spy or {}).get("observable_surface") if isinstance(opt_spy, dict) else None
         m3 = (opt_spy or {}).get("module_3_move_vix_cosigner") if isinstance(opt_spy, dict) else {}
@@ -1594,8 +1675,8 @@ class CommandSummaryEngine:
             }
         band_5 = cls._build_band_5(countries_cached, force_refresh, oecd_cache, bcfi_cache, scalars, gms)
         band_3 = cls._build_band_3(band_1, band_2, cta_cache, capcycle_cache, rev_cache, band_5)
-        band_4 = cls._build_band_4(band_1, caa_cache, cta_cache, scalars)
-        band_6 = cls._build_band_6(band_1, band_2, band_4, ti2_cache, cta_cache, caa_cache)
+        band_4 = cls._build_band_4(band_1, caa_cache, cta_cache, scalars, cf_regime_cache=cf_regime_cache)
+        band_6 = cls._build_band_6(band_1, band_2, band_4, ti2_cache, cta_cache, caa_cache, cf_regime_cache=cf_regime_cache)
 
         degraded_bands = [
             name

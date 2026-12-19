@@ -236,7 +236,9 @@ class RefreshPipelineOrchestrator:
                 db.close()
 
     def _sync_ingest_etfs(self):
-        """Synchronous 3Fourteen Research FCTE and RAA systematic holdings scraping."""
+        """Synchronous 3Fourteen Research FCTE/RAA holdings plus Phase 5A 78-ETF daily flows & weekly weights."""
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutTimeout
+
         db = None
         try:
             db = SessionLocal()
@@ -248,6 +250,32 @@ class RefreshPipelineOrchestrator:
         finally:
             if db:
                 db.close()
+
+        def _sync_inst_etfs():
+            etf_db = None
+            try:
+                etf_db = SessionLocal()
+                from app.ingestion.institutional_etf_client import InstitutionalEtfClient
+                InstitutionalEtfClient.sync_daily_etf_flows(etf_db)
+                InstitutionalEtfClient.sync_constituent_weights_if_due(etf_db, limit_etfs=15)
+            except Exception as exc:
+                if etf_db:
+                    etf_db.rollback()
+                logger.warning(f"[Pipeline Institutional ETF sync notice]: {exc}")
+            finally:
+                if etf_db:
+                    etf_db.close()
+
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            fut = pool.submit(_sync_inst_etfs)
+            fut.result(timeout=25.0)
+        except _FutTimeout:
+            logger.warning("[Pipeline Institutional ETF sync] Exceeded 25s budget; continuing pipeline.")
+        except Exception as exc:
+            logger.warning(f"[Pipeline Institutional ETF sync guard notice]: {exc}")
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _sync_stage2_quant_math(self) -> dict:
         """Synchronous Stage 2 models running in parallel worker pools within strict Stage-2 budget."""
@@ -346,7 +374,28 @@ class RefreshPipelineOrchestrator:
                 except Exception as e:
                     logger.warning(f"RiskBudgetEngine outcome settlement notice: {e}")
 
-            with ThreadPoolExecutor(max_workers=10) as pool:
+            def _run_capital_flows():
+                cf_db = None
+                try:
+                    cf_db = SessionLocal()
+                    from app.quant_engine.capital_flows_rotation_engine import CapitalFlowsRotationEngine
+                    res = CapitalFlowsRotationEngine.compute_and_persist_snapshot(cf_db)
+                    try:
+                        from app.quant_engine.options_flow_pairing import OptionsFlowPairingEngine
+                        OptionsFlowPairingEngine.get_regime_payload(force_refresh=True)
+                    except Exception as p5b_err:
+                        logger.warning(f"OptionsFlowPairingEngine refresh notice: {p5b_err}")
+                    return res
+                except Exception as e:
+                    if cf_db:
+                        cf_db.rollback()
+                    logger.warning(f"CapitalFlowsRotationEngine refresh notice: {e}")
+                    return None
+                finally:
+                    if cf_db:
+                        cf_db.close()
+
+            with ThreadPoolExecutor(max_workers=11) as pool:
                 gi_fut = pool.submit(_run_growth_inflation)
                 liq_fut = pool.submit(LiquidityEngine.build_complete_liquidity_payload, True)
                 ftm_fut = pool.submit(_run_42macro)
@@ -357,6 +406,7 @@ class RefreshPipelineOrchestrator:
                 scen_fut = pool.submit(_run_scenarios)
                 lp_fut = pool.submit(_run_labor_pmi)
                 cta_rev_fut = pool.submit(_run_cta_and_revisions)
+                cf_fut = pool.submit(_run_capital_flows)
 
                 growth, inflation, quads = gi_fut.result()
                 liq_suite = liq_fut.result()
@@ -368,6 +418,7 @@ class RefreshPipelineOrchestrator:
                 scenarios_data = scen_fut.result()
                 lp_fut.result()
                 cta_rev_fut.result()
+                cf_fut.result()
 
             current_quad = quads.get("current_quad", "Quad 3")
             us_liq = liq_suite.get("us_net_liquidity", {})

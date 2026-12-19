@@ -27,7 +27,8 @@ type SectionTab =
   | "long_horizon"
   | "spinoff_watchlist"
   | "supply_chain_bottlenecks"
-  | "cta_revisions";
+  | "cta_revisions"
+  | "capital_flows_pairing";
 
 const TAB_LABELS: Record<SectionTab, string> = {
   short_horizon: "Short Horizon (1–3M)",
@@ -35,6 +36,7 @@ const TAB_LABELS: Record<SectionTab, string> = {
   spinoff_watchlist: "Spin-Off Watchlist (Alarms)",
   supply_chain_bottlenecks: "Supply-Chain Bottlenecks",
   cta_revisions: "CTA Trend+Carry & Revisions",
+  capital_flows_pairing: "Capital Flows & Super-Nodes",
 };
 
 function extractFirstTicker(displayTicker: string): string {
@@ -66,6 +68,10 @@ function TradeIdeas2Content() {
   const [clusterFilter, setClusterFilter] = useState<string>("ALL");
   const [playFilter, setPlayFilter] = useState<string>("ALL");
   const [loggedMap, setLoggedMap] = useState<Record<string, string>>({});
+  const [cfRegime, setCfRegime] = useState<any>(null);
+  const [cfSuperNodes, setCfSuperNodes] = useState<any>(null);
+  const [cfLoading, setCfLoading] = useState<boolean>(false);
+  const [cfBucketFilter, setCfBucketFilter] = useState<string>("ALL");
 
   const handleLogIdea = async (idea: any) => {
     const key = `${idea.algorithm}-${idea.ticker}`;
@@ -112,11 +118,33 @@ function TradeIdeas2Content() {
       t === "long_horizon" ||
       t === "spinoff_watchlist" ||
       t === "supply_chain_bottlenecks" ||
-      t === "cta_revisions"
+      t === "cta_revisions" ||
+      t === "capital_flows_pairing"
     ) {
       setActiveTab(t);
     }
   }, [searchParams]);
+
+  const fetchCapitalFlows = async (force = false) => {
+    setCfLoading(true);
+    try {
+      const [r1, r2] = await Promise.all([
+        fetch(getApiUrl(`/api/v1/capital-flows/regime${force ? "?force=true" : ""}`), { cache: "no-store" }),
+        fetch(getApiUrl(`/api/v1/capital-flows/super-nodes${force ? "?force=true" : ""}`), { cache: "no-store" }),
+      ]);
+      if (r1.ok) setCfRegime(await r1.json());
+      if (r2.ok) setCfSuperNodes(await r2.json());
+    } catch { }
+    finally {
+      setCfLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "capital_flows_pairing" && !cfRegime && !cfLoading) {
+      fetchCapitalFlows(false);
+    }
+  }, [activeTab]);
 
   const fetchDiscovery = async (force = false, silent = false) => {
     if (!silent) {
@@ -566,6 +594,7 @@ function TradeIdeas2Content() {
                   "spinoff_watchlist",
                   "supply_chain_bottlenecks",
                   "cta_revisions",
+                  "capital_flows_pairing",
                 ] as SectionTab[]
               ).map((tKey) => (
                 <button
@@ -1344,7 +1373,217 @@ function TradeIdeas2Content() {
           </div>
         )}
 
+        {/* TAB 6 EXTRA: PHASE 5B CAPITAL FLOWS, OPTIONS PAIRING & HYDRAULIC SUPER-NODES */}
+        {activeTab === "capital_flows_pairing" && (
+          <div className="space-y-5">
+            <section className="rounded-xl border border-cyan-500/35 bg-[#111827] p-5 space-y-4 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div>
+                  <h2 className="text-base font-bold text-white">
+                    4-State Capital Flows Rotation &amp; Index Microstructure Gate
+                  </h2>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    Fuses Phase 5A 78-ETF flow Z-scores with SPY Dual-Clock Black-Scholes dealer Greeks and Cboe implied correlation to classify the active liquidity regime.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchCapitalFlows(true)}
+                  disabled={cfLoading}
+                  className="px-3 py-1.5 rounded-lg border border-cyan-500/50 bg-cyan-950/50 text-cyan-200 text-xs font-mono font-bold hover:bg-cyan-900/60 transition disabled:opacity-50"
+                >
+                  {cfLoading ? "Refreshing..." : "Refresh Pairing"}
+                </button>
+              </div>
+
+              {!cfRegime ? (
+                <div className="text-xs font-mono text-slate-400 p-4 rounded-lg bg-slate-900/60 border border-slate-800">
+                  {cfLoading ? "Loading live 14-ETF Options x Flow Pairing & Super-Nodes..." : "DATA_UNAVAILABLE: Click Refresh Pairing to compute snapshot."}
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 font-mono text-xs">
+                    <div className="p-3 rounded-lg bg-slate-950/80 border border-cyan-500/40">
+                      <div className="text-[10px] text-slate-400 uppercase">Rotation Regime</div>
+                      <div className="font-bold text-cyan-300 mt-0.5">{String(cfRegime.rotation_regime || "DATA_UNAVAILABLE").replace(/_/g, " ")}</div>
+                      <div className="text-[10px] text-slate-500">{cfRegime.mode_code} &bull; {cfRegime.flow_mode}</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800">
+                      <div className="text-[10px] text-slate-400 uppercase"><MetricTip term="NET GEX">SPY Net GEX</MetricTip></div>
+                      <div className="font-bold text-white mt-0.5">{cfRegime.index_microstructure_gate?.net_gex_m_per_1pct != null ? `$${cfRegime.index_microstructure_gate.net_gex_m_per_1pct}M` : "N/A"}</div>
+                      <div className="text-[10px] text-slate-500">OPEX: {cfRegime.index_microstructure_gate?.days_to_monthly_opex ?? "—"}D</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800">
+                      <div className="text-[10px] text-slate-400 uppercase"><MetricTip term="VEX/CEX">VEX / CEX</MetricTip></div>
+                      <div className="font-bold text-white mt-0.5">
+                        {cfRegime.index_microstructure_gate?.vex_vanna_exposure ?? "—"} / {cfRegime.index_microstructure_gate?.cex_charm_exposure ?? "—"}
+                      </div>
+                      <div className="text-[10px] text-slate-500">$M Dealer Hedge</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800">
+                      <div className="text-[10px] text-slate-400 uppercase"><MetricTip term="^COR1M">^COR1M</MetricTip></div>
+                      <div className="font-bold text-amber-300 mt-0.5">{cfRegime.index_microstructure_gate?.cor1m ?? "N/A"}</div>
+                      <div className="text-[10px] text-slate-500">VIX9D/VIX: {cfRegime.index_microstructure_gate?.vix9d_vix_ratio ?? "—"}</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800">
+                      <div className="text-[10px] text-slate-400 uppercase"><MetricTip term="EOD REBALANCE">Lev EOD Rebal</MetricTip></div>
+                      <div className="font-bold text-emerald-300 mt-0.5">{cfRegime.leveraged_eod_rebalance_bn != null ? `$${Number(cfRegime.leveraged_eod_rebalance_bn).toFixed(2)}B` : "N/A"}</div>
+                      <div className="text-[10px] text-slate-500">15 Lev/Inv ETFs</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800">
+                      <div className="text-[10px] text-slate-400 uppercase"><MetricTip term="BEAR/BULL FLOW">Bear/Bull Ratio</MetricTip></div>
+                      <div className="font-bold text-cyan-300 mt-0.5">{cfRegime.bear_bull_flow_ratio != null ? `${Number(cfRegime.bear_bull_flow_ratio).toFixed(2)}x` : "N/A"}</div>
+                      <div className="text-[10px] text-slate-500">SQQQ+SOXS / Bull</div>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-300">{cfRegime.plain_english_summary}</p>
+                </div>
+              )}
+            </section>
+
+            {/* 14-ETF OPTIONS x FLOW PAIRING MATRIX */}
+            <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-white uppercase font-mono">14-ETF Options &times; Flow Pairing Matrix</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Pairs each sleeve ETF&apos;s 5D/20D institutional flow Z-score with its 30D implied volatility percentile and 25-delta risk-reversal skew to separate stealth accumulation from crowded exhaustion.
+                </p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-mono">
+                  <thead className="border-b border-slate-800 text-slate-400 bg-slate-950/50">
+                    <tr>
+                      <th className="py-2 px-3">ETF</th>
+                      <th className="py-2 px-3">Sleeve</th>
+                      <th className="py-2 px-3">5D Flow ($M / Z)</th>
+                      <th className="py-2 px-3">Prem/Disc %</th>
+                      <th className="py-2 px-3">30D IV Pctile</th>
+                      <th className="py-2 px-3"><MetricTip term="25D RR">25d Skew</MetricTip></th>
+                      <th className="py-2 px-3">Pairing Signal</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {(cfRegime?.etf_options_pairings || []).map((e: any) => (
+                      <tr key={e.etf_ticker} className="hover:bg-slate-900/60">
+                        <td className="py-2 px-3 font-bold text-white">${e.etf_ticker}</td>
+                        <td className="py-2 px-3 text-slate-300">{e.sleeve}</td>
+                        <td className="py-2 px-3 text-cyan-300">
+                          {e.flow_5d_m != null ? `$${Number(e.flow_5d_m).toFixed(1)}M` : "—"} / {e.flow_z_5d != null ? `${Number(e.flow_z_5d) >= 0 ? "+" : ""}${Number(e.flow_z_5d).toFixed(2)}σ` : "—"}
+                        </td>
+                        <td className="py-2 px-3 text-slate-300">{e.premium_discount_pct != null ? `${Number(e.premium_discount_pct).toFixed(2)}%` : "—"}</td>
+                        <td className="py-2 px-3 text-slate-300">{e.iv30_pctile != null ? `${Number(e.iv30_pctile).toFixed(0)}%` : "—"}</td>
+                        <td className="py-2 px-3 text-amber-300">{e.rr_25d_skew != null ? `${Number(e.rr_25d_skew) >= 0 ? "+" : ""}${Number(e.rr_25d_skew).toFixed(2)}` : "—"}</td>
+                        <td className="py-2 px-3">
+                          <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${
+                            e.pairing_signal === "STEALTH_ACCUMULATION"
+                              ? "bg-emerald-950/60 border-emerald-500/50 text-emerald-300"
+                              : e.pairing_signal === "FORCED_DISTRIBUTION" || e.pairing_signal === "CROWDED_EXHAUSTION"
+                                ? "bg-rose-950/60 border-rose-500/50 text-rose-300"
+                                : e.pairing_signal === "HEDGED_CAPITULATION"
+                                  ? "bg-amber-950/60 border-amber-500/50 text-amber-300"
+                                  : "bg-slate-900 border-slate-700 text-slate-300"
+                          }`}>
+                            {e.pairing_signal}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* HYDRAULIC SUPER-NODES & PFE LEADERBOARD */}
+            <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-white uppercase font-mono">Hydraulic Super-Nodes &amp; PFE Leaderboard</h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Ranks multi-ETF overlapping stocks by Passive Flow Elasticity (% ADV), free-float crowding, stock-vs-ETF IV dispersion, and IBKR borrow-gated conviction score.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 font-mono text-xs">
+                  {["ALL", "GROWTH", "CYCLICAL", "SAFETY"].map((bk) => (
+                    <button
+                      key={bk}
+                      type="button"
+                      onClick={() => setCfBucketFilter(bk)}
+                      className={`px-2.5 py-1 rounded border font-bold ${
+                        cfBucketFilter === bk ? "bg-cyan-600 border-cyan-400 text-white" : "bg-slate-900 border-slate-700 text-slate-300"
+                      }`}
+                    >
+                      {bk}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-mono">
+                  <thead className="border-b border-slate-800 text-slate-400 bg-slate-950/50">
+                    <tr>
+                      <th className="py-2 px-3">Ticker</th>
+                      <th className="py-2 px-3">Bucket</th>
+                      <th className="py-2 px-3">Overlap (&ge;2%)</th>
+                      <th className="py-2 px-3"><MetricTip term="PFE">PFE 5D (% ADV)</MetricTip></th>
+                      <th className="py-2 px-3"><MetricTip term="CROWD RATIO">Crowd % Float</MetricTip></th>
+                      <th className="py-2 px-3"><MetricTip term="IV DISPERSION">IV Disp vs ETF</MetricTip></th>
+                      <th className="py-2 px-3">IBKR Borrow %</th>
+                      <th className="py-2 px-3">Score</th>
+                      <th className="py-2 px-3">IBKR Structure</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {[
+                      ...(cfSuperNodes?.super_nodes || []),
+                      ...(cfSuperNodes?.pfe_leaders || []).filter(
+                        (p: any) => !(cfSuperNodes?.super_nodes || []).some((s: any) => s.ticker === p.ticker)
+                      ),
+                    ]
+                      .filter((r: any) => cfBucketFilter === "ALL" || String(r.eisman_bucket || "").toUpperCase() === cfBucketFilter)
+                      .map((r: any) => (
+                        <tr key={r.ticker} className="hover:bg-slate-900/60">
+                          <td className="py-2 px-3">
+                            <Link href={`/stock-xray?ticker=${r.ticker}`} className="font-bold text-cyan-300 hover:underline">
+                              ${r.ticker}
+                            </Link>
+                          </td>
+                          <td className="py-2 px-3 text-slate-300">{r.eisman_bucket}</td>
+                          <td className="py-2 px-3 text-slate-200">{r.overlap_count_2pct} ({r.holding_etf_count} tot)</td>
+                          <td className="py-2 px-3 text-emerald-300 font-bold">{r.pfe_5d_pct_adv != null ? `${Number(r.pfe_5d_pct_adv).toFixed(2)}%` : "—"}</td>
+                          <td className="py-2 px-3 text-amber-300">{r.crowd_ratio_pct != null ? `${Number(r.crowd_ratio_pct).toFixed(1)}%` : "—"}</td>
+                          <td className="py-2 px-3 text-slate-200">{r.iv_dispersion_pts != null ? `${Number(r.iv_dispersion_pts) >= 0 ? "+" : ""}${Number(r.iv_dispersion_pts).toFixed(1)} pts` : "—"}</td>
+                          <td className="py-2 px-3 text-slate-300">{r.ibkr_borrow_fee_pct != null ? `${Number(r.ibkr_borrow_fee_pct).toFixed(2)}%` : "—"}</td>
+                          <td className="py-2 px-3 font-bold text-white">{r.pairing_score ?? "—"}</td>
+                          <td className="py-2 px-3 text-cyan-200 font-sans">{r.ibkr_structure || "—"}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {cfRegime && (
+                <div className="rounded-lg border border-slate-800 bg-slate-950/75 p-3 text-xs space-y-1">
+                  <div className="text-cyan-300 font-mono">
+                    <strong>Actionable Verdict:</strong>{" "}
+                    <span className="text-slate-200 font-sans">{cfRegime.actionable_verdict}</span>
+                  </div>
+                  <div className="text-emerald-300 font-mono">
+                    <strong>Where &amp; What to Look Next (Next Trade Advisor):</strong>
+                    <ul className="list-disc list-inside text-slate-300 font-sans mt-1 space-y-0.5">
+                      {(cfRegime.next_trade_advisor || []).map((ln: string, i: number) => (
+                        <li key={i}>{ln}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
         {/* DISCOVERED SCORECARDS GRID (EXACT /trade-ideas CARD LAYOUT) */}
+        {activeTab !== "capital_flows_pairing" && (
         <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 space-y-4 shadow-lg">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
             <div>
@@ -1384,9 +1623,10 @@ function TradeIdeas2Content() {
             </div>
           )}
         </section>
+        )}
 
         {/* BOTTOM-OF-SECTION PLAIN-ENGLISH VERDICT & NEXT TRADE ADVISOR */}
-        {renderSectionAdvisor(activeTab)}
+        {activeTab !== "capital_flows_pairing" && renderSectionAdvisor(activeTab)}
       </div>
     </div>
   );

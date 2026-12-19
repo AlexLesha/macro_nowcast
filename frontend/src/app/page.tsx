@@ -842,6 +842,131 @@ export default function CommandCenterHomepage() {
             )}
           </div>
         </div>
+
+        {/* PHASE 5B: 4-STATE INSTITUTIONAL ROTATION STRIP */}
+        {(() => {
+          const rot = band4?.institutional_rotation;
+          if (!rot || rot.status !== "ok") {
+            return (
+              <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-4 text-xs font-mono text-amber-200">
+                DATA_UNAVAILABLE: Institutional ETF Rotation Strip has not been hydrated yet. Run Global Refresh.
+              </div>
+            );
+          }
+          const regName = String(rot.rotation_regime || "TRANSITION_MIXED");
+          const regTone =
+            regName === "PASSIVE_GROWTH_GRIND"
+              ? "EMERALD"
+              : regName === "CYCLICAL_BROADENING"
+                ? "CYAN"
+                : regName === "FORCED_SAFETY_STAMPEDE"
+                  ? "ROSE"
+                  : regName === "POST_FLUSH_SNAPBACK"
+                    ? "AMBER"
+                    : "CYAN";
+          const st = toneStyles(regTone);
+          const sz = rot.sleeve_flow_z_5d || {};
+          const barPct = (z: any) => {
+            if (z == null || Number.isNaN(Number(z))) return 50;
+            return Math.max(4, Math.min(96, 50 + Number(z) * 16));
+          };
+          const top3 = rot.top_3_pfe_beneficiaries || [];
+          return (
+            <div className="rounded-xl bg-slate-950/80 border border-cyan-500/30 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                  <span className="text-cyan-300 font-bold uppercase">4-State Institutional Rotation</span>
+                  <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${st.pill}`}>
+                    {regName.replace(/_/g, " ")} {rot.mode_code ? `(${rot.mode_code})` : ""}
+                  </span>
+                  {rot.flow_mode === "BOOTSTRAP_PRICE_PROXY" && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-500/40 text-amber-200 text-[10px]">
+                      BOOTSTRAP PROXY
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                  <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200">
+                    <MetricTip term="EOD REBALANCE">Lev EOD Rebal</MetricTip>:{" "}
+                    <strong className={Number(rot.leveraged_eod_rebalance_bn || 0) >= 0 ? "text-emerald-300" : "text-rose-300"}>
+                      {rot.leveraged_eod_rebalance_bn != null ? `${Number(rot.leveraged_eod_rebalance_bn) >= 0 ? "+" : ""}$${Number(rot.leveraged_eod_rebalance_bn).toFixed(2)}B` : "N/A"}
+                    </strong>
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200">
+                    <MetricTip term="BEAR/BULL FLOW">Bear/Bull Ratio</MetricTip>:{" "}
+                    <strong className="text-cyan-300">
+                      {rot.bear_bull_flow_ratio != null ? `${Number(rot.bear_bull_flow_ratio).toFixed(2)}x` : "N/A"}
+                    </strong>
+                  </span>
+                  <Link href="/trade-ideas-2?tab=capital_flows_pairing" className="text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-0.5">
+                    <span>Full Pairing Matrix</span>
+                    <ChevronRight className="h-3 w-3" />
+                  </Link>
+                </div>
+              </div>
+
+              {rot.plain_english_summary && (
+                <p className="text-xs text-slate-300 leading-relaxed">{rot.plain_english_summary}</p>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 font-mono text-xs">
+                <div className="lg:col-span-6 space-y-2">
+                  {[
+                    { label: "Growth", val: sz.growth, color: "bg-emerald-400" },
+                    { label: "Cyclical", val: sz.cyclical, color: "bg-cyan-400" },
+                    { label: "Safety", val: sz.safety, color: "bg-amber-400" },
+                  ].map((s) => (
+                    <div key={s.label} className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-slate-300">{s.label} 5D Flow Z</span>
+                        <span className={Number(s.val || 0) >= 0 ? "text-emerald-300 font-bold" : "text-rose-300 font-bold"}>
+                          {s.val != null ? `${Number(s.val) >= 0 ? "+" : ""}${Number(s.val).toFixed(2)}σ` : "N/A"}
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-slate-900 border border-slate-800 relative overflow-hidden">
+                        <div className="absolute left-1/2 top-0 bottom-0 w-px bg-slate-600" />
+                        <div
+                          className={`h-full rounded-full ${s.color}`}
+                          style={{ width: `${barPct(s.val)}%`, opacity: s.val == null ? 0.2 : 0.85 }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="lg:col-span-6 space-y-1.5">
+                  <div className="text-[11px] font-bold text-slate-300 uppercase">
+                    Top 3 ETF &rarr; Stock Beneficiaries (<MetricTip term="PFE">PFE</MetricTip>)
+                  </div>
+                  {top3.length === 0 ? (
+                    <div className="text-[11px] text-slate-400">Open Capital Flows &amp; Super-Nodes tab after pairing warm-up.</div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {top3.map((b: any) => (
+                        <Link
+                          key={b.ticker}
+                          href={`/stock-xray?ticker=${b.ticker}`}
+                          className="p-2 rounded-lg bg-slate-900/90 border border-slate-800 hover:border-cyan-500/60 transition space-y-0.5"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-white">${b.ticker}</span>
+                            <span className="text-[10px] text-cyan-300">{b.eisman_bucket || "—"}</span>
+                          </div>
+                          <div className="text-[10px] text-emerald-300">
+                            PFE: {b.pfe_5d_pct_adv != null ? `${Number(b.pfe_5d_pct_adv).toFixed(2)}%` : "N/A"}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            Score: {b.pairing_score ?? "—"} {b.top_etf ? `• ${b.top_etf}` : ""}
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </section>
 
       {/* BAND 5: GLOBAL COUNTRIES 12-MONTH ALLOCATION (TOP 5 LONGS / BOTTOM 5 SHORTS ONLY) */}
