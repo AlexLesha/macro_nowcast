@@ -6,10 +6,16 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Calculator,
   CheckCircle2,
   Compass,
+  Gauge,
+  GitMerge,
   Layers,
   Lightbulb,
+  Target,
+  TrendingDown,
+  TrendingUp,
   Zap,
 } from "lucide-react";
 import type { HelpGuide } from "@/lib/helpGuidesData";
@@ -108,33 +114,91 @@ export const HelpGuideLayout: React.FC<{ guide: HelpGuide }> = ({ guide }) => {
         <section id="indicators" className="space-y-4">
           <div className="flex items-center gap-2 text-sm font-mono font-bold text-white uppercase tracking-wide">
             <Compass className="h-4 w-4 text-cyan-400" />
-            <span>Indicators, Frameworks &amp; Algorithms Explained Simply</span>
+            <span>Indicators, Formulas &amp; Whole-Card Mechanics Explained Simply</span>
           </div>
-          <div className="grid grid-cols-1 gap-4">
+          <div className="grid grid-cols-1 gap-5">
             {guide.sections.map((sec) => (
               <article
                 key={sec.title}
-                className="rounded-2xl border border-slate-800 bg-[#0c121e] p-5 space-y-3"
+                className="rounded-2xl border border-slate-800 bg-[#0c121e] p-5 space-y-4"
               >
                 <div>
-                  <h2 className="text-base font-bold text-white">{sec.title}</h2>
+                  <h2 className="text-base md:text-lg font-bold text-white">{sec.title}</h2>
                   <p className="text-sm text-slate-300 mt-1 leading-relaxed">{sec.plainEnglish}</p>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-4">
                   {sec.items.map((it) => (
                     <div
                       key={it.name}
-                      className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-1.5"
+                      className="rounded-xl border border-slate-800 bg-slate-950/75 p-4 space-y-3"
                     >
-                      <div className="text-xs font-mono font-bold text-cyan-300">{it.name}</div>
-                      <p className="text-xs text-slate-200 leading-relaxed">
-                        <strong className="text-slate-400">What it is:</strong> {it.meaning}
+                      <div className="flex flex-col gap-2">
+                        <div className="text-sm font-mono font-bold text-cyan-300">{it.name}</div>
+                        <div className="rounded-lg bg-slate-900 border border-cyan-500/30 px-3 py-1.5 text-xs font-mono text-cyan-100 leading-relaxed">
+                          <Calculator className="h-3.5 w-3.5 text-cyan-400 inline mr-1.5 -mt-0.5" />
+                          <span className="text-cyan-400 font-bold uppercase mr-1">Formula:</span>
+                          {it.formula}
+                        </div>
+                      </div>
+
+                      <p className="text-xs md:text-[13px] text-slate-200 leading-relaxed">
+                        <strong className="text-slate-400">What it measures:</strong> {it.meaning}
                       </p>
-                      <p className="text-xs text-emerald-200 leading-relaxed">
-                        <strong className="text-emerald-400">How to act:</strong> {it.action}
-                      </p>
+
+                      <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-xs text-amber-100 flex items-start gap-2 leading-relaxed">
+                        <Gauge className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                        <span>
+                          <strong className="text-amber-300 font-mono uppercase text-[11px] mr-1.5">
+                            Key Thresholds:
+                          </strong>
+                          {it.thresholds}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        <div className="rounded-lg border border-sky-500/25 bg-sky-950/15 p-3 space-y-1">
+                          <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-sky-300 uppercase">
+                            <TrendingUp className="h-3.5 w-3.5 text-sky-400" />
+                            <span>When It Rises (↑)</span>
+                          </div>
+                          <p className="text-xs text-slate-200 leading-relaxed">{it.whenRising}</p>
+                        </div>
+                        <div className="rounded-lg border border-violet-500/25 bg-violet-950/15 p-3 space-y-1">
+                          <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-violet-300 uppercase">
+                            <TrendingDown className="h-3.5 w-3.5 text-violet-400" />
+                            <span>When It Falls (↓)</span>
+                          </div>
+                          <p className="text-xs text-slate-200 leading-relaxed">{it.whenFalling}</p>
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-3 py-2 text-xs text-emerald-100 leading-relaxed">
+                        <strong className="text-emerald-300">How to Act:</strong> {it.action}
+                      </div>
                     </div>
                   ))}
+                </div>
+
+                {/* Whole-Card Synthesis Panel */}
+                <div className="rounded-xl border border-cyan-500/35 bg-gradient-to-br from-cyan-950/25 via-slate-950/80 to-emerald-950/25 p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-cyan-300 uppercase tracking-wide">
+                      <GitMerge className="h-4 w-4 text-cyan-400 shrink-0" />
+                      <span>How This Group Works Together (Cause &rarr; Effect)</span>
+                    </div>
+                    <p className="text-xs md:text-[13px] text-slate-200 leading-relaxed">
+                      {sec.howGroupWorksTogether}
+                    </p>
+                  </div>
+                  <div className="space-y-1.5 md:border-l md:border-slate-700/70 md:pl-4">
+                    <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-emerald-300 uppercase tracking-wide">
+                      <Target className="h-4 w-4 text-emerald-400 shrink-0" />
+                      <span>Whole-Card Outcome (What This Card Decides)</span>
+                    </div>
+                    <p className="text-xs md:text-[13px] text-emerald-100 leading-relaxed">
+                      {sec.wholeCardOutcome}
+                    </p>
+                  </div>
                 </div>
               </article>
             ))}
