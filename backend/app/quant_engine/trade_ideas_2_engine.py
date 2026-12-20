@@ -1957,9 +1957,15 @@ class TradeIdeas2Engine:
                 is_sh = bool(r.get("is_short_candidate"))
                 if is_sh and r.get("short_blocked_htb"):
                     continue
-                px_val = _safe_float(closes_df[tk].dropna().iloc[-1]) if (tk in closes_df.columns and not closes_df[tk].dropna().empty) else 0.0
+                if tk not in closes_df.columns:
+                    continue
+                s = closes_df[tk].dropna().astype(float)
+                if len(s) < 20:
+                    continue
+                px_val = _safe_float(s.iloc[-1])
                 if px_val <= 0:
                     continue
+                v_s = volumes_df[tk].dropna() if (not volumes_df.empty and tk in volumes_df.columns) else None
                 sc_val = float(r.get("pairing_score") or 55.0)
                 pfe_v = r.get("pfe_5d_pct_adv")
                 crowd_v = r.get("crowd_ratio_pct")
@@ -1974,9 +1980,13 @@ class TradeIdeas2Engine:
                         ticker=tk,
                         name=f"{tk} ({r.get('eisman_bucket', 'EQUITY')})",
                         asset_class="US_EQUITY",
-                        algorithm="S8",
-                        horizon="SHORT_HORIZON",
-                        live_price=px_val,
+                        algo_code="S8",
+                        algo_label="S8 • Capital Flows & PFE",
+                        theme=f"Capital Flows ({r.get('eisman_bucket') or 'EQUITY'})",
+                        order_tier="1st Order",
+                        close_s=s,
+                        spy_s=spy_s,
+                        vol_s=v_s,
                         raw_score=sc_val,
                         macro_boost=0,
                         macro_throttle=macro_throttle,
@@ -2287,8 +2297,11 @@ class TradeIdeas2Engine:
                     alarm = None
                     raw_sc = 46.0
 
+                ft_str = f"{float(float_turnover_pct):.0f}% cumulative float turnover" if float_turnover_pct is not None else "post-split float turnover tracking"
+                nd_val = sec_gates.get("net_debt_to_ebitda")
+                nd_str = f"{float(nd_val):.1f}x" if nd_val is not None else "N/A"
                 summary = (
-                    f"{tk} ({sp.get('form', 'Form 10')}) is in Stage `{stage}` with {float_turnover_pct:.0f}% cumulative float turnover and {vol_decay_ratio:.2f}x volume vs launch (Net Debt/EBITDA {sec_gates['net_debt_to_ebitda']:.1f}x). "
+                    f"{tk} ({sp.get('form', 'Form 10')}) is in Stage `{stage}` with {ft_str} and {vol_decay_ratio:.2f}x volume vs launch (Net Debt/EBITDA {nd_str}). "
                     f"Reclaiming Spin-Off Anchored VWAP (${avwap:.2f}) alongside insider Code P or 13D buying signals forced index-deletion supply exhaustion."
                 )
                 out.append(

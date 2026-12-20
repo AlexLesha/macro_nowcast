@@ -158,6 +158,35 @@ class TestPairingLabelsScoringAndEndpoints(unittest.TestCase):
         self.assertEqual(r1.json()["rotation_regime"], "PASSIVE_GROWTH_GRIND")
         self.assertEqual(r3.json()["ticker"], "NVDA")
 
+    def test_s8_build_scorecard_signature(self):
+        import pandas as pd
+        from app.quant_engine.trade_ideas_2_engine import _build_scorecard
+
+        idx = pd.date_range("2026-10-01", periods=40, freq="B")
+        s = pd.Series([100.0 + i * 0.5 for i in range(40)], index=idx)
+        spy = pd.Series([500.0 + i * 0.8 for i in range(40)], index=idx)
+        card = _build_scorecard(
+            ticker="NVDA",
+            name="NVDA (GROWTH)",
+            asset_class="US_EQUITY",
+            algo_code="S8",
+            algo_label="S8 • Capital Flows & PFE",
+            theme="Capital Flows (GROWTH)",
+            order_tier="1st Order",
+            close_s=s,
+            spy_s=spy,
+            raw_score=76.5,
+            macro_boost=0,
+            macro_throttle=1.0,
+            plain_english_summary="Test S8 summary",
+            actionable_direction="IBKR Bull Call Spread / 80Δ LEAPS",
+            invalidation_stop="Close below 20D pivot",
+            metric_tags=["CAPITAL_FLOWS_PFE", "GROWTH"],
+            is_short=False,
+        )
+        self.assertEqual(card["algorithm"], "S8")
+        self.assertEqual(card["algorithm_label"], "S8 • Capital Flows & PFE")
+
 
 if __name__ == "__main__":
     unittest.main()
