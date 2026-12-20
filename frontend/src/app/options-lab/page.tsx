@@ -5,6 +5,7 @@ import Link from "next/link";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip, ChartGuideTip } from "@/components/FinancialTooltip";
 import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { ExplainPageLink } from "@/components/ExplainPageLink";
 import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 import {
   ResponsiveContainer,
@@ -455,6 +456,7 @@ export default function OptionsLabPage() {
               >
                 {loading ? "Scanning..." : "↻ Sync Live Data"}
               </button>
+              <ExplainPageLink slug="options-lab" />
             </div>
           </div>
 

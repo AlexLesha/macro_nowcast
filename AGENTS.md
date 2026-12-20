@@ -32,4 +32,9 @@
    - **Mandatory Pre-Add Duplicate Check**: Before adding any series, external fetch, or DB write to `economy_resync.py`, audit `build_all_economy_fred_series()`, `macro_series`, `macro_liquidity_cache`, and existing stages in `economy_resync.py` to confirm it is NOT already fetched or written elsewhere. Downstream engines in `economy_resync.py` MUST hydrate from freshly committed DB rows (`force_network=False`) instead of issuing duplicate external HTTP requests or Neon writes.
    - **Options Replay Exclusion**: NEVER include Options Replay / MarketData.app options backfill tables (`options_backfill_daily_summary`, `options_strike_daily_archive`, `options_daily_replay_ledger`) in `economy_resync.py`.
 
+## Help & Tutorial Synchronization (`frontend/src/app/help/`)
+- All 5 main decision modules (`/`, `/options-lab`, `/trade-ideas-2`, `/stock-xray`, `/risk-ledger`) include an **`Explain this page`** header link opening a dedicated plain-English guide (`/help/macro-command`, `/help/options-lab`, `/help/trade-ideas`, `/help/stock-xray`, `/help/risk-ledger`) in a new browser window.
+- **Mandatory Maintenance Rule**: Whenever any indicator, metric, framework, algorithm, scanner, tab, major section, or asset-allocation rule on one of the 5 main pages meaningfully changes, **update the corresponding guide in `frontend/src/lib/helpGuidesData.ts` and schematic in `frontend/src/components/HelpDiagrams.tsx`** in the same change set so tutorials, scenarios, and next-trade guidance always reflect live behavior.
+
+
 

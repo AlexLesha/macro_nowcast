@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { ExplainPageLink } from "@/components/ExplainPageLink";
 import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
 
 type SectionTab =
@@ -628,6 +629,7 @@ function TradeIdeas2Content() {
                 <RefreshCw className={`w-3.5 h-3.5 ${loading || isBuilding ? "animate-spin" : ""}`} />
                 <span>{isBuilding ? "Building..." : loading ? "Scanning..." : "Refresh"}</span>
               </button>
+              <ExplainPageLink slug="trade-ideas" />
             </div>
           </div>
 

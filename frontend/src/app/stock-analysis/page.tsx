@@ -22,6 +22,7 @@ import {
   calculateDynamicRanks,
 } from "@/components/FinancialTooltip";
 import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
+import { ExplainPageLink } from "@/components/ExplainPageLink";
 import { SectionVerdictAdvisor } from "@/components/SectionVerdictAdvisor";
 
 type ViewMode = "BOTH" | "GRAPHS" | "TABLE";
@@ -502,6 +503,7 @@ export default function SingleStockAnalysisPage() {
               >
                 {loading ? "Analyzing..." : "Analyze Stock"}
               </button>
+              <ExplainPageLink slug="stock-xray" />
               <button
                 type="button"
                 onClick={() => {

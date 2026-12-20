@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { getApiUrl } from "@/lib/api";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { ExplainPageLink } from "@/components/ExplainPageLink";
 import { GlobalMacroRibbon } from "@/components/GlobalMacroRibbon";
 import {
   Activity,
@@ -144,6 +145,7 @@ export default function RiskLedgerPage() {
                 <RefreshCw className={`h-3.5 w-3.5 ${settling ? "animate-spin text-cyan-400" : ""}`} />
                 <span>{settling ? "Settling..." : "Settle Open Outcomes"}</span>
               </button>
+              <ExplainPageLink slug="risk-ledger" />
             </div>
           </div>
 

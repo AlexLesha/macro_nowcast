@@ -23,6 +23,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { MetricTip } from "@/components/FinancialTooltip";
+import { ExplainPageLink } from "@/components/ExplainPageLink";
 import { getApiUrl } from "@/lib/api";
 
 function toneStyles(tone?: string) {
@@ -258,6 +259,7 @@ export default function CommandCenterHomepage() {
               <span>Risk Ledger</span>
               <ChevronRight className="h-3.5 w-3.5" />
             </Link>
+            <ExplainPageLink slug="macro-command" />
           </div>
         </div>
 
