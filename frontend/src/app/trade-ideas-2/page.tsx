@@ -1388,14 +1388,22 @@ function TradeIdeas2Content() {
                     Fuses Phase 5A 78-ETF flow Z-scores with SPY Dual-Clock Black-Scholes dealer Greeks and Cboe implied correlation to classify the active liquidity regime.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => fetchCapitalFlows(true)}
-                  disabled={cfLoading}
-                  className="px-3 py-1.5 rounded-lg border border-cyan-500/50 bg-cyan-950/50 text-cyan-200 text-xs font-mono font-bold hover:bg-cyan-900/60 transition disabled:opacity-50"
-                >
-                  {cfLoading ? "Refreshing..." : "Refresh Pairing"}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href="/capital-flows"
+                    className="px-3 py-1.5 rounded-lg border border-emerald-500/50 bg-emerald-950/40 text-emerald-200 text-xs font-mono font-bold hover:bg-emerald-900/50 transition"
+                  >
+                    Inspect 60D Flow Velocity, Eisman Intra-Sector Matrix &amp; Forward Predictions &rarr;
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => fetchCapitalFlows(true)}
+                    disabled={cfLoading}
+                    className="px-3 py-1.5 rounded-lg border border-cyan-500/50 bg-cyan-950/50 text-cyan-200 text-xs font-mono font-bold hover:bg-cyan-900/60 transition disabled:opacity-50"
+                  >
+                    {cfLoading ? "Refreshing..." : "Refresh Pairing"}
+                  </button>
+                </div>
               </div>
 
               {!cfRegime ? (

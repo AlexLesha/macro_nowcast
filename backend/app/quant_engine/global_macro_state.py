@@ -355,6 +355,7 @@ class GlobalMacroStateManager:
                 "cross_asset_alpha": _cross_asset_alpha_summary_safe(),
                 "prometheus_signals": _prometheus_signals_summary_safe(),
                 "leading_indicators": _leading_indicators_summary_safe(),
+                "capital_flows_state": _capital_flows_state_safe(),
                 "kiss_lite_summary": kiss_lite_summary,
                 "funding_plumbing": funding_plumbing,
                 "early_risk_off_circuit_breaker": circuit_breaker,
@@ -389,6 +390,7 @@ class GlobalMacroStateManager:
                 "options_and_dealer_positioning": {"opex_phase": "DATA_UNAVAILABLE"},
                 "prometheus_signals": _prometheus_signals_summary_safe(),
                 "leading_indicators": _leading_indicators_summary_safe(),
+                "capital_flows_state": _capital_flows_state_safe(),
                 "early_risk_off_circuit_breaker": {"status": "DATA_UNAVAILABLE", "triggers_fired": []},
                 "_cache_tier": "data_unavailable",
                 "_cache_age_sec": 0.0,
@@ -477,3 +479,30 @@ def _leading_indicators_summary_safe() -> Dict[str, Any]:
         return LeadingAlphaSynthesizer.get_summary_for_global_state()
     except Exception:
         return {}
+
+
+def _capital_flows_state_safe() -> Dict[str, Any]:
+    """Reads compact Capital Flows & Transition Ledger summary strictly from DB (<5ms, zero network calls)."""
+    try:
+        try:
+            from app.models.db_models import CapitalFlowSnapshot, RotationTransitionLedger
+        except ImportError:
+            from backend.app.models.db_models import CapitalFlowSnapshot, RotationTransitionLedger
+        with SessionLocal() as db:
+            snap = db.query(CapitalFlowSnapshot).order_by(CapitalFlowSnapshot.as_of_date.desc()).first()
+            ledger = db.query(RotationTransitionLedger).order_by(RotationTransitionLedger.as_of_date.desc()).first()
+            if snap is None and ledger is None:
+                return {"status": "DATA_UNAVAILABLE"}
+            return {
+                "as_of_date": snap.as_of_date.isoformat() if snap else (ledger.as_of_date.isoformat() if ledger else None),
+                "rotation_regime": snap.rotation_regime if snap else (ledger.active_regime if ledger else "DATA_UNAVAILABLE"),
+                "convergence_status": ledger.convergence_status if ledger else "DATA_UNAVAILABLE",
+                "growth_flow_z_5d": snap.growth_flow_z_5d if snap else None,
+                "cyclical_flow_z_5d": snap.cyclical_flow_z_5d if snap else None,
+                "safety_flow_z_5d": snap.safety_flow_z_5d if snap else None,
+                "leveraged_eod_rebalance_bn": snap.leveraged_eod_rebalance_bn if snap else None,
+                "tactical_next_regime": ledger.tactical_next_regime if ledger else "DATA_UNAVAILABLE",
+                "structural_next_regime": ledger.structural_next_regime if ledger else "DATA_UNAVAILABLE",
+            }
+    except Exception:
+        return {"status": "DATA_UNAVAILABLE"}

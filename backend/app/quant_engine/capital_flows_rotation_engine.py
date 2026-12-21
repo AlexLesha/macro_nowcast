@@ -20,7 +20,7 @@ import json
 import logging
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 try:
     from app.db.historical_policy import compute_semantic_hash
     from app.db.stock_compressed_store import StockCompressedStore
-    from app.ingestion.institutional_etf_client import INSTITUTIONAL_ETF_UNIVERSE
+    from app.ingestion.institutional_etf_client import InstitutionalEtfClient
     from app.models.db_models import (
         CapitalFlowSnapshot,
         EtfConstituentWeight,
@@ -43,7 +43,7 @@ try:
 except ImportError:
     from backend.app.db.historical_policy import compute_semantic_hash
     from backend.app.db.stock_compressed_store import StockCompressedStore
-    from backend.app.ingestion.institutional_etf_client import INSTITUTIONAL_ETF_UNIVERSE
+    from backend.app.ingestion.institutional_etf_client import InstitutionalEtfClient
     from backend.app.models.db_models import (
         CapitalFlowSnapshot,
         EtfConstituentWeight,
@@ -54,34 +54,7 @@ except ImportError:
 
 logger = logging.getLogger("macropulse.capital_flows")
 
-SLEEVE_FLOW_GROUPS: Dict[str, List[str]] = {
-    "GROWTH": ["QQQ", "IWF", "VUG", "XLK", "SOXX", "SMH", "IGV", "MTUM"],
-    "CYCLICAL": ["XLI", "XLE", "XLF", "XLB", "IWM", "RSP", "PAVE", "GRID", "XME", "KRE"],
-    "SAFETY": ["XLP", "XLV", "XLU", "USMV", "SPLV", "QUAL", "SGOV"],
-    "THEMATIC_ACTIVE": ["BAI", "AIQ", "CIBR", "ARKK", "THRO", "URA"],
-    "CORE_INDEX": ["SPY", "IVV", "VOO", "VTI", "QQQ", "IWM", "RSP"],
-}
-
-_BEAR_CAP_ETFS = ("SQQQ", "SOXS", "SPXU")
-_BULL_CAP_ETFS = ("TQQQ", "SOXL", "UPRO")
-
-_DEFENSIVE_GICS_KEYWORDS = (
-    "consumer staples",
-    "utilities",
-    "pharmaceutical",
-    "biotech",
-    "insurance",
-    "exchange",
-    "food",
-    "beverage",
-    "household",
-    "tobacco",
-    "telecom",
-    "health care providers",
-    "electric",
-    "water",
-    "multi-utilities",
-)
+_DEFENSIVE_SECTOR_NAMES = frozenset({"consumer staples", "utilities", "health care"})
 
 _BOOTSTRAP_CACHE_KEY = "etf_bootstrap_ohlcv_v1"
 _BOOTSTRAP_TTL_SEC = 6 * 3600
@@ -113,6 +86,64 @@ def _rolling_z_last(series: pd.Series, window: int = 60, min_periods: int = 10) 
     return round((float(tail.iloc[-1]) - float(tail.mean())) / std, 3)
 
 
+def _load_registry_groups(db: Session) -> Dict[str, Any]:
+    """Builds sleeve groups and Bear/Bull counterpart pairs dynamically from `etf_universe_registry`."""
+    universe = InstitutionalEtfClient.get_universe(db)
+    sleeve_groups: Dict[str, List[str]] = {
+        "GROWTH": [],
+        "CYCLICAL": [],
+        "SAFETY": [],
+        "THEMATIC_ACTIVE": [],
+        "CORE_INDEX": [],
+    }
+    bear_bull_pairs: List[Tuple[str, str]] = []
+    seen_pairs: Set[Tuple[str, str]] = set()
+    for tk, meta in universe.items():
+        sl = str(meta.get("sleeve") or "").upper()
+        if sl in sleeve_groups:
+            sleeve_groups[sl].append(tk)
+        counterpart = meta.get("pair_counterpart_ticker")
+        lev = float(meta.get("leverage_factor") or 1.0)
+        if counterpart and lev < 0:
+            pair = (tk, str(counterpart).upper())
+            if pair not in seen_pairs:
+                seen_pairs.add(pair)
+                bear_bull_pairs.append(pair)
+    return {
+        "universe": universe,
+        "sleeve_groups": sleeve_groups,
+        "bear_bull_pairs": bear_bull_pairs,
+    }
+
+
+def _load_defensive_gics_lookup(db: Optional[Session]) -> Tuple[Set[str], Set[str]]:
+    """Queries `gics_industries` DB table for defensive sector/industry classifications."""
+    def_sectors: Set[str] = set(_DEFENSIVE_SECTOR_NAMES)
+    def_industries: Set[str] = set()
+    if db is None:
+        return def_sectors, def_industries
+    try:
+        rows = db.query(
+            GicsIndustry.sector_name,
+            GicsIndustry.industry_group_name,
+            GicsIndustry.industry_name,
+        ).all()
+        for sec, grp, ind in rows:
+            sec_l = (sec or "").strip().lower()
+            grp_l = (grp or "").strip().lower()
+            ind_l = (ind or "").strip().lower()
+            if sec_l in _DEFENSIVE_SECTOR_NAMES:
+                def_sectors.add(sec_l)
+                if ind_l:
+                    def_industries.add(ind_l)
+            elif "insurance" in grp_l or "insurance" in ind_l or "telecommunication" in grp_l:
+                if ind_l:
+                    def_industries.add(ind_l)
+    except Exception:
+        pass
+    return def_sectors, def_industries
+
+
 def classify_eisman_bucket(
     beta_1y: Optional[float],
     rev_growth_yoy_pct: Optional[float],
@@ -122,14 +153,23 @@ def classify_eisman_bucket(
     gics_sector: Optional[str],
     gics_industry: Optional[str],
     rev_vol_low: bool = False,
+    defensive_sectors: Optional[Set[str]] = None,
+    defensive_industries: Optional[Set[str]] = None,
 ) -> str:
     """
     Deterministic Eisman intra-sector Growth / Cyclical / Safety classifier
-    driven strictly by database fundamentals & empirical beta (zero ticker lists).
+    driven strictly by database fundamentals, `gics_industries` & empirical beta.
     """
     sec_l = (gics_sector or "").strip().lower()
     ind_l = (gics_industry or "").strip().lower()
-    is_defensive_gics = any(kw in sec_l or kw in ind_l for kw in _DEFENSIVE_GICS_KEYWORDS)
+    def_secs = defensive_sectors if defensive_sectors is not None else _DEFENSIVE_SECTOR_NAMES
+    def_inds = defensive_industries or set()
+    is_defensive_gics = (
+        sec_l in def_secs
+        or ind_l in def_inds
+        or "insurance" in ind_l
+        or "exchange" in ind_l
+    )
 
     if beta_1y is not None and beta_1y <= 0.80 and (rev_vol_low or is_defensive_gics):
         return "SAFETY"
@@ -170,10 +210,10 @@ class CapitalFlowsRotationEngine:
     """Computes sleeve flow Z-scores, leveraged EOD rebalance, PFE_5d, crowding, super-nodes & Eisman spreads."""
 
     @classmethod
-    def _load_bootstrap_proxy_panel(cls) -> Tuple[pd.DataFrame, Optional[date]]:
+    def _load_bootstrap_proxy_panel(cls, tickers: Optional[List[str]] = None) -> Tuple[pd.DataFrame, Optional[date]]:
         """
         Loads or fetches 90-day daily dollar-volume-weighted flow proxy matrix
-        (`daily_return * close * volume`) for all 78 tracked ETFs, cached 6h.
+        (`daily_return * close * volume`) for all active registry ETFs, cached 6h.
         """
         try:
             cached = StockCompressedStore.get_macro_liquidity_payload(
@@ -186,9 +226,9 @@ class CapitalFlowsRotationEngine:
         except Exception:
             pass
 
-        tickers = list(INSTITUTIONAL_ETF_UNIVERSE.keys())
+        dl_tickers = list(tickers) if tickers else list(InstitutionalEtfClient.get_universe().keys())
         try:
-            px = yf.download(tickers, period="6mo", interval="1d", progress=False, auto_adjust=True, threads=True)
+            px = yf.download(dl_tickers, period="6mo", interval="1d", progress=False, auto_adjust=True, threads=True)
         except Exception as exc:
             logger.warning(f"[CapitalFlows] Bootstrap OHLCV download error: {exc}")
             return pd.DataFrame(), None
@@ -221,6 +261,12 @@ class CapitalFlowsRotationEngine:
     # -----------------------------------------------------------------------
     @classmethod
     def compute_sleeve_flow_scores(cls, db: Session) -> Dict[str, Any]:
+        reg = _load_registry_groups(db)
+        sleeve_groups: Dict[str, List[str]] = reg["sleeve_groups"]
+        bear_bull_pairs: List[Tuple[str, str]] = reg["bear_bull_pairs"]
+        bear_etfs = [p[0] for p in bear_bull_pairs]
+        bull_etfs = [p[1] for p in bear_bull_pairs]
+
         # Count distinct trading dates with non-null net_flow_usd
         flow_dates_count = int(
             db.query(func.count(func.distinct(EtfDailyFlow.trade_date)))
@@ -282,7 +328,7 @@ class CapitalFlowsRotationEngine:
         else:
             flow_mode = "BOOTSTRAP_PRICE_PROXY"
             warmup_days_remaining = max(0, _MIN_FLOW_HISTORY_DAYS - flow_dates_count)
-            flow_df, proxy_date = cls._load_bootstrap_proxy_panel()
+            flow_df, proxy_date = cls._load_bootstrap_proxy_panel(tickers=list(reg["universe"].keys()))
             if latest_trade_date is None:
                 latest_trade_date = proxy_date
             if not flow_df.empty:
@@ -292,7 +338,7 @@ class CapitalFlowsRotationEngine:
                 }
 
         if not flow_df.empty:
-            for sleeve_name, members in SLEEVE_FLOW_GROUPS.items():
+            for sleeve_name, members in sleeve_groups.items():
                 cols = [c for c in members if c in flow_df.columns]
                 if not cols:
                     sleeve_metrics[sleeve_name] = {
@@ -312,14 +358,14 @@ class CapitalFlowsRotationEngine:
                     "z_20d": _rolling_z_last(roll_20, window=60, min_periods=15),
                 }
 
-            # Bear/Bull Capitulation Ratio across SQQQ+SOXS+SPXU vs TQQQ+SOXL+UPRO
-            bear_5d_sum = sum(max(0.0, float(etf_5d_flows.get(t, 0.0))) for t in _BEAR_CAP_ETFS)
-            bull_5d_sum = sum(max(0.0, float(etf_5d_flows.get(t, 0.0))) for t in _BULL_CAP_ETFS)
+            # Bear/Bull Capitulation Ratio derived dynamically from DB pair_counterpart_ticker
+            bear_5d_sum = sum(max(0.0, float(etf_5d_flows.get(t, 0.0))) for t in bear_etfs)
+            bull_5d_sum = sum(max(0.0, float(etf_5d_flows.get(t, 0.0))) for t in bull_etfs)
             if bull_5d_sum > 0 and bear_5d_sum > 0:
                 bear_bull_ratio = round(bear_5d_sum / bull_5d_sum, 3)
             else:
-                bear_aum = sum(float(etf_aums.get(t, 0.0)) for t in _BEAR_CAP_ETFS)
-                bull_aum = sum(float(etf_aums.get(t, 0.0)) for t in _BULL_CAP_ETFS)
+                bear_aum = sum(float(etf_aums.get(t, 0.0)) for t in bear_etfs)
+                bull_aum = sum(float(etf_aums.get(t, 0.0)) for t in bull_etfs)
                 if bull_aum > 0:
                     bear_bull_ratio = round(bear_aum / bull_aum, 3)
 
@@ -432,12 +478,91 @@ class CapitalFlowsRotationEngine:
         return out
 
     @classmethod
+    def compute_weight_drift(
+        cls,
+        db: Session,
+        stock_tickers: List[str],
+        etf_aums: Optional[Dict[str, float]] = None,
+        as_of_date: Optional[date] = None,
+    ) -> Dict[str, Dict[str, Any]]:
+        """
+        Computes 4-week (>=28d) and 12-week (>=84d) AUM-weighted constituent index weight drift
+        in basis points from historical weekly snapshots in `etf_constituent_weights`.
+        Returns `None` with `drift_status: "WARMING_UP"` when <28 days of history exist.
+        """
+        if not stock_tickers:
+            return {}
+        clean_tks = sorted({str(t).strip().upper() for t in stock_tickers if t})
+        q = db.query(
+            EtfConstituentWeight.stock_ticker,
+            EtfConstituentWeight.etf_ticker,
+            EtfConstituentWeight.as_of_date,
+            EtfConstituentWeight.weight_pct,
+        ).filter(EtfConstituentWeight.stock_ticker.in_(clean_tks))
+        if as_of_date is not None:
+            q = q.filter(EtfConstituentWeight.as_of_date <= as_of_date)
+        rows = q.order_by(EtfConstituentWeight.as_of_date.desc()).all()
+
+        # Group: stock -> etf -> list[(date, weight_pct)] sorted descending
+        hist: Dict[str, Dict[str, List[Tuple[date, float]]]] = {}
+        for st, etf, dt, wt in rows:
+            if dt is None or wt is None:
+                continue
+            hist.setdefault(st, {}).setdefault(etf, []).append((dt, float(wt)))
+
+        aum_map = etf_aums or {}
+        out: Dict[str, Dict[str, Any]] = {}
+        for tk in clean_tks:
+            etf_hist = hist.get(tk) or {}
+            deltas_4w: List[Tuple[str, float]] = []
+            deltas_12w: List[Tuple[str, float]] = []
+            for etf, pts in etf_hist.items():
+                if len(pts) < 2:
+                    continue
+                t_now, w_now = pts[0]
+                cutoff_4w = t_now - timedelta(days=28)
+                cutoff_12w = t_now - timedelta(days=84)
+                pt_4w = next((p for p in pts[1:] if p[0] <= cutoff_4w), None)
+                pt_12w = next((p for p in pts[1:] if p[0] <= cutoff_12w), None)
+                if pt_4w is not None:
+                    deltas_4w.append((etf, w_now - pt_4w[1]))
+                if pt_12w is not None:
+                    deltas_12w.append((etf, w_now - pt_12w[1]))
+
+            def _agg_bps(deltas: List[Tuple[str, float]]) -> Optional[float]:
+                if not deltas:
+                    return None
+                aum_total = sum(float(aum_map.get(e) or 0.0) for e, _ in deltas if float(aum_map.get(e) or 0.0) > 0)
+                if aum_total > 0 and all(float(aum_map.get(e) or 0.0) > 0 for e, _ in deltas):
+                    weighted_delta_pct = sum((float(aum_map[e]) / aum_total) * d for e, d in deltas)
+                else:
+                    weighted_delta_pct = sum(d for _, d in deltas)
+                return round(weighted_delta_pct * 100.0, 2)
+
+            d4 = _agg_bps(deltas_4w)
+            d12 = _agg_bps(deltas_12w)
+            if d4 is None and d12 is None:
+                status = "WARMING_UP"
+            elif d12 is not None:
+                status = "ACTIVE_12W"
+            else:
+                status = "ACTIVE_4W"
+
+            out[tk] = {
+                "weight_drift_4w_bps": d4,
+                "weight_drift_12w_bps": d12,
+                "drift_status": status,
+            }
+        return out
+
+    @classmethod
     def compute_stock_pfe_and_crowding(
         cls,
         db: Session,
         etf_5d_flows: Dict[str, float],
         etf_aums: Dict[str, float],
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+        universe = InstitutionalEtfClient.get_universe(db)
         # Load latest snapshot date per equity ETF
         latest_wt_subq = (
             db.query(
@@ -462,7 +587,7 @@ class CapitalFlowsRotationEngine:
         # Aggregate holdings per stock (excluding leveraged/inverse swap funds & bond/cash ETFs)
         by_stock: Dict[str, List[Dict[str, Any]]] = {}
         for r in wt_rows:
-            emeta = INSTITUTIONAL_ETF_UNIVERSE.get(r.etf_ticker)
+            emeta = universe.get(r.etf_ticker)
             if not emeta or not emeta.get("has_equity_holdings"):
                 continue
             by_stock.setdefault(r.stock_ticker, []).append({
@@ -520,6 +645,7 @@ class CapitalFlowsRotationEngine:
             logger.warning(f"[CapitalFlows] Constituent ADV download note: {exc}")
 
         fund_map = cls._load_constituent_fundamentals(ranked_tickers, db)
+        drift_map = cls.compute_weight_drift(db, ranked_tickers, etf_aums=etf_aums)
 
         records: List[Dict[str, Any]] = []
         for tk in ranked_tickers:
@@ -537,6 +663,7 @@ class CapitalFlowsRotationEngine:
             )
 
             finfo = fund_map.get(tk) or {}
+            dinfo = drift_map.get(tk) or {"weight_drift_4w_bps": None, "weight_drift_12w_bps": None, "drift_status": "WARMING_UP"}
             ff_cap = finfo.get("free_float_cap_usd")
             crowd_ratio_pct = (
                 round((etf_owned_usd / ff_cap) * 100.0, 2)
@@ -564,6 +691,9 @@ class CapitalFlowsRotationEngine:
                 "pfe_5d_pct_adv": pfe_5d_pct_adv,
                 "etf_owned_usd": round(etf_owned_usd, 2),
                 "crowd_ratio_pct": crowd_ratio_pct,
+                "weight_drift_4w_bps": dinfo["weight_drift_4w_bps"],
+                "weight_drift_12w_bps": dinfo["weight_drift_12w_bps"],
+                "drift_status": dinfo["drift_status"],
                 "is_super_node": is_super_node,
                 "ret_20d_pct": ret_20d_map.get(tk),
                 "beta_1y": beta_use,
@@ -615,6 +745,7 @@ class CapitalFlowsRotationEngine:
             if len(vals) >= 3
         }
 
+        def_sectors, def_industries = _load_defensive_gics_lookup(db)
         bucket_rets: Dict[str, Dict[str, List[float]]] = {}
         for r in stock_records:
             sec = r.get("sector") or "Unclassified"
@@ -626,6 +757,8 @@ class CapitalFlowsRotationEngine:
                 sector_pe_p67=pe_p67_map.get(sec),
                 gics_sector=sec,
                 gics_industry=r.get("industry"),
+                defensive_sectors=def_sectors,
+                defensive_industries=def_industries,
             )
             r["eisman_bucket"] = bucket
             if r.get("ret_20d_pct") is not None:

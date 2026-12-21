@@ -1583,6 +1583,30 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "5D Creations (SQQQ+SOXS+SPXU) ÷ 5D Creations (TQQQ+SOXL+UPRO)",
     explanation: "Measures retail/tactical hedging capitulation into 3x inverse funds relative to 3x bull funds; spikes flag coiled snapback setups.",
   },
+  "BEAR/BULL RATIO": {
+    formula: "5D Flow & AUM Ratio of Inverse ETFs (SQQQ/SOXS/SPXU) ÷ Bull Counterparts (TQQQ/SOXL/UPRO)",
+    explanation: "Flags hedging capitulation when inverse-ETF demand spikes relative to bull-ETF demand; extremes (>=2.0x) often precede snapback rallies.",
+  },
+  "WEIGHT DRIFT": {
+    formula: "Σ [(AUM_e ÷ Total AUM) × (Weight_now − Weight_t-4w/12w)] × 100  [bps]",
+    explanation: "4-week / 12-week change in a stock's AUM-weighted index footprint across tracked ETFs. Positive drift attracts persistent passive bids.",
+  },
+  "EISMAN SPREAD": {
+    formula: "Safety 20D Return % − Cyclical (or Growth) 20D Return %  within the same GICS Sector",
+    explanation: "Tracks whether institutional managers are quietly rotating into Safety stocks inside each sector before headline sector ETFs roll over.",
+  },
+  "BUYBACK BLACKOUT": {
+    formula: "SEC Rule 10b-18 Quarterly Pre-Earnings Window (Quarter-End −15d through Post-Quarter +20d)",
+    explanation: "Quarterly pre-earnings window when corporations cannot repurchase shares, temporarily removing a major price-insensitive bid from equities.",
+  },
+  "HYDRAULIC SUPER-NODE": {
+    formula: "≥ 3 Tracked ETFs at ≥ 2.0% Weight OR Crowd Ratio ≥ 20% across ≥ 2 Sleeves",
+    explanation: "Stock held heavily across multiple overlapping ETF mandates, amplifying both passive creation inflows and redemption outflows.",
+  },
+  "CROWDED EXIT": {
+    formula: "High Passive Float Crowding (Crowd Ratio %) + Negative PFE_5d Outflows",
+    explanation: "Stock with extreme passive float crowding experiencing net ETF outflows — vulnerable to mechanical liquidation traps.",
+  },
 };
 
 export interface MetricTipProps {

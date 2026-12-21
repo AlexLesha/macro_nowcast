@@ -382,9 +382,14 @@ class RefreshPipelineOrchestrator:
                     res = CapitalFlowsRotationEngine.compute_and_persist_snapshot(cf_db)
                     try:
                         from app.quant_engine.options_flow_pairing import OptionsFlowPairingEngine
-                        OptionsFlowPairingEngine.get_regime_payload(force_refresh=True)
+                        reg_res = OptionsFlowPairingEngine.get_regime_payload(force_refresh=True)
+                        from app.quant_engine.capital_flows_workstation_engine import CapitalFlowsWorkstationEngine
+                        CapitalFlowsWorkstationEngine.persist_daily_workstation_ledgers(
+                            cf_db,
+                            pairing_items=(reg_res or {}).get("etf_options_pairings") or [],
+                        )
                     except Exception as p5b_err:
-                        logger.warning(f"OptionsFlowPairingEngine refresh notice: {p5b_err}")
+                        logger.warning(f"OptionsFlowPairingEngine / Workstation ledger refresh notice: {p5b_err}")
                     return res
                 except Exception as e:
                     if cf_db:

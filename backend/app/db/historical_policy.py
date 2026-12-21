@@ -17,10 +17,15 @@ Policy:
 3. Full Historical Economy Resync:
    Explicitly opted-in via `full_historical_resync=True` from the dedicated
    Economy Historical Resync endpoint, still skipping identical values.
-4. Append-Only Non-Revisable Market Tables (Phase 5A):
-   `etf_daily_flows` and `etf_constituent_weights` are strictly append-only
-   market-settled tables (never overwrite past settled dates during Global
-   Refresh; excluded from `economy_resync.py`).
+4. Append-Only Non-Revisable Market Tables (Phase 5A / 5C-1):
+   `etf_daily_flows`, `etf_constituent_weights`, `etf_options_pairing_history`,
+   and `rotation_transition_ledger` are strictly append-only settled tables
+   (never overwrite past settled dates during routine updates; excluded from
+   Options Replay).
+5. Slow Structural DB Tables (Phase 5C-1):
+   `etf_universe_registry` and `gics_industries` are structural reference
+   tables stored in the DB (never refreshed in routine daily loops unless empty
+   or explicitly requested).
 """
 
 import hashlib
@@ -31,11 +36,21 @@ from typing import Any, FrozenSet, Optional
 
 REVISABLE_LOOKBACK_DAYS = 90  # 3-month revision window for Global Refresh
 
-# Market-settled tables that are strictly append-only (never overwritten past release,
-# excluded from economy_resync.py because they are market data, not agency macro series).
-APPEND_ONLY_MARKET_TABLES: FrozenSet[str] = frozenset({
+# Settled tables that are strictly append-only (never overwritten past release).
+APPEND_ONLY_SETTLED_TABLES: FrozenSet[str] = frozenset({
     "etf_daily_flows",
     "etf_constituent_weights",
+    "etf_options_pairing_history",
+    "rotation_transition_ledger",
+})
+
+# Backward-compatible alias used by Phase 5A tests & callers.
+APPEND_ONLY_MARKET_TABLES: FrozenSet[str] = APPEND_ONLY_SETTLED_TABLES
+
+# Slow/structural reference tables (never refreshed in routine daily loops).
+SLOW_STRUCTURAL_DB_TABLES: FrozenSet[str] = frozenset({
+    "etf_universe_registry",
+    "gics_industries",
 })
 
 # Market-settled / final-on-release series that NEVER revise past release

@@ -1078,6 +1078,67 @@ async def get_capital_flows_stock_footprint(ticker: str):
     return _sanitize_floats(await asyncio.to_thread(OptionsFlowPairingEngine.get_stock_footprint, ticker))
 
 
+@app.get("/api/v1/capital-flows/workstation")
+@app.get("/api/capital-flows/workstation")
+async def get_capital_flows_workstation():
+    """Phase 5C-1: Unified Module 6 workstation payload hydrated strictly from DB tables & caches (<250ms)."""
+    import asyncio
+    try:
+        from app.db import SessionLocal
+        from app.quant_engine.capital_flows_workstation_engine import CapitalFlowsWorkstationEngine
+    except ImportError:
+        from backend.app.db import SessionLocal
+        from backend.app.quant_engine.capital_flows_workstation_engine import CapitalFlowsWorkstationEngine
+
+    def _run():
+        with SessionLocal() as db:
+            return CapitalFlowsWorkstationEngine.build_workstation_payload(db)
+
+    return _sanitize_floats(await asyncio.to_thread(_run))
+
+
+@app.post("/api/v1/capital-flows/refresh")
+@app.post("/api/capital-flows/refresh")
+async def refresh_capital_flows_workstation(payload: Optional[dict] = None):
+    """Phase 5C-1: Incremental today-only Capital Flows refresh with 60-second cooldown."""
+    import asyncio
+    try:
+        from app.db import SessionLocal
+        from app.quant_engine.capital_flows_workstation_engine import CapitalFlowsWorkstationEngine
+    except ImportError:
+        from backend.app.db import SessionLocal
+        from backend.app.quant_engine.capital_flows_workstation_engine import CapitalFlowsWorkstationEngine
+
+    sync_weights = bool((payload or {}).get("sync_weights", False))
+
+    def _run():
+        with SessionLocal() as db:
+            return CapitalFlowsWorkstationEngine.run_incremental_refresh(db, sync_weights=sync_weights)
+
+    return _sanitize_floats(await asyncio.to_thread(_run))
+
+
+@app.post("/api/v1/capital-flows/log-signal")
+@app.post("/api/capital-flows/log-signal")
+async def log_capital_flows_signal(payload: dict):
+    """Phase 5C-1: Logs a Module 6 Capital Flows setup directly into append-only `signal_ledger`."""
+    import asyncio
+    try:
+        from app.quant_engine.risk_budget_engine import RiskBudgetEngine
+    except ImportError:
+        from backend.app.quant_engine.risk_budget_engine import RiskBudgetEngine
+
+    req = dict(payload or {})
+    req.setdefault("engine_source", "CAPITAL_FLOWS_M6")
+    try:
+        created = await asyncio.to_thread(RiskBudgetEngine.log_signal, req)
+        return {"status": "ok", "signal": _sanitize_floats(created)}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"{type(exc).__name__}: {exc}")
+
+
 # ==============================================================================
 # REGISTER FALLBACK API ROUTER AFTER DYNAMIC ENDPOINTS (FIXES ROUTE SHADOWING)
 # ==============================================================================

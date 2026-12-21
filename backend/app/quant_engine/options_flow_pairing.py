@@ -30,15 +30,17 @@ try:
     from app.db.historical_policy import compute_semantic_hash
     from app.db.stock_compressed_store import StockCompressedStore
     from app.ingestion.ibkr_borrow_client import IBKRBorrowClient
-    from app.ingestion.institutional_etf_client import INSTITUTIONAL_ETF_UNIVERSE
+    from app.ingestion.institutional_etf_client import InstitutionalEtfClient
     from app.models.db_models import (
         CapitalFlowSnapshot,
         EtfConstituentWeight,
         EtfDailyFlow,
+        EtfOptionsPairingHistory,
+        GicsIndustry,
+        MacroSeries,
         OptionsVolHistory,
     )
     from app.quant_engine.capital_flows_rotation_engine import (
-        SLEEVE_FLOW_GROUPS,
         CapitalFlowsRotationEngine,
     )
     from app.quant_engine.options_dual_clock import (
@@ -53,15 +55,17 @@ except ImportError:
     from backend.app.db.historical_policy import compute_semantic_hash
     from backend.app.db.stock_compressed_store import StockCompressedStore
     from backend.app.ingestion.ibkr_borrow_client import IBKRBorrowClient
-    from backend.app.ingestion.institutional_etf_client import INSTITUTIONAL_ETF_UNIVERSE
+    from backend.app.ingestion.institutional_etf_client import InstitutionalEtfClient
     from backend.app.models.db_models import (
         CapitalFlowSnapshot,
         EtfConstituentWeight,
         EtfDailyFlow,
+        EtfOptionsPairingHistory,
+        GicsIndustry,
+        MacroSeries,
         OptionsVolHistory,
     )
     from backend.app.quant_engine.capital_flows_rotation_engine import (
-        SLEEVE_FLOW_GROUPS,
         CapitalFlowsRotationEngine,
     )
     from backend.app.quant_engine.options_dual_clock import (
@@ -74,37 +78,10 @@ except ImportError:
 
 logger = logging.getLogger("macropulse.options_flow_pairing")
 
-KEY_ROTATION_ETFS: List[str] = [
-    "SPY", "QQQ", "IWM", "XLK", "SMH", "XLI", "XLE",
-    "XLF", "XLP", "XLV", "XLU", "CIBR", "PAVE", "GRID",
-]
-
-SECTOR_TO_PRIMARY_ETF: Dict[str, str] = {
-    "information technology": "XLK",
-    "technology": "XLK",
-    "semiconductors": "SMH",
-    "financials": "XLF",
-    "financial services": "XLF",
-    "industrials": "XLI",
-    "energy": "XLE",
-    "health care": "XLV",
-    "healthcare": "XLV",
-    "consumer staples": "XLP",
-    "consumer defensive": "XLP",
-    "utilities": "XLU",
-    "communication services": "QQQ",
-    "consumer discretionary": "QQQ",
-    "consumer cyclical": "QQQ",
-    "materials": "XLI",
-    "basic materials": "XLI",
-    "real estate": "XLF",
-}
-
 _ETF_PAIRING_CACHE_KEY = "etf_options_pairing_v1"
 _STOCK_PAIRING_CACHE_KEY = "stock_options_pairing_v1"
 _REGIME_MASTER_CACHE_KEY = "capital_flows_regime_master_v1"
 _SPY_RSP_CACHE_KEY = "cf_spy_rsp_50dma_v1"
-_RISK_FREE_FALLBACK = 0.045
 
 
 def _sf(v: Any, digits: int = 2) -> Optional[float]:
@@ -126,14 +103,96 @@ def _ttl_seconds(market_ttl: int, off_hours_ttl: int = 12 * 3600) -> int:
         return off_hours_ttl
 
 
-def _resolve_primary_sector_etf(sector: Optional[str], industry: Optional[str]) -> str:
+def _get_live_risk_free_rate(db: Session) -> Optional[float]:
+    """Reads live 3M Treasury / Fed Funds rate from DB `macro_series` (zero hardcoded fallback)."""
+    for sid in ("DGS3MO", "DFF"):
+        try:
+            row = (
+                db.query(MacroSeries.value)
+                .filter(MacroSeries.series_id == sid, MacroSeries.value.isnot(None))
+                .order_by(MacroSeries.date.desc())
+                .first()
+            )
+            if row and row[0] is not None:
+                val = float(row[0])
+                if not math.isnan(val) and not math.isinf(val):
+                    return round(val / 100.0, 6) if val > 0.5 else round(val, 6)
+        except Exception:
+            continue
+    return None
+
+
+def _get_pairing_etfs_from_db(db: Session) -> List[str]:
+    """Loads core pairing ETFs (`is_pairing_etf == True`) from `etf_universe_registry`."""
+    universe = InstitutionalEtfClient.get_universe(db)
+    tks = [tk for tk, meta in universe.items() if meta.get("is_pairing_etf")]
+    return sorted(tks) if tks else sorted(universe.keys())[:14]
+
+
+def _load_sector_to_etf_map(db: Session) -> Dict[str, str]:
+    """Builds lowercase sector/industry -> primary ETF mapping strictly from DB."""
+    mapping: Dict[str, str] = {}
+    try:
+        for r in db.query(GicsIndustry.sector_name, GicsIndustry.industry_name, GicsIndustry.benchmark_etf).all():
+            if not r.benchmark_etf:
+                continue
+            etf = str(r.benchmark_etf).upper()
+            if r.sector_name:
+                mapping.setdefault(r.sector_name.strip().lower(), etf)
+            if r.industry_name:
+                mapping.setdefault(r.industry_name.strip().lower(), etf)
+    except Exception:
+        pass
+    try:
+        universe = InstitutionalEtfClient.get_universe(db)
+        for tk, meta in universe.items():
+            sec = meta.get("primary_gics_sector")
+            if sec:
+                mapping[str(sec).strip().lower()] = tk
+    except Exception:
+        pass
+    return mapping
+
+
+def _resolve_primary_sector_etf(
+    sector: Optional[str],
+    industry: Optional[str],
+    db: Optional[Session] = None,
+    sector_etf_map: Optional[Dict[str, str]] = None,
+) -> str:
+    smap = sector_etf_map
+    if smap is None:
+        if db is not None:
+            smap = _load_sector_to_etf_map(db)
+        else:
+            try:
+                with SessionLocal() as session:
+                    smap = _load_sector_to_etf_map(session)
+            except Exception:
+                smap = {}
+
     ind_l = (industry or "").strip().lower()
-    if "semiconductor" in ind_l:
-        return "SMH"
-    if "cyber" in ind_l or "security software" in ind_l:
-        return "CIBR"
+    if ind_l and ind_l in smap:
+        return smap[ind_l]
+    if "semiconductor" in ind_l and "semiconductors" in smap:
+        return smap["semiconductors"]
+
     sec_l = (sector or "").strip().lower()
-    return SECTOR_TO_PRIMARY_ETF.get(sec_l, "SPY")
+    if sec_l and sec_l in smap:
+        return smap[sec_l]
+    # Common yfinance sector alias resolution via DB keys
+    alias_map = {
+        "technology": "information technology",
+        "healthcare": "health care",
+        "financial services": "financials",
+        "consumer defensive": "consumer staples",
+        "consumer cyclical": "consumer discretionary",
+        "basic materials": "materials",
+    }
+    aliased = alias_map.get(sec_l)
+    if aliased and aliased in smap:
+        return smap[aliased]
+    return "SPY"
 
 
 # ---------------------------------------------------------------------------
@@ -483,7 +542,11 @@ def classify_rotation_regime(
     }
 
 
-def _fetch_30d_option_chain_metrics(ticker: str, spot_hint: Optional[float] = None) -> Dict[str, Any]:
+def _fetch_30d_option_chain_metrics(
+    ticker: str,
+    spot_hint: Optional[float] = None,
+    risk_free_rate: Optional[float] = None,
+) -> Dict[str, Any]:
     """Lightweight 30D option chain reader reusing `_extract_true_25d_skew_and_atm` from options_dual_clock."""
     clean_t = ticker.strip().upper()
     try:
@@ -519,7 +582,6 @@ def _fetch_30d_option_chain_metrics(ticker: str, spot_hint: Optional[float] = No
         if calls.empty or puts.empty:
             return {"status": "EMPTY_CHAIN"}
 
-        skew_25d, atm_iv = _extract_true_25d_skew_and_atm(calls, puts, spot, max(dte, 1) / 365.0, _RISK_FREE_FALLBACK)
         c_oi = float(pd.to_numeric(calls.get("openInterest"), errors="coerce").fillna(0.0).sum())
         p_oi = float(pd.to_numeric(puts.get("openInterest"), errors="coerce").fillna(0.0).sum())
         c_vol = float(pd.to_numeric(calls.get("volume"), errors="coerce").fillna(0.0).sum())
@@ -529,8 +591,29 @@ def _fetch_30d_option_chain_metrics(ticker: str, spot_hint: Optional[float] = No
         cp_oi_ratio = round(c_oi / p_oi, 2) if p_oi > 0 else None
         vol_oi_ratio = round(tot_vol / max(1.0, tot_oi), 2) if tot_oi > 0 else None
 
+        if risk_free_rate is None:
+            return {
+                "status": "RF_UNAVAILABLE",
+                "rf_status": "RF_UNAVAILABLE",
+                "expiry": exp_str,
+                "dte": dte,
+                "spot": round(spot, 2),
+                "atm_iv30": None,
+                "rr_25d_skew": None,
+                "call_put_oi_ratio_30d": cp_oi_ratio,
+                "today_opt_vol": int(tot_vol),
+                "total_oi_30d": int(tot_oi),
+                "unusual_opt_vol_ratio": vol_oi_ratio,
+                "unusual_opt_vol_basis": "vol_to_oi_30d",
+            }
+
+        skew_25d, atm_iv = _extract_true_25d_skew_and_atm(
+            calls, puts, spot, max(dte, 1) / 365.0, float(risk_free_rate)
+        )
+
         return {
             "status": "ok",
+            "rf_status": "LIVE_DB",
             "expiry": exp_str,
             "dte": dte,
             "spot": round(spot, 2),
@@ -658,7 +741,69 @@ class OptionsFlowPairingEngine:
         return gate, spy_dc, vix_20d_max, cor1m_10d_drop
 
     # -----------------------------------------------------------------------
-    # Layer 2: 14-ETF Options × Flow Pairing
+    # Append-Only Daily Pairing History Persistence
+    # -----------------------------------------------------------------------
+    @classmethod
+    def upsert_etf_options_pairing_history(
+        cls,
+        db: Session,
+        as_of: date,
+        items: List[Dict[str, Any]],
+        today: Optional[date] = None,
+    ) -> int:
+        """
+        Strictly append-only for settled past dates (`as_of < ref_today`).
+        For today/current date, updates only if `semantic_hash` changed.
+        """
+        if not items:
+            return 0
+        ref_today = today or datetime.now(timezone.utc).date()
+        is_past_settled = as_of < ref_today
+        existing_rows = {
+            r.etf_ticker: r
+            for r in db.query(EtfOptionsPairingHistory)
+            .filter(EtfOptionsPairingHistory.as_of_date == as_of)
+            .all()
+        }
+        changed = 0
+        for it in items:
+            tk = str(it.get("etf_ticker") or "").upper()
+            if not tk:
+                continue
+            payload_sig = {
+                "sleeve": it.get("sleeve") or "CORE_INDEX",
+                "flow_z_5d": _sf(it.get("flow_z_5d"), 3),
+                "flow_z_20d": _sf(it.get("flow_z_20d"), 3),
+                "iv_30d": _sf(it.get("atm_iv30") if "atm_iv30" in it else it.get("iv_30d"), 2),
+                "iv_pctile_252d": _sf(it.get("iv30_pctile") if "iv30_pctile" in it else it.get("iv_pctile_252d"), 1),
+                "skew_25d": _sf(it.get("rr_25d_skew") if "rr_25d_skew" in it else it.get("skew_25d"), 2),
+                "call_put_oi_ratio": _sf(it.get("call_put_oi_ratio_30d") if "call_put_oi_ratio_30d" in it else it.get("call_put_oi_ratio"), 2),
+                "pairing_label": str(it.get("pairing_signal") or it.get("pairing_label") or "NEUTRAL"),
+                "conviction_score": _sf(it.get("conviction_score"), 1),
+            }
+            sem_hash = compute_semantic_hash(payload_sig)
+            ex = existing_rows.get(tk)
+            if ex is None:
+                db.add(
+                    EtfOptionsPairingHistory(
+                        as_of_date=as_of,
+                        etf_ticker=tk,
+                        semantic_hash=sem_hash,
+                        **payload_sig,
+                    )
+                )
+                changed += 1
+            elif not is_past_settled and ex.semantic_hash != sem_hash:
+                for k, v in payload_sig.items():
+                    setattr(ex, k, v)
+                ex.semantic_hash = sem_hash
+                changed += 1
+        if changed > 0:
+            db.commit()
+        return changed
+
+    # -----------------------------------------------------------------------
+    # Layer 2: 14+ ETF Options × Flow Pairing
     # -----------------------------------------------------------------------
     @classmethod
     def compute_etf_options_pairing(
@@ -667,7 +812,6 @@ class OptionsFlowPairingEngine:
         flow_snapshot: Optional[Dict[str, Any]] = None,
         force_refresh: bool = False,
     ) -> List[Dict[str, Any]]:
-        targets = etf_tickers or KEY_ROTATION_ETFS
         if not force_refresh:
             try:
                 cached = StockCompressedStore.get_macro_liquidity_payload(
@@ -678,11 +822,13 @@ class OptionsFlowPairingEngine:
             except Exception:
                 pass
 
-        # Load DB latest premium/discount + 5D flows
+        # Load DB universe, pairing targets, live RF rate, and latest premium/discount
         prem_map: Dict[str, Optional[float]] = {}
         close_map: Dict[str, float] = {}
-        flow_5d_map: Dict[str, Optional[float]] = {}
         with SessionLocal() as db:
+            universe = InstitutionalEtfClient.get_universe(db)
+            targets = list(etf_tickers) if etf_tickers else _get_pairing_etfs_from_db(db)
+            live_rf = _get_live_risk_free_rate(db)
             latest_subq = (
                 db.query(EtfDailyFlow.etf_ticker.label("tk"), func.max(EtfDailyFlow.trade_date).label("max_dt"))
                 .filter(EtfDailyFlow.etf_ticker.in_(targets))
@@ -719,7 +865,10 @@ class OptionsFlowPairingEngine:
 
         chain_results: Dict[str, Dict[str, Any]] = {}
         with ThreadPoolExecutor(max_workers=6) as pool:
-            futs = {pool.submit(_fetch_30d_option_chain_metrics, tk, close_map.get(tk)): tk for tk in targets}
+            futs = {
+                pool.submit(_fetch_30d_option_chain_metrics, tk, close_map.get(tk), live_rf): tk
+                for tk in targets
+            }
             for fut in as_completed(futs):
                 tk = futs[fut]
                 try:
@@ -734,7 +883,7 @@ class OptionsFlowPairingEngine:
 
         items: List[Dict[str, Any]] = []
         for tk in targets:
-            meta = INSTITUTIONAL_ETF_UNIVERSE.get(tk) or {}
+            meta = universe.get(tk) or {}
             sleeve = meta.get("sleeve", "CORE_INDEX")
             ch = chain_results.get(tk) or {}
             has_chain = ch.get("status") == "ok"
@@ -790,6 +939,7 @@ class OptionsFlowPairingEngine:
                 "call_put_oi_ratio_30d": ch.get("call_put_oi_ratio_30d"),
                 "pairing_signal": label,
                 "chain_status": ch.get("status", "DATA_UNAVAILABLE"),
+                "rf_status": ch.get("rf_status", "RF_UNAVAILABLE" if live_rf is None else "LIVE_DB"),
                 "expiry_30d": ch.get("expiry"),
             })
 
@@ -800,6 +950,15 @@ class OptionsFlowPairingEngine:
             )
         except Exception:
             pass
+
+        # Persist append-only daily history row into `etf_options_pairing_history`
+        try:
+            as_of_raw = fs.get("as_of_date")
+            as_of_dt = date.fromisoformat(str(as_of_raw)[:10]) if as_of_raw else datetime.now(timezone.utc).date()
+            with SessionLocal() as db:
+                cls.upsert_etf_options_pairing_history(db, as_of_dt, items)
+        except Exception as exc:
+            logger.debug(f"[OptionsFlowPairing] Pairing history persist note: {exc}")
         return items
 
     # -----------------------------------------------------------------------
@@ -843,9 +1002,19 @@ class OptionsFlowPairingEngine:
                 break
 
         by_ticker: Dict[str, Dict[str, Any]] = {}
+        live_rf: Optional[float] = None
+        try:
+            with SessionLocal() as db:
+                live_rf = _get_live_risk_free_rate(db)
+        except Exception:
+            live_rf = None
+
         if unique_tks:
             with ThreadPoolExecutor(max_workers=6) as pool:
-                futs = {pool.submit(_fetch_30d_option_chain_metrics, tk): tk for tk in unique_tks}
+                futs = {
+                    pool.submit(_fetch_30d_option_chain_metrics, tk, None, live_rf): tk
+                    for tk in unique_tks
+                }
                 for fut in as_completed(futs):
                     tk = futs[fut]
                     try:
@@ -891,10 +1060,15 @@ class OptionsFlowPairingEngine:
                 if rtk:
                     rev_by_tk[rtk] = _sf(r.get("eps_5d_chg_pct"), 2)
 
+        with SessionLocal() as db:
+            sector_etf_map = _load_sector_to_etf_map(db)
+
         def _enrich(row: Dict[str, Any], is_short: bool) -> Dict[str, Any]:
             tk = str(row.get("ticker") or "").upper()
             ch = opt_by_tk.get(tk) or {}
-            primary_etf = _resolve_primary_sector_etf(row.get("sector"), row.get("industry"))
+            primary_etf = _resolve_primary_sector_etf(
+                row.get("sector"), row.get("industry"), sector_etf_map=sector_etf_map
+            )
             etf_iv = etf_iv_map.get(primary_etf) or etf_iv_map.get("SPY")
             stock_iv = _sf(ch.get("atm_iv30"), 2)
             iv_disp = round(stock_iv - float(etf_iv), 2) if (stock_iv is not None and etf_iv is not None) else None
@@ -1004,7 +1178,7 @@ class OptionsFlowPairingEngine:
         )
 
         etf_pairings = cls.compute_etf_options_pairing(
-            etf_tickers=KEY_ROTATION_ETFS,
+            etf_tickers=None,
             flow_snapshot=flow_snap,
             force_refresh=force_refresh,
         )
@@ -1166,14 +1340,19 @@ class OptionsFlowPairingEngine:
                     break
 
         etf_flow_5d_map: Dict[str, float] = {}
+        universe: Dict[str, Dict[str, Any]] = {}
         try:
             with SessionLocal() as db:
+                universe = InstitutionalEtfClient.get_universe(db)
+                sleeve_members: Dict[str, List[str]] = {}
+                for ut, umeta in universe.items():
+                    sl = str(umeta.get("sleeve") or "CORE_INDEX")
+                    sleeve_members.setdefault(sl, []).append(ut)
                 snap_r = db.query(CapitalFlowSnapshot).order_by(CapitalFlowSnapshot.as_of_date.desc()).first()
                 if snap_r and snap_r.payload_zlib:
                     dec = json.loads(zlib.decompress(bytes(snap_r.payload_zlib)).decode("utf-8"))
-                    # Recover sleeve 5D flow as proxy when per-ETF flow isn't cached separately
                     for sl_k, sl_v in (dec.get("sleeves") or {}).items():
-                        mem = SLEEVE_FLOW_GROUPS.get(sl_k) or []
+                        mem = sleeve_members.get(sl_k) or []
                         if mem and sl_v.get("flow_5d_bn") is not None:
                             per_etf = (float(sl_v["flow_5d_bn"]) * 1e9) / max(1, len(mem))
                             for m_tk in mem:
@@ -1185,7 +1364,7 @@ class OptionsFlowPairingEngine:
         total_implied_5d_usd = 0.0
         total_etf_owned_usd = 0.0
         for r in wt_rows:
-            meta = INSTITUTIONAL_ETF_UNIVERSE.get(r.etf_ticker) or {}
+            meta = universe.get(r.etf_ticker) or {}
             wt = float(r.weight_pct or 0.0)
             fl5 = float(etf_flow_5d_map.get(r.etf_ticker, 0.0))
             implied = (wt / 100.0) * fl5

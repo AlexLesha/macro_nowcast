@@ -927,4 +927,66 @@ class CapitalFlowSnapshot(Base):
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
 
+class EtfUniverseRegistry(Base):
+    """Slow/structural DB-backed institutional ETF universe registry (Phase 5C-1)."""
+    __tablename__ = "etf_universe_registry"
+
+    etf_ticker = Column(String(16), primary_key=True)
+    name = Column(String(128), nullable=False)
+    issuer = Column(String(32), nullable=False)
+    sleeve = Column(String(24), nullable=False, index=True)
+    eisman_group = Column(String(16), nullable=True)
+    leverage_factor = Column(Float, nullable=False, default=1.0)
+    is_pairing_etf = Column(Boolean, nullable=False, default=False)
+    pair_counterpart_ticker = Column(String(16), nullable=True)
+    primary_gics_sector = Column(String(64), nullable=True, index=True)
+    issuer_product_id = Column(String(32), nullable=True)
+    issuer_slug = Column(String(96), nullable=True)
+    has_equity_holdings = Column(Boolean, nullable=False, default=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+
+class EtfOptionsPairingHistory(Base):
+    """Append-only daily ETF Options x Flow pairing history (Phase 5C-1)."""
+    __tablename__ = "etf_options_pairing_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    as_of_date = Column(Date, nullable=False, index=True)
+    etf_ticker = Column(String(16), nullable=False, index=True)
+    sleeve = Column(String(24), nullable=False)
+    flow_z_5d = Column(Float, nullable=True)
+    flow_z_20d = Column(Float, nullable=True)
+    iv_30d = Column(Float, nullable=True)
+    iv_pctile_252d = Column(Float, nullable=True)
+    skew_25d = Column(Float, nullable=True)
+    call_put_oi_ratio = Column(Float, nullable=True)
+    pairing_label = Column(String(32), nullable=False)
+    conviction_score = Column(Float, nullable=True)
+    semantic_hash = Column(String(64), nullable=True)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("etf_ticker", "as_of_date", name="uq_etf_options_pairing_hist_key"),
+        Index("idx_etf_options_pairing_hist_lookup", "etf_ticker", "as_of_date"),
+    )
+
+
+class RotationTransitionLedger(Base):
+    """Append-only daily forward rotation prediction & tripwire ledger (Phase 5C-1)."""
+    __tablename__ = "rotation_transition_ledger"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    as_of_date = Column(Date, nullable=False, unique=True, index=True)
+    active_regime = Column(String(32), nullable=False)
+    convergence_status = Column(String(24), nullable=False)
+    tactical_next_regime = Column(String(32), nullable=False)
+    structural_next_regime = Column(String(32), nullable=False)
+    primary_tripwire = Column(String(128), nullable=False)
+    tripwire_distance_pct = Column(Float, nullable=True)
+    payload_zlib = Column(LargeBinary, nullable=False)
+    semantic_hash = Column(String(64), nullable=False)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+
 

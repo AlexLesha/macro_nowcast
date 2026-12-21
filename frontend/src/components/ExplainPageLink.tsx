@@ -6,6 +6,7 @@ import { BookOpen, ExternalLink } from "lucide-react";
 export type HelpSlug =
   | "macro-command"
   | "options-lab"
+  | "capital-flows"
   | "trade-ideas"
   | "stock-xray"
   | "risk-ledger";

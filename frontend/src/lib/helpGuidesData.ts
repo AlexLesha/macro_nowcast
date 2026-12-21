@@ -48,6 +48,7 @@ export interface HelpGuide {
 export const HELP_GUIDE_ORDER: { slug: HelpSlug; shortTitle: string; liveHref: string }[] = [
   { slug: "macro-command", shortTitle: "Macro Command", liveHref: "/" },
   { slug: "options-lab", shortTitle: "Vol & Payoff", liveHref: "/options-lab" },
+  { slug: "capital-flows", shortTitle: "Capital Flows", liveHref: "/capital-flows" },
   { slug: "trade-ideas", shortTitle: "Opportunities", liveHref: "/trade-ideas-2" },
   { slug: "stock-xray", shortTitle: "Stock Desk", liveHref: "/stock-xray" },
   { slug: "risk-ledger", shortTitle: "Risk Ledger", liveHref: "/risk-ledger" },
@@ -672,6 +673,265 @@ export const HELP_GUIDES: Record<HelpSlug, HelpGuide> = {
         liveHref: "/risk-ledger",
         targetSlug: "risk-ledger",
         reason: "Tracks whether your margin stays ≤ 35% of T-Bill collateral and logs realized option spread outcomes.",
+      },
+    ],
+  },
+
+  "capital-flows": {
+    slug: "capital-flows",
+    shortTitle: "Capital Flows",
+    title: "Capital Flows (/capital-flows): Tracking Passive ETF Hydraulics & Next Rotations",
+    liveHref: "/capital-flows",
+    oneMinuteSummary:
+      "Modern markets are driven less by stock-pickers reading spreadsheets and more by huge passive ETF pipes moving billions every single day. This workstation tracks 78 institutional ETFs from a DB registry, pairs them with options dealer gamma, credit plumbing, corporate buybacks, CTA/COT positioning, and Steve Eisman's intra-sector taxonomy — so you see where forced money is flowing RIGHT NOW and what rotation is likely next.",
+    primaryDecision:
+      "Identify whether real institutional dollars confirm the macro regime (or create a dangerous divergence), ride high-PFE Super-Nodes with cheap IV dispersion, avoid overcrowded liquidation traps, and anticipate tactical (1W–1M) vs. structural (3M–9M) rotations.",
+    diagramCaption:
+      "Read Bands 1–6 top to bottom: Band 1 checks whether 5 macro/vol frameworks confirm the flow regime, Bands 2–4 reveal sleeve velocity, leveraged EOD pressure, quadrant migrations, and hidden intra-sector safety rotation, Band 5 ranks exact stock beneficiaries and crowded traps, and Band 6 watches 5 live tripwires for the next move.",
+    sections: [
+      {
+        title: "Band 1 · Hydraulic Regime, Vol-Gate & 5-Framework Convergence",
+        plainEnglish:
+          "Checks whether passive ETF money flows are backed up by healthy financial plumbing, corporate buybacks, and options positioning — or dangerously fighting them.",
+        items: [
+          {
+            name: "5-Framework Convergence Status",
+            formula: "Aligned Count (0–5) across: (1) Funding Plumbing & Credit Impulse, (2) 42 Macro KISS-Lite / RORO, (3) Options Dual-Clock Gate, (4) Buyback Blackout Window, (5) CTA Trend × Carry & VP Radar.",
+            meaning:
+              "Prevents tunnel vision. Passive flows can stay positive for weeks even after bond plumbing cracks; this check tells you immediately when flows disagree with macro reality.",
+            thresholds:
+              "FULL_CONFIRMATION: ≥ 4/5 pillars aligned & no danger flag | DANGEROUS_DIVERGENCE: Risk-On flows while CB is AMBER/RED OR (Blackout + Neg GEX + VIX9D/VIX > 1.05) | MIXED_SIGNALS: everything else.",
+            whenRising:
+              "Higher pillar alignment (4/5 or 5/5) gives you permission to lean into the active rotation regime with normal risk sizing.",
+            whenFalling:
+              "Dropping into DANGEROUS_DIVERGENCE warns that passive buyers are marching toward a trapdoor while plumbing or volatility breaks beneath them.",
+            action:
+              "Ride FULL_CONFIRMATION smoothly. On DANGEROUS_DIVERGENCE, tighten stops immediately and hold extra SGOV/USFR T-Bill collateral.",
+          },
+          {
+            name: "Corporate Buyback Blackout Status (Rule 10b-18)",
+            formula: "Calendar blackout window: Mar/Jun/Sep/Dec days 15+ and Jan/Apr/Jul/Oct days 1–20 = BLACKOUT_LOCKOUT | Jan/Apr/Jul/Oct days 21–31 = REOPENING | Remaining days = OPEN_BID.",
+            meaning:
+              "Corporate share buybacks are one of the largest price-insensitive buyers of US stocks. During pre-earnings blackout weeks, that steady cushion disappears.",
+            thresholds:
+              "OPEN_BID = supportive buyback cushion active | REOPENING = bid returning post-earnings | BLACKOUT_LOCKOUT = thinner downside cushion (higher air-pocket risk).",
+            whenRising:
+              "When windows reopen alongside positive dealer gamma, dips get absorbed quickly.",
+            whenFalling:
+              "During BLACKOUT_LOCKOUT, negative gamma selloffs face far less corporate dip-buying.",
+            action:
+              "Be extra respectful of Negative GEX and VIX9D/VIX > 1.05 during BLACKOUT_LOCKOUT windows.",
+          },
+        ],
+        howGroupWorksTogether:
+          "The 4-State Hydraulic Regime names which sleeve is winning, the Vol-Gate checks dealer gamma/correlation beneath it, Buyback Blackout verifies whether corporate dip-buyers are awake, and the 5-Framework Convergence Strip checks if macro plumbing agrees.",
+        wholeCardOutcome:
+          "Outputs your master go/no-go signal for capital-flow trading: FULL_CONFIRMATION (press winners), MIXED_SIGNALS (stay balanced), or DANGEROUS_DIVERGENCE (defend capital).",
+      },
+      {
+        title: "Band 2 · 60-Day Sleeve Velocity & Leveraged EOD Rebalance Accelerator",
+        plainEnglish:
+          "Shows how fast big money is pouring into Growth, Cyclical, or Safety ETFs compared to the past 60 days — plus the forced 4:00 PM ET buying or selling from 3x leveraged ETFs.",
+        items: [
+          {
+            name: "Leveraged EOD Rebalance ($B)",
+            formula: "EOD Rebalance ($) = AUM × L × (L − 1) × Daily Return  —  summed across active leveraged/inverse ETFs (+3x, −3x, +2x, −1x) in `etf_universe_registry`.",
+            meaning:
+              "Leveraged ETFs MUST trade in the SAME direction as today's move right before the market close to reset daily leverage. Notice L × (L − 1) is positive for BOTH +3x (6×) and −3x (12×) funds!",
+            thresholds:
+              "Positive $B = mechanical late-day buying pressure | Negative $B = mechanical late-day selling pressure. Larger magnitudes amplify final-30-minute momentum.",
+            whenRising:
+              "Big positive EOD rebalance estimates fuel strong 'ramp into the close' finishes on trend-up days.",
+            whenFalling:
+              "Large negative rebalance estimates deepen selloffs into 4:00 PM ET when markets break below support.",
+            action:
+              "Avoid fading big intraday moves right before 3:45 PM ET when leveraged rebalance dollars are huge in the same direction.",
+          },
+          {
+            name: "Bear / Bull Leveraged Ratio",
+            formula: "5D Creations (SQQQ + SOXS + SPXU + TZA) ÷ 5D Creations (TQQQ + SOXL + UPRO + TNA)  [AUM ratio fallback when flows warm up]",
+            meaning:
+              "Compares how aggressively traders are piling into inverse crash ETFs versus bullish 3x ETFs. Derived dynamically from `pair_counterpart_ticker` in Postgres.",
+            thresholds:
+              "≥ 1.5x – 2.0x = Elevated capitulation hedging (contrarian snapback watch once fear cools below VIX9D/VIX < 0.94).",
+            whenRising:
+              "Spiking inverse demand warns of acute fear — and builds short-covering rocket fuel for sharp rebound rallies.",
+            whenFalling:
+              "Low ratios show traders abandoning crash hedges and chasing leveraged upside, making pullbacks sharper.",
+            action:
+              "Watch for Bear/Bull ≥ 2.0x alongside COR1M ≥ 35 as your early Post-Flush Snapback setup.",
+          },
+        ],
+        howGroupWorksTogether:
+          "60D Sleeve Velocity reveals multi-week institutional rotation direction, while Leveraged EOD Rebalance and Bear/Bull Ratio explain intraday closing acceleration and retail hedging extremes.",
+        wholeCardOutcome:
+          "Tells you which sleeve (Growth, Cyclical, Safety, or Thematic) holds accelerating momentum and whether late-day leveraged flows are amplifying trends or nearing panic exhaustion.",
+      },
+      {
+        title: "Band 3 & Band 4 · 14+ ETF Pairing Quadrant, 78-ETF Tape & Eisman Intra-Sector Matrix",
+        plainEnglish:
+          "Plots ETF flows against options fear to spot quiet accumulation vs. crowded tops, exposes the full 78-ETF flow tape, and reveals hidden defensive rotation INSIDE every GICS sector.",
+        items: [
+          {
+            name: "14+ ETF Options × Flow Pairing Quadrant & Migration Trails",
+            formula: "X-axis: 5D Sleeve Flow Z-Score (−2.5σ to +2.5σ) | Y-axis: 30D IV Percentile (0–100) + dashed T-20 → T-5 → T0 history arrows from `etf_options_pairing_history`.",
+            meaning:
+              "Separates calm smart-money inflows (STEALTH_ACCUMULATION) from hyped late-stage crowding (CROWDED_EXHAUSTION), steady selling (FORCED_DISTRIBUTION), and panic bottoms (HEDGED_CAPITULATION).",
+            thresholds:
+              "STEALTH_ACCUMULATION: Z ≥ +1.0, Skew ≤ 4, IV pctile < 65 | CROWDED_EXHAUSTION: Z_20d ≥ +2.2, IV pctile ≥ 75, Spot-Vol > 0.",
+            whenRising:
+              "Trails curving up-and-right signal healthy inflows maturing into crowded exhaustion.",
+            whenFalling:
+              "Trails dropping from top-left toward bottom-right signal panic fading into fresh stealth accumulation.",
+            action:
+              "Add on STEALTH_ACCUMULATION, trim/collar CROWDED_EXHAUSTION, and stalk HEDGED_CAPITULATION for snapbacks.",
+          },
+          {
+            name: "Steve Eisman Intra-Sector Spread",
+            formula: "Safety − Cyclical Spread = Mean 20D Return(SAFETY bucket) − Mean 20D Return(CYCLICAL bucket) within the same GICS sector.",
+            meaning:
+              "Often, big managers hide inside defensive 'Safety' names inside Tech, Industrials, or Financials weeks before the headline sector ETF rolls over. This matrix catches that stealth internal shift early.",
+            thresholds:
+              "≥ +2.0% = DEFENSIVE_ROTATION (≥ +4.0% strong internal warning) | ≤ −2.0% = RISK_ON_LEADERSHIP | −2.0% to +2.0% = NEUTRAL.",
+            whenRising:
+              "Rising positive spreads across multiple sectors show institutions quietly playing defense even while index prices look flat.",
+            whenFalling:
+              "Negative spreads show investors reaching confidently into higher-beta Cyclical and Growth leaders.",
+            action:
+              "When several GICS sectors flip to DEFENSIVE_ROTATION simultaneously, reduce aggressive beta and tilt toward Quality/Safety.",
+          },
+        ],
+        howGroupWorksTogether:
+          "Band 3 maps ETF-level rotation with historical migration trails and full 78-ETF transparency, while Band 4 looks *inside* each sector to detect stealth defensive rotation before headline charts break.",
+        wholeCardOutcome:
+          "Pinpoints exact ETF sleeves moving into accumulation or exhaustion and flags whether internal sector leadership is shifting defensively or risk-on.",
+      },
+      {
+        title: "Band 5 · Hydraulic Super-Nodes vs. Crowded Exits (Dual Leaderboard)",
+        plainEnglish:
+          "Drills from ETF flows down into individual stocks absorbing the biggest passive tailwinds — and flags heavily owned exit traps protected by live IBKR borrow fees.",
+        items: [
+          {
+            name: "Passive Flow Elasticity (PFE_5d) & 4W/12W Weight Drift",
+            formula: "PFE_5d = [Σ (Weight_i,e ÷ 100 × 5D Flow_e)] ÷ (5 × 20D ADV_i) × 100  |  Weight Drift (bps) = AUM-weighted ΔWeight vs. 28d (4W) / 84d (12W) ago.",
+            meaning:
+              "PFE measures how hard recent ETF creations/redemptions push a stock relative to its normal trading volume. Weight Drift tracks whether the stock's index footprint is steadily growing or shrinking over weeks.",
+            thresholds:
+              "PFE ≥ +2.0% ADV = strong passive buying tailwind | ≤ −2.0% ADV = heavy redemption headwind. Weight Drift displays WARMING_UP until ≥ 28 days of weekly snapshots accumulate.",
+            whenRising:
+              "Rising positive PFE + positive Weight Drift creates a persistent, mechanical passive bid underneath pullbacks.",
+            whenFalling:
+              "Falling negative PFE on a crowded stock triggers mechanical selling regardless of cheap fundamentals.",
+            action:
+              "Sort Longs by Score, PFE, Drift, or low IV Dispersion (< +8 pts), click any ticker into Stock Desk (/stock-xray), and click Log to track real outcomes in SignalLedger.",
+          },
+          {
+            name: "IBKR Short Borrow Guard on Crowded Exits",
+            formula: "Annualized borrow fee (%) from live IBKR `usa.txt` checked on every Crowded Exit short candidate.",
+            meaning:
+              "Prevents getting run over in violent short squeezes on crowded, hard-to-borrow equities.",
+            thresholds:
+              "≥ 10.0% borrow fee triggers a red `SHORT BLOCKED >= 10%` badge (caps score ≤ 39).",
+            whenRising:
+              "Rising borrow fees mean short sellers are overcrowded and paying steep carry costs.",
+            whenFalling:
+              "Low borrow fees (< 1–3%) confirm clean, borrowable liquidity if macro conditions justify a defined-risk short.",
+            action:
+              "Never short shares when `SHORT BLOCKED >= 10%` appears — skip or use strictly small defined-risk Put Debit Spreads.",
+          },
+        ],
+        howGroupWorksTogether:
+          "Combines ETF overlap (Super-Node status), flow pressure (PFE_5d), structural footprint change (Weight Drift), options pricing (IV Dispersion), and short-squeeze protection (IBKR Borrow Fee) into a single ranked dual table.",
+        wholeCardOutcome:
+          "Delivers ready-to-vet Long Super-Nodes and Short/Avoid Crowded Exits — with 1-click logging straight into the append-only Signal Ledger (`CAPITAL_FLOWS_M6`).",
+      },
+      {
+        title: "Band 6 · 5 Live Tripwires, Forward Playbook & Actionable Verdict",
+        plainEnglish:
+          "Shows exactly how close the market is to flipping into the next tactical (1W–1M) or structural (3M–9M) rotation regime, persisted daily in `rotation_transition_ledger`.",
+        items: [
+          {
+            name: "5 Live Distance-to-Tripwire Gauges",
+            formula: "Tracks: (1) Negative Gamma Flip (GEX ≤ 0), (2) Vol Term Inversion (VIX9D/VIX ≥ 1.05x), (3) Credit Velocity Shock (HY OAS 20D Δ ≥ +25 bps), (4) Safety Stampede (Safety Z ≥ +1.0 & Growth Z ≤ −0.5), (5) Capitulation (Bear/Bull ≥ 2.0x & COR1M ≥ 35).",
+            meaning:
+              "Replaces vague 'watch out for volatility' advice with exact numerical distances showing which regime-breaking trigger sits closest today.",
+            thresholds:
+              "0% away (ACTIVE / TRIGGERED) = threshold breached right now | Higher % = wider safety cushion remaining.",
+            whenRising:
+              "When multiple progress bars climb past 70–85% toward their trigger, prepare hedges proactively instead of reacting late.",
+            whenFalling:
+              "Receding bars confirm stress pressure is cooling back into calm conditions.",
+            action:
+              "Check the primary closest tripwire daily; if it triggers, pivot smoothly to the Tactical 1W–1M scenario playbook.",
+          },
+        ],
+        howGroupWorksTogether:
+          "Live tripwires drive the Tactical 1W–1M prediction (alongside Vol Gate, Buyback Blackout & Pairing Quadrant), while Global Credit Impulse + 42 Macro + CTA/COT steer the Structural 3M–9M prediction.",
+        wholeCardOutcome:
+          "Closes the entire workstation with a plain-English Actionable Verdict, Top 5 Forced-Flow Beneficiaries, Top 5 Liquidation Risks, and explicit confirmation assets to watch next.",
+      },
+    ],
+    scenarios: [
+      {
+        trigger: "Convergence flips to DANGEROUS_DIVERGENCE (Risk-On flows + Circuit Breaker AMBER/RED)",
+        whatItMeans:
+          "Passive ETF inflows are still masking growing plumbing, credit, or volatility stress underneath the surface.",
+        nextMove:
+          "Tighten stops, avoid adding high-Crowd Super-Nodes, and increase SGOV/USFR T-Bill collateral until plumbing clears.",
+      },
+      {
+        trigger: "Multiple GICS sectors show Eisman Safety − Cyclical Spread ≥ +2.0% to +4.0%",
+        whatItMeans:
+          "Institutions are quietly rotating into defensive stocks *inside* sectors before headline sector ETFs roll over.",
+        nextMove:
+          "Trim cyclical beta early and rotate toward high-quality Safety leaders (XLP/XLV/XLU/USMV) or defensive single-stock compounders.",
+      },
+      {
+        trigger: "A Super-Node shows PFE_5d ≥ +2%, positive 4W Weight Drift, and IV Dispersion < +8 pts",
+        whatItMeans:
+          "Strong passive ETF buying is lifting a stock whose single-stock options are still cheap relative to its sector ETF.",
+        nextMove:
+          "Vet solvency in Stock Desk (/stock-xray), then favor 45–90 DTE Bull Call Spreads or 80Δ LEAPS and log to Signal Ledger.",
+      },
+      {
+        trigger: "A Crowded Exit flashes SHORT BLOCKED >= 10% IBKR borrow fee",
+        whatItMeans:
+          "Too many traders already shorted this name; any surprise positive catalyst can trigger a violent short squeeze.",
+        nextMove:
+          "Do NOT short shares. Avoid the trap or stick strictly to small, defined-risk Put Debit Spreads.",
+      },
+    ],
+    checklist: [
+      "Check Band 1 Convergence Status and Buyback Blackout window before following any flow trend.",
+      "Inspect Band 2 60D Velocity & Leveraged EOD Rebalance to see which sleeve leads and late-day flow pressure.",
+      "Scan Band 3 Quadrant migration trails and Band 4 Eisman spreads for early stealth defensive rotation.",
+      "Pick 1–2 top Super-Nodes in Band 5, check IV Dispersion and Weight Drift, and verify in Stock Desk (/stock-xray).",
+      "Review Band 6 Tripwires & Actionable Verdict, then log any chosen trade with a hard stop in Risk Ledger (/risk-ledger).",
+    ],
+    connections: [
+      {
+        pageName: "Macro Command (/)",
+        liveHref: "/",
+        targetSlug: "macro-command",
+        reason: "Feeds Clock A Circuit Breaker, Credit Impulse, and Global Macro State into Band 1 Convergence and Band 4.",
+      },
+      {
+        pageName: "Vol & Payoff (/options-lab)",
+        liveHref: "/options-lab",
+        targetSlug: "options-lab",
+        reason: "Supplies live SPY Net GEX, VEX/CEX, VIX9D/VIX, and ^COR1M driving Band 1 and Band 6 tripwires.",
+      },
+      {
+        pageName: "Opportunities (/trade-ideas-2)",
+        liveHref: "/trade-ideas-2",
+        targetSlug: "trade-ideas",
+        reason: "Cross-compares S8 Capital Flows & PFE ideas beside all 11 other autonomous trade scanners.",
+      },
+      {
+        pageName: "Stock Desk (/stock-xray)",
+        liveHref: "/stock-xray",
+        targetSlug: "stock-xray",
+        reason: "Opens any Band 5 Super-Node or Crowded Exit for full 8-module forensic solvency & options verification.",
       },
     ],
   },

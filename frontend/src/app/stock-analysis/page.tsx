@@ -243,7 +243,7 @@ export default function SingleStockAnalysisPage() {
     let initialTicker = "LAND";
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
-      const urlTicker = params.get("ticker");
+      const urlTicker = params.get("ticker") || params.get("symbol");
       if (urlTicker && urlTicker.trim()) {
         initialTicker = urlTicker.trim().toUpperCase();
       }
@@ -1066,8 +1066,8 @@ export default function SingleStockAnalysisPage() {
                         <div className="text-[11px] font-mono text-slate-300 border-t border-slate-800 pt-2">
                           <strong className="text-cyan-300">Actionable Verdict:</strong> {etfFootprint.actionable_verdict} &bull;{" "}
                           <strong className="text-emerald-300">Next Step:</strong>{" "}
-                          <Link href="/trade-ideas-2?tab=capital_flows_pairing" className="text-cyan-300 underline">
-                            Inspect Capital Flows &amp; Super-Nodes
+                          <Link href="/capital-flows" className="text-cyan-300 underline font-semibold">
+                            Open Full Capital Flows Workstation &rarr;
                           </Link>
                         </div>
                       </>

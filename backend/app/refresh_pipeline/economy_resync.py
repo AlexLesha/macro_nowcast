@@ -396,32 +396,72 @@ class EconomyHistoricalResyncOrchestrator:
             "cftc_keys": len((res or {}).get("cftc_map", {})),
         }
 
+    def _step_capital_flows_sync(self) -> Dict[str, Any]:
+        """
+        Stage 10: Seed/verify `etf_universe_registry`, run weekly staleness check on
+        constituent weights, compute Capital Flow snapshot, and persist daily
+        workstation ledgers. Explicitly excludes Options Replay tables.
+        """
+        try:
+            from app.ingestion.institutional_etf_client import (
+                InstitutionalEtfClient,
+                seed_etf_universe_registry_if_empty,
+            )
+            from app.quant_engine.capital_flows_rotation_engine import CapitalFlowsRotationEngine
+            from app.quant_engine.capital_flows_workstation_engine import CapitalFlowsWorkstationEngine
+        except ImportError:
+            from backend.app.ingestion.institutional_etf_client import (
+                InstitutionalEtfClient,
+                seed_etf_universe_registry_if_empty,
+            )
+            from backend.app.quant_engine.capital_flows_rotation_engine import CapitalFlowsRotationEngine
+            from backend.app.quant_engine.capital_flows_workstation_engine import CapitalFlowsWorkstationEngine
+
+        with SessionLocal() as db:
+            seeded = seed_etf_universe_registry_if_empty(db)
+            weight_res = InstitutionalEtfClient.sync_constituent_weights_if_due(db)
+            snap = CapitalFlowsRotationEngine.compute_and_persist_snapshot(db)
+            ledgers = CapitalFlowsWorkstationEngine.persist_daily_workstation_ledgers(db)
+        return {
+            "registry_seeded": seeded,
+            "weights_updated": (weight_res or {}).get("etfs_updated", 0),
+            "rotation_regime": (snap or {}).get("rotation_regime"),
+            "ledgers": ledgers,
+        }
+
     async def _run_async(self) -> None:
         t0 = time.perf_counter()
         step_results: Dict[str, Any] = {}
         try:
-            self._log("fred_history", 10, "Step 1/8: Resyncing full Economy FRED series & historical revisions...")
+            self._log("fred_history", 10, "Step 1/9: Resyncing full Economy FRED series & historical revisions...")
             step_results["fred"] = await asyncio.wait_for(asyncio.to_thread(self._step_fred_full), timeout=180.0)
 
-            self._log("treasury_history", 22, "Step 2/8: Resyncing US Treasury DTS TGA & MTS fiscal history...")
+            self._log("treasury_history", 20, "Step 2/9: Resyncing US Treasury DTS TGA & MTS fiscal history...")
             step_results["treasury"] = await asyncio.wait_for(asyncio.to_thread(self._step_treasury_full), timeout=60.0)
 
-            self._log("slow_denominators", 34, "Step 3/8: Resyncing ECB M2, World Bank GDP/FX Reserves, IMF Debt/GDP & ABS NIIP...")
+            self._log("slow_denominators", 30, "Step 3/9: Resyncing ECB M2, World Bank GDP/FX Reserves, IMF Debt/GDP & ABS NIIP...")
             step_results["slow_denominators"] = await asyncio.wait_for(asyncio.to_thread(self._step_slow_macro_denominators), timeout=60.0)
 
-            self._log("labor_pmi", 46, "Step 4/8: Rebuilding Labor Waterfall & Service-Weighted PMI from DB...")
+            self._log("labor_pmi", 40, "Step 4/9: Rebuilding Labor Waterfall & Service-Weighted PMI from DB...")
             step_results["labor_pmi"] = await asyncio.wait_for(asyncio.to_thread(self._step_labor_pmi), timeout=60.0)
 
-            self._log("vp_economic", 60, "Step 5/8: Resyncing OECD G10 CLI, BIS CB Policy Rates, SEC Capital Cycle & VP Tiers...")
+            self._log("vp_economic", 52, "Step 5/9: Resyncing OECD G10 CLI, BIS CB Policy Rates, SEC Capital Cycle & VP Tiers...")
             step_results["vp_economic"] = await asyncio.wait_for(asyncio.to_thread(self._step_vp_economic_tiers), timeout=120.0)
 
-            self._log("global_grid", 74, "Step 6/8: Resyncing Global GRID 18-country historical matrix & forecasts...")
+            self._log("global_grid", 64, "Step 6/9: Resyncing Global GRID 18-country historical matrix & forecasts...")
             step_results["global_grid"] = await asyncio.wait_for(asyncio.to_thread(self._step_global_grid), timeout=60.0)
 
-            self._log("buybacks_economy", 84, "Step 7/8: Resyncing Buybacks World Bank/FRED GDP & quarterly benchmarks...")
+            self._log("buybacks_economy", 74, "Step 7/9: Resyncing Buybacks World Bank/FRED GDP & quarterly benchmarks...")
             step_results["buybacks_economy"] = await asyncio.wait_for(asyncio.to_thread(self._step_buybacks_economy_denominators), timeout=90.0)
 
-            self._log("cftc_commodities_state", 93, "Step 8/8: Resyncing CFTC COT, EIA inventories & aligning Global Macro State...")
+            self._log("capital_flows", 84, "Step 8/9: Verifying ETF Registry, weekly weights & Capital Flows workstation ledgers...")
+            try:
+                step_results["capital_flows"] = await asyncio.wait_for(asyncio.to_thread(self._step_capital_flows_sync), timeout=90.0)
+            except Exception as cf_err:
+                logger.warning(f"[EconomyResync] Capital Flows stage notice: {cf_err}")
+                step_results["capital_flows"] = {"status": "PARTIAL", "error": str(cf_err)}
+
+            self._log("cftc_commodities_state", 93, "Step 9/9: Resyncing CFTC COT, EIA inventories & aligning Global Macro State...")
             step_results["commodities_slow"] = await asyncio.wait_for(self._step_commodities_slow_cache(), timeout=45.0)
             step_results["cftc_and_state"] = await asyncio.wait_for(asyncio.to_thread(self._step_cftc_and_state), timeout=90.0)
 

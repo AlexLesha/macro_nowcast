@@ -232,12 +232,54 @@ export const RiskLedgerDiagram: React.FC = () => (
   </svg>
 );
 
+export const CapitalFlowsDiagram: React.FC = () => (
+  <svg viewBox="0 0 920 245" className="w-full h-auto" role="img" aria-label="Capital Flows 6-Band Hydraulic Workstation schematic">
+    <Defs />
+    <rect x="0" y="0" width="920" height="245" rx="14" fill="#070d18" stroke="#1e293b" />
+    <text x="24" y="28" fill="#38bdf8" fontSize="12" fontWeight="700" fontFamily="ui-monospace, monospace">
+      CAPITAL FLOWS WORKSTATION (/capital-flows): FROM 78-ETF PLUMBING TO NEXT ROTATION
+    </text>
+
+    <Box x={24} y={50} w={195} h={80} fill="#0c1b2a" stroke="#38bdf8" title="BAND 1 · CONVERGENCE" sub="4-State Hydraulic Regime" sub2="5 Pillars + Buyback Blackout" />
+    <Box x={24} y={148} w={195} h={76} fill="#1f1a0c" stroke="#fbbf24" title="BAND 2 · VELOCITY &amp; LEV" sub="60D Sleeve Z-Scores" sub2="EOD Rebal + Bear/Bull Ratio" />
+
+    <Arrow x1={219} y1={90} x2={252} y2={90} color="#38bdf8" />
+    <Arrow x1={219} y1={186} x2={252} y2={186} color="#fbbf24" />
+
+    <Box x={254} y={50} w={215} h={80} fill="#0c2019" stroke="#34d399" title="BAND 3 · 14+ ETF QUADRANT" sub="Flow Z vs IV Pctile Trails" sub2="+ Full 78-ETF Flow Tape" />
+    <Box x={254} y={148} w={215} h={76} fill="#1f1215" stroke="#fb7185" title="BAND 4 · EISMAN SPREADS" sub="Safety vs Cyclical / Growth" sub2="Across All 11 GICS Sectors" />
+
+    <Arrow x1={469} y1={90} x2={502} y2={120} color="#34d399" />
+    <Arrow x1={469} y1={186} x2={502} y2={156} color="#fb7185" />
+
+    <Box x={504} y={56} w={188} h={162} fill="#0f172a" stroke="#38bdf8" title="BAND 5 · LEADERBOARD" sub="Super-Nodes vs Crowded Exits" sub2="PFE_5d · 4W Wt Drift · IV Disp" />
+    <text x={598} y={154} textAnchor="middle" fill="#fb7185" fontSize="10.5" fontWeight="700" fontFamily="ui-monospace, monospace">
+      IBKR Borrow Guard (&ge;10%)
+    </text>
+    <text x={598} y={178} textAnchor="middle" fill="#34d399" fontSize="10.5" fontFamily="ui-monospace, monospace">
+      1-Click Log &rarr; SignalLedger
+    </text>
+
+    <Arrow x1={692} y1={137} x2={724} y2={137} color="#34d399" />
+
+    <Box x={726} y={56} w={170} h={162} fill="#0c2019" stroke="#34d399" title="BAND 6 · PLAYBOOK" sub="5 Live Tripwire Gauges" sub2="1W–1M &amp; 3M–9M Paths" />
+    <text x={811} y={154} textAnchor="middle" fill="#fbbf24" fontSize="10.5" fontWeight="700" fontFamily="ui-monospace, monospace">
+      Actionable Verdict
+    </text>
+    <text x={811} y={178} textAnchor="middle" fill="#cbd5e1" fontSize="10.5" fontFamily="system-ui, sans-serif">
+      Next Trade Advisor
+    </text>
+  </svg>
+);
+
 export const HelpDiagram: React.FC<{ slug: HelpSlug }> = ({ slug }) => {
   switch (slug) {
     case "macro-command":
       return <MacroCommandDiagram />;
     case "options-lab":
       return <OptionsLabDiagram />;
+    case "capital-flows":
+      return <CapitalFlowsDiagram />;
     case "trade-ideas":
       return <TradeIdeasDiagram />;
     case "stock-xray":

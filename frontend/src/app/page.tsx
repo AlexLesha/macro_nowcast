@@ -900,9 +900,8 @@ export default function CommandCenterHomepage() {
                       {rot.bear_bull_flow_ratio != null ? `${Number(rot.bear_bull_flow_ratio).toFixed(2)}x` : "N/A"}
                     </strong>
                   </span>
-                  <Link href="/trade-ideas-2?tab=capital_flows_pairing" className="text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-0.5">
-                    <span>Full Pairing Matrix</span>
-                    <ChevronRight className="h-3 w-3" />
+                  <Link href="/capital-flows" className="text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-0.5 font-semibold">
+                    <span>Open Full Capital Flows Workstation &rarr;</span>
                   </Link>
                 </div>
               </div>

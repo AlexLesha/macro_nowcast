@@ -34,6 +34,7 @@ try:
     from app.db.stock_compressed_store import StockCompressedStore
     from app.ingestion.ibkr_borrow_client import IBKRBorrowClient
     from app.models.db_models import (
+        CapitalFlowSnapshot,
         MacroSeries,
         OptionsSkewHistory,
         OptionsVolHistory,
@@ -50,6 +51,7 @@ except ImportError:
     from backend.app.db.stock_compressed_store import StockCompressedStore
     from backend.app.ingestion.ibkr_borrow_client import IBKRBorrowClient
     from backend.app.models.db_models import (
+        CapitalFlowSnapshot,
         MacroSeries,
         OptionsSkewHistory,
         OptionsVolHistory,
@@ -306,6 +308,7 @@ class CommandSummaryEngine:
         cls,
         need_vol_fallback: bool,
         need_vp_fallback: bool,
+        need_cf_fallback: bool = False,
     ) -> Dict[str, Any]:
         """Single short SessionLocal query for scalar telemetry and cold fallbacks."""
         res: Dict[str, Any] = {
@@ -319,6 +322,7 @@ class CommandSummaryEngine:
             "vol_hist_rows": [],
             "skew_latest": None,
             "vp_snapshot": None,
+            "cf_snapshot": None,
         }
         try:
             with SessionLocal() as db:
@@ -387,6 +391,20 @@ class CommandSummaryEngine:
                             "macro_risk_regime": vp.macro_risk_regime,
                             "lei_growth_diffusion": _sf(vp.lei_growth_diffusion, digits=1),
                             "lei_inflation_diffusion": _sf(vp.lei_inflation_diffusion, digits=1),
+                        }
+
+                if need_cf_fallback:
+                    cf_row = db.query(CapitalFlowSnapshot).order_by(CapitalFlowSnapshot.as_of_date.desc()).first()
+                    if cf_row is not None:
+                        res["cf_snapshot"] = {
+                            "as_of_date": cf_row.as_of_date.isoformat() if cf_row.as_of_date else None,
+                            "rotation_regime": cf_row.rotation_regime,
+                            "growth_flow_z_5d": cf_row.growth_flow_z_5d,
+                            "cyclical_flow_z_5d": cf_row.cyclical_flow_z_5d,
+                            "safety_flow_z_5d": cf_row.safety_flow_z_5d,
+                            "thematic_vs_core_div_z": cf_row.thematic_vs_core_div_z,
+                            "leveraged_eod_rebalance_bn": cf_row.leveraged_eod_rebalance_bn,
+                            "bear_bull_flow_ratio": cf_row.bear_bull_flow_ratio,
                         }
         except Exception as exc:
             logger.debug(f"[CommandSummary] DB scalar query notice: {exc}")
@@ -983,31 +1001,25 @@ class CommandSummaryEngine:
                 "plain_english_summary": cf_regime_cache.get("plain_english_summary"),
             }
         else:
-            try:
-                from app.db import SessionLocal as _SL
-                from app.models.db_models import CapitalFlowSnapshot as _CFS
-                with _SL() as _cdb:
-                    _row = _cdb.query(_CFS).order_by(_CFS.as_of_date.desc()).first()
-                    if _row:
-                        inst_rotation = {
-                            "status": "ok",
-                            "as_of_date": _row.as_of_date.isoformat() if _row.as_of_date else None,
-                            "flow_mode": "SNAPSHOT_ONLY",
-                            "rotation_regime": _row.rotation_regime,
-                            "mode_code": "Mode 0",
-                            "sleeve_flow_z_5d": {
-                                "growth": _row.growth_flow_z_5d,
-                                "cyclical": _row.cyclical_flow_z_5d,
-                                "safety": _row.safety_flow_z_5d,
-                            },
-                            "thematic_vs_core_div_z": _row.thematic_vs_core_div_z,
-                            "leveraged_eod_rebalance_bn": _row.leveraged_eod_rebalance_bn,
-                            "bear_bull_flow_ratio": _row.bear_bull_flow_ratio,
-                            "top_3_pfe_beneficiaries": [],
-                            "plain_english_summary": f"Latest persisted Capital Flows snapshot reads {_row.rotation_regime}.",
-                        }
-            except Exception:
-                pass
+            cf_snap = scalars.get("cf_snapshot")
+            if isinstance(cf_snap, dict) and cf_snap.get("rotation_regime"):
+                inst_rotation = {
+                    "status": "ok",
+                    "as_of_date": cf_snap.get("as_of_date"),
+                    "flow_mode": "SNAPSHOT_ONLY",
+                    "rotation_regime": cf_snap.get("rotation_regime"),
+                    "mode_code": "Mode 0",
+                    "sleeve_flow_z_5d": {
+                        "growth": cf_snap.get("growth_flow_z_5d"),
+                        "cyclical": cf_snap.get("cyclical_flow_z_5d"),
+                        "safety": cf_snap.get("safety_flow_z_5d"),
+                    },
+                    "thematic_vs_core_div_z": cf_snap.get("thematic_vs_core_div_z"),
+                    "leveraged_eod_rebalance_bn": cf_snap.get("leveraged_eod_rebalance_bn"),
+                    "bear_bull_flow_ratio": cf_snap.get("bear_bull_flow_ratio"),
+                    "top_3_pfe_beneficiaries": [],
+                    "plain_english_summary": f"Latest persisted Capital Flows snapshot reads {cf_snap.get('rotation_regime')}.",
+                }
 
         lying_lbl = pca_block.get("lying_asset_class") or "None"
         gap_cnt = len(actionable_gaps)
@@ -1621,10 +1633,12 @@ class CommandSummaryEngine:
             and (m3 or {}).get("move_1y_pct") is not None
         )
         need_vp_fallback = not (isinstance(gms, dict) and (gms.get("variant_perception") or {}).get("oecd_g10_cli_diffusion_pct") is not None)
+        need_cf_fallback = not (isinstance(cf_regime_cache, dict) and bool(cf_regime_cache.get("rotation_regime")))
 
         scalars = cls._query_db_scalars(
             need_vol_fallback=need_vol_fallback,
             need_vp_fallback=need_vp_fallback,
+            need_cf_fallback=need_cf_fallback,
         )
 
         # Warm IBKR borrow RAM cache directly from batch if present (0 extra DB queries)

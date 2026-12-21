@@ -35,10 +35,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 try:
-    from app.models.db_models import EtfConstituentWeight, EtfDailyFlow
+    from app.db import SessionLocal
+    from app.models.db_models import EtfConstituentWeight, EtfDailyFlow, EtfUniverseRegistry
     from app.ingestion.sec_form4_client import SEC_HEADERS, _sec_get
 except ImportError:
-    from backend.app.models.db_models import EtfConstituentWeight, EtfDailyFlow
+    from backend.app.db import SessionLocal
+    from backend.app.models.db_models import EtfConstituentWeight, EtfDailyFlow, EtfUniverseRegistry
     from backend.app.ingestion.sec_form4_client import SEC_HEADERS, _sec_get
 
 logger = logging.getLogger("macropulse.institutional_etf")
@@ -147,34 +149,159 @@ INSTITUTIONAL_ETF_UNIVERSE: Dict[str, Dict[str, Any]] = {
     "AMDL": {"sleeve": "SINGLE_STOCK_2X", "leverage_factor": 2.0, "provider": "YFINANCE", "has_equity_holdings": False},
 }
 
-ISHARES_PRODUCT_MAP: Dict[str, Tuple[str, str]] = {
-    "IVV": ("239726", "ishares-core-sp-500-etf"),
-    "IWM": ("239710", "ishares-russell-2000-etf"),
-    "IWF": ("239706", "ishares-russell-1000-growth-etf"),
-    "IWD": ("239708", "ishares-russell-1000-value-etf"),
-    "MTUM": ("251614", "ishares-msci-usa-momentum-factor-etf"),
-    "QUAL": ("256101", "ishares-msci-usa-quality-factor-etf"),
-    "USMV": ("239695", "ishares-msci-usa-min-vol-factor-etf"),
-    "VLUE": ("251616", "ishares-msci-usa-value-factor-etf"),
-    "SOXX": ("239705", "ishares-semiconductor-etf"),
-    "IGV": ("239771", "ishares-expanded-tech-software-sector-etf"),
-    "ITA": ("239502", "ishares-u-s-aerospace-defense-etf"),
-    "ITB": ("239512", "ishares-u-s-home-construction-etf"),
-    "IGM": ("239769", "ishares-expanded-tech-sector-etf"),
-    "IGF": ("239746", "ishares-global-infrastructure-etf"),
-    "BAI": ("339697", "ishares-a-i-innovation-and-tech-active-etf"),
-    "THRO": ("339081", "ishares-u-s-thematic-rotation-active-etf"),
-    "HYG": ("239565", "ishares-iboxx-high-yield-corporate-bond-etf"),
-    "LQD": ("239566", "ishares-iboxx-investment-grade-corporate-bond-etf"),
-    "TLT": ("239454", "ishares-20-year-treasury-bond-etf"),
-    "SGOV": ("314116", "ishares-0-3-month-treasury-bond-etf"),
+# Seed-only metadata stored into `etf_universe_registry` when DB table is empty.
+# All runtime lookups read exclusively from the DB table via `get_universe(db)`.
+_SEED_ETF_EXTRA_META: Dict[str, Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]] = {
+    # ticker: (name, issuer, primary_gics_sector, pair_counterpart_ticker, issuer_product_id, issuer_slug)
+    "SPY": ("SPDR S&P 500 ETF Trust", "SPDR", None, None, None, None),
+    "IVV": ("iShares Core S&P 500 ETF", "ISHARES", None, None, "239726", "ishares-core-sp-500-etf"),
+    "VOO": ("Vanguard S&P 500 ETF", "VANGUARD", None, None, None, None),
+    "VTI": ("Vanguard Total Stock Market ETF", "VANGUARD", None, None, None, None),
+    "QQQ": ("Invesco QQQ Trust", "INVESCO", None, None, None, None),
+    "IWM": ("iShares Russell 2000 ETF", "ISHARES", None, None, "239710", "ishares-russell-2000-etf"),
+    "RSP": ("Invesco S&P 500 Equal Weight ETF", "INVESCO", None, None, None, None),
+    "XLK": ("Technology Select Sector SPDR Fund", "SPDR", "Information Technology", None, None, None),
+    "XLC": ("Communication Services Select Sector SPDR", "SPDR", "Communication Services", None, None, None),
+    "XLY": ("Consumer Discretionary Select Sector SPDR", "SPDR", "Consumer Discretionary", None, None, None),
+    "XLF": ("Financial Select Sector SPDR Fund", "SPDR", "Financials", None, None, None),
+    "XLE": ("Energy Select Sector SPDR Fund", "SPDR", "Energy", None, None, None),
+    "XLI": ("Industrial Select Sector SPDR Fund", "SPDR", "Industrials", None, None, None),
+    "XLB": ("Materials Select Sector SPDR Fund", "SPDR", "Materials", None, None, None),
+    "XLRE": ("Real Estate Select Sector SPDR Fund", "SPDR", "Real Estate", None, None, None),
+    "XLV": ("Health Care Select Sector SPDR Fund", "SPDR", "Health Care", None, None, None),
+    "XLP": ("Consumer Staples Select Sector SPDR Fund", "SPDR", "Consumer Staples", None, None, None),
+    "XLU": ("Utilities Select Sector SPDR Fund", "SPDR", "Utilities", None, None, None),
+    "IWF": ("iShares Russell 1000 Growth ETF", "ISHARES", None, None, "239706", "ishares-russell-1000-growth-etf"),
+    "VUG": ("Vanguard Growth ETF", "VANGUARD", None, None, None, None),
+    "MTUM": ("iShares MSCI USA Momentum Factor ETF", "ISHARES", None, None, "251614", "ishares-msci-usa-momentum-factor-etf"),
+    "IWD": ("iShares Russell 1000 Value ETF", "ISHARES", None, None, "239708", "ishares-russell-1000-value-etf"),
+    "VTV": ("Vanguard Value ETF", "VANGUARD", None, None, None, None),
+    "VLUE": ("iShares MSCI USA Value Factor ETF", "ISHARES", None, None, "251616", "ishares-msci-usa-value-factor-etf"),
+    "SPHB": ("Invesco S&P 500 High Beta ETF", "INVESCO", None, None, None, None),
+    "MDY": ("SPDR S&P MidCap 400 ETF Trust", "SPDR", None, None, None, None),
+    "QUAL": ("iShares MSCI USA Quality Factor ETF", "ISHARES", None, None, "256101", "ishares-msci-usa-quality-factor-etf"),
+    "USMV": ("iShares MSCI USA Min Vol Factor ETF", "ISHARES", None, None, "239695", "ishares-msci-usa-min-vol-factor-etf"),
+    "SPLV": ("Invesco S&P 500 Low Volatility ETF", "INVESCO", None, None, None, None),
+    "VIG": ("Vanguard Dividend Appreciation ETF", "VANGUARD", None, None, None, None),
+    "SGOV": ("iShares 0-3 Month Treasury Bond ETF", "ISHARES", None, None, "314116", "ishares-0-3-month-treasury-bond-etf"),
+    "SHY": ("iShares 1-3 Year Treasury Bond ETF", "ISHARES", None, None, None, None),
+    "IEF": ("iShares 7-10 Year Treasury Bond ETF", "ISHARES", None, None, None, None),
+    "TLT": ("iShares 20+ Year Treasury Bond ETF", "ISHARES", None, None, "239454", "ishares-20-year-treasury-bond-etf"),
+    "HYG": ("iShares iBoxx High Yield Corporate Bond ETF", "ISHARES", None, None, "239565", "ishares-iboxx-high-yield-corporate-bond-etf"),
+    "LQD": ("iShares iBoxx Investment Grade Corporate Bond ETF", "ISHARES", None, None, "239566", "ishares-iboxx-investment-grade-corporate-bond-etf"),
+    "EMB": ("iShares J.P. Morgan USD EM Bond ETF", "ISHARES", None, None, None, None),
+    "TIP": ("iShares TIPS Bond ETF", "ISHARES", None, None, None, None),
+    "SMH": ("VanEck Semiconductor ETF", "VANECK", "Semiconductors", None, None, "semiconductor-etf-smh"),
+    "SOXX": ("iShares Semiconductor ETF", "ISHARES", None, None, "239705", "ishares-semiconductor-etf"),
+    "IGV": ("iShares Expanded Tech-Software Sector ETF", "ISHARES", None, None, "239771", "ishares-expanded-tech-software-sector-etf"),
+    "XBI": ("SPDR S&P Biotech ETF", "SPDR", None, None, None, None),
+    "ITA": ("iShares U.S. Aerospace & Defense ETF", "ISHARES", None, None, "239502", "ishares-u-s-aerospace-defense-etf"),
+    "XHB": ("SPDR S&P Homebuilders ETF", "SPDR", None, None, None, None),
+    "ITB": ("iShares U.S. Home Construction ETF", "ISHARES", None, None, "239512", "ishares-u-s-home-construction-etf"),
+    "KRE": ("SPDR S&P Regional Banking ETF", "SPDR", None, None, None, None),
+    "KBE": ("SPDR S&P Bank ETF", "SPDR", None, None, None, None),
+    "XME": ("SPDR S&P Metals & Mining ETF", "SPDR", None, None, None, None),
+    "CIBR": ("First Trust NASDAQ Cybersecurity ETF", "FIRSTTRUST", None, None, None, None),
+    "HACK": ("Amplify Cybersecurity ETF", "OTHER", None, None, None, None),
+    "BAI": ("iShares A.I. Innovation and Tech Active ETF", "ISHARES", None, None, "339697", "ishares-a-i-innovation-and-tech-active-etf"),
+    "AIQ": ("Global X Artificial Intelligence & Tech ETF", "GLOBALX", None, None, None, None),
+    "IGM": ("iShares Expanded Tech Sector ETF", "ISHARES", None, None, "239769", "ishares-expanded-tech-sector-etf"),
+    "THRO": ("iShares U.S. Thematic Rotation Active ETF", "ISHARES", None, None, "339081", "ishares-u-s-thematic-rotation-active-etf"),
+    "ARKK": ("ARK Innovation ETF", "ARK", None, None, None, None),
+    "PAVE": ("Global X U.S. Infrastructure Development ETF", "GLOBALX", None, None, None, None),
+    "GRID": ("First Trust Nasdaq Clean Edge Smart Grid ETF", "FIRSTTRUST", None, None, None, None),
+    "IGF": ("iShares Global Infrastructure ETF", "ISHARES", None, None, "239746", "ishares-global-infrastructure-etf"),
+    "GUNR": ("FlexShares Global Upstream Natural Resources", "OTHER", None, None, None, None),
+    "GNR": ("SPDR S&P Global Natural Resources ETF", "SPDR", None, None, None, None),
+    "URA": ("Global X Uranium ETF", "GLOBALX", None, None, None, None),
+    "NLR": ("VanEck Uranium and Nuclear ETF", "VANECK", None, None, None, "uranium-nuclear-etf-nlr"),
+    "GDX": ("VanEck Gold Miners ETF", "VANECK", None, None, None, "gold-miners-etf-gdx"),
+    "TQQQ": ("ProShares UltraPro QQQ (3x)", "PROSHARES", None, "SQQQ", None, None),
+    "SOXL": ("Direxion Daily Semiconductor Bull 3X", "DIREXION", None, "SOXS", None, None),
+    "UPRO": ("ProShares UltraPro S&P500 (3x)", "PROSHARES", None, "SPXU", None, None),
+    "SPXL": ("Direxion Daily S&P 500 Bull 3X", "DIREXION", None, None, None, None),
+    "TECL": ("Direxion Daily Technology Bull 3X", "DIREXION", None, None, None, None),
+    "TNA": ("Direxion Daily Small Cap Bull 3X", "DIREXION", None, "TZA", None, None),
+    "TMF": ("Direxion Daily 20+ Yr Treasury Bull 3X", "DIREXION", None, None, None, None),
+    "SQQQ": ("ProShares UltraPro Short QQQ (-3x)", "PROSHARES", None, "TQQQ", None, None),
+    "SOXS": ("Direxion Daily Semiconductor Bear 3X", "DIREXION", None, "SOXL", None, None),
+    "SPXU": ("ProShares UltraPro Short S&P500 (-3x)", "PROSHARES", None, "UPRO", None, None),
+    "TZA": ("Direxion Daily Small Cap Bear 3X", "DIREXION", None, "TNA", None, None),
+    "SH": ("ProShares Short S&P500 (-1x)", "PROSHARES", None, None, None, None),
+    "NVDL": ("GraniteShares 2x Long NVDA Daily ETF", "GRANITESHARES", None, None, None, None),
+    "TSLL": ("Direxion Daily TSLA Bull 2X Shares", "DIREXION", None, None, None, None),
+    "AMDL": ("GraniteShares 2x Long AMD Daily ETF", "GRANITESHARES", None, None, None, None),
 }
 
-_VANECK_SLUGS: Dict[str, str] = {
-    "SMH": "semiconductor-etf-smh",
-    "NLR": "uranium-nuclear-etf-nlr",
-    "GDX": "gold-miners-etf-gdx",
+_SEED_PAIRING_ETFS: Set[str] = {
+    "SPY", "QQQ", "IWM",
+    "XLK", "XLC", "XLY", "XLF", "XLE", "XLI", "XLB", "XLRE", "XLV", "XLP", "XLU",
+    "SMH", "CIBR", "PAVE", "GRID",
 }
+
+_SLEEVE_DB_NORMALIZE: Dict[str, str] = {
+    "THEMATIC": "THEMATIC_ACTIVE",
+    "LEVERAGED_BEAR": "INVERSE_BEAR",
+    "SINGLE_STOCK_2X": "SINGLE_STOCK_LEV",
+}
+
+_ISSUER_TO_PROVIDER: Dict[str, str] = {
+    "SPDR": "SSGA",
+    "ISHARES": "ISHARES",
+    "INVESCO": "INVESCO",
+    "VANECK": "VANECK",
+    "VANGUARD": "VANGUARD",
+    "GLOBALX": "GLOBALX",
+    "FIRSTTRUST": "FIRSTTRUST",
+    "ARK": "ARK",
+    "PROSHARES": "YFINANCE",
+    "DIREXION": "YFINANCE",
+    "GRANITESHARES": "YFINANCE",
+    "OTHER": "ISSUER_DIRECT",
+}
+
+
+def seed_etf_universe_registry_if_empty(db: Session) -> int:
+    """Idempotently seeds `etf_universe_registry` with all 78 institutional ETFs when missing."""
+    existing: Set[str] = {r[0] for r in db.query(EtfUniverseRegistry.etf_ticker).all()}
+    if len(existing) >= len(INSTITUTIONAL_ETF_UNIVERSE):
+        return 0
+
+    inserted = 0
+    for tk, meta in INSTITUTIONAL_ETF_UNIVERSE.items():
+        if tk in existing:
+            continue
+        raw_sleeve = str(meta.get("sleeve") or "CORE_INDEX")
+        db_sleeve = _SLEEVE_DB_NORMALIZE.get(raw_sleeve, raw_sleeve)
+        eisman_grp = (
+            db_sleeve if db_sleeve in ("GROWTH", "CYCLICAL", "SAFETY")
+            else ("CORE" if db_sleeve == "CORE_INDEX" else "NONE")
+        )
+        name, issuer, gics_sec, counterpart, pid, slug = _SEED_ETF_EXTRA_META.get(
+            tk, (f"{tk} ETF", "OTHER", None, None, None, None)
+        )
+        db.add(
+            EtfUniverseRegistry(
+                etf_ticker=tk,
+                name=name,
+                issuer=issuer,
+                sleeve=db_sleeve,
+                eisman_group=eisman_grp,
+                leverage_factor=float(meta.get("leverage_factor", 1.0)),
+                is_pairing_etf=(tk in _SEED_PAIRING_ETFS),
+                pair_counterpart_ticker=counterpart,
+                primary_gics_sector=gics_sec,
+                issuer_product_id=pid,
+                issuer_slug=slug,
+                has_equity_holdings=bool(meta.get("has_equity_holdings", True)),
+                is_active=True,
+            )
+        )
+        inserted += 1
+
+    if inserted > 0:
+        db.commit()
+    return inserted
 
 _PRIORITY_WEIGHT_ETFS: List[str] = [
     "SPY", "XLK", "XLF", "XLV", "XLI", "XLP", "XLE", "XLY", "XLC", "SMH",
@@ -362,8 +489,49 @@ class InstitutionalEtfClient:
     """Multi-provider free ETF holdings & daily flow ingestion client."""
 
     @classmethod
-    def get_universe(cls) -> Dict[str, Dict[str, Any]]:
-        return INSTITUTIONAL_ETF_UNIVERSE
+    def seed_etf_universe_registry_if_empty(cls, db: Session) -> int:
+        return seed_etf_universe_registry_if_empty(db)
+
+    @classmethod
+    def get_universe(cls, db: Optional[Session] = None) -> Dict[str, Dict[str, Any]]:
+        """Loads active ETF universe exclusively from DB table `etf_universe_registry`."""
+        def _query_db(session: Session) -> Dict[str, Dict[str, Any]]:
+            rows = (
+                session.query(EtfUniverseRegistry)
+                .filter(EtfUniverseRegistry.is_active.is_(True))
+                .all()
+            )
+            if not rows:
+                seed_etf_universe_registry_if_empty(session)
+                rows = (
+                    session.query(EtfUniverseRegistry)
+                    .filter(EtfUniverseRegistry.is_active.is_(True))
+                    .all()
+                )
+            out: Dict[str, Dict[str, Any]] = {}
+            for r in rows:
+                issuer = (r.issuer or "OTHER").upper()
+                out[r.etf_ticker] = {
+                    "etf_ticker": r.etf_ticker,
+                    "name": r.name,
+                    "issuer": issuer,
+                    "provider": _ISSUER_TO_PROVIDER.get(issuer, "ISSUER_DIRECT"),
+                    "sleeve": r.sleeve,
+                    "eisman_group": r.eisman_group,
+                    "leverage_factor": float(r.leverage_factor or 1.0),
+                    "is_pairing_etf": bool(r.is_pairing_etf),
+                    "pair_counterpart_ticker": r.pair_counterpart_ticker,
+                    "primary_gics_sector": r.primary_gics_sector,
+                    "issuer_product_id": r.issuer_product_id,
+                    "issuer_slug": r.issuer_slug,
+                    "has_equity_holdings": bool(r.has_equity_holdings),
+                }
+            return out
+
+        if db is not None:
+            return _query_db(db)
+        with SessionLocal() as session:
+            return _query_db(session)
 
     # -----------------------------------------------------------------------
     # Individual Free Issuer Holdings Parsers
@@ -423,11 +591,18 @@ class InstitutionalEtfClient:
         cls,
         ticker: str,
         product_id: Optional[str] = None,
+        issuer_slug: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], Optional[date], str]:
         clean_t = ticker.strip().upper()
-        meta = ISHARES_PRODUCT_MAP.get(clean_t)
-        pid = product_id or (meta[0] if meta else None)
-        slug = meta[1] if meta else ""
+        pid = product_id
+        slug = issuer_slug or ""
+        if not pid:
+            try:
+                meta = cls.get_universe().get(clean_t) or {}
+                pid = meta.get("issuer_product_id")
+                slug = slug or (meta.get("issuer_slug") or "")
+            except Exception:
+                pass
         if not pid:
             return [], None, "ISHARES"
         url = (
@@ -521,9 +696,19 @@ class InstitutionalEtfClient:
         return [], None, "ISSUER_DIRECT"
 
     @classmethod
-    def fetch_vaneck_holdings(cls, ticker: str) -> Tuple[List[Dict[str, Any]], Optional[date], str]:
+    def fetch_vaneck_holdings(
+        cls,
+        ticker: str,
+        issuer_slug: Optional[str] = None,
+    ) -> Tuple[List[Dict[str, Any]], Optional[date], str]:
         clean_t = ticker.strip().upper()
-        slug = _VANECK_SLUGS.get(clean_t)
+        slug = issuer_slug
+        if not slug:
+            try:
+                meta = cls.get_universe().get(clean_t) or {}
+                slug = meta.get("issuer_slug")
+            except Exception:
+                slug = None
         if not slug:
             return [], None, "ISSUER_DIRECT"
         url = f"https://www.vaneck.com/us/en/investments/{slug}/holdings/{clean_t.lower()}-holdings.xlsx"
@@ -747,11 +932,18 @@ class InstitutionalEtfClient:
             return [], None, "YFINANCE"
 
     @classmethod
-    def fetch_issuer_holdings(cls, ticker: str) -> Tuple[List[Dict[str, Any]], Optional[date], str]:
+    def fetch_issuer_holdings(
+        cls,
+        ticker: str,
+        meta: Optional[Dict[str, Any]] = None,
+        db: Optional[Session] = None,
+    ) -> Tuple[List[Dict[str, Any]], Optional[date], str]:
         """Dispatches primary free issuer parser -> SEC N-PORT XML -> yfinance top_holdings."""
         clean_t = ticker.strip().upper()
-        meta = INSTITUTIONAL_ETF_UNIVERSE.get(clean_t) or {}
-        provider = meta.get("provider", "ISSUER_DIRECT")
+        row_meta = meta if meta is not None else (cls.get_universe(db).get(clean_t) or {})
+        provider = row_meta.get("provider", "ISSUER_DIRECT")
+        pid = row_meta.get("issuer_product_id")
+        slug = row_meta.get("issuer_slug")
 
         holdings: List[Dict[str, Any]] = []
         as_of: Optional[date] = None
@@ -760,11 +952,11 @@ class InstitutionalEtfClient:
         if provider == "SSGA":
             holdings, as_of, source = cls.fetch_spdr_holdings(clean_t)
         elif provider == "ISHARES":
-            holdings, as_of, source = cls.fetch_ishares_holdings(clean_t)
+            holdings, as_of, source = cls.fetch_ishares_holdings(clean_t, product_id=pid, issuer_slug=slug)
         elif provider == "GLOBALX":
             holdings, as_of, source = cls.fetch_globalx_holdings(clean_t)
         elif provider == "VANECK":
-            holdings, as_of, source = cls.fetch_vaneck_holdings(clean_t)
+            holdings, as_of, source = cls.fetch_vaneck_holdings(clean_t, issuer_slug=slug)
         elif provider == "FIRSTTRUST":
             holdings, as_of, source = cls.fetch_firsttrust_holdings(clean_t)
         elif provider == "ARK":
@@ -790,7 +982,8 @@ class InstitutionalEtfClient:
         limit_etfs: Optional[int] = None,
     ) -> Dict[str, Any]:
         today = datetime.now(timezone.utc).date()
-        equity_etfs = [tk for tk, m in INSTITUTIONAL_ETF_UNIVERSE.items() if m.get("has_equity_holdings")]
+        universe = cls.get_universe(db)
+        equity_etfs = [tk for tk, m in universe.items() if m.get("has_equity_holdings")]
         ordered = [tk for tk in _PRIORITY_WEIGHT_ETFS if tk in equity_etfs] + [
             tk for tk in equity_etfs if tk not in _PRIORITY_WEIGHT_ETFS
         ]
@@ -826,7 +1019,10 @@ class InstitutionalEtfClient:
         fetched: List[Tuple[str, List[Dict[str, Any]], date, str]] = []
         errors: List[str] = []
         with ThreadPoolExecutor(max_workers=6) as pool:
-            futs = {pool.submit(cls.fetch_issuer_holdings, tk): tk for tk in due_etfs}
+            futs = {
+                pool.submit(cls.fetch_issuer_holdings, tk, universe.get(tk)): tk
+                for tk in due_etfs
+            }
             for fut in as_completed(futs):
                 tk = futs[fut]
                 try:
@@ -904,7 +1100,8 @@ class InstitutionalEtfClient:
 
     @classmethod
     def sync_daily_etf_flows(cls, db: Session, force: bool = False) -> Dict[str, Any]:
-        tickers = list(INSTITUTIONAL_ETF_UNIVERSE.keys())
+        universe = cls.get_universe(db)
+        tickers = list(universe.keys())
         errors: List[str] = []
         t0 = time.monotonic()
 
@@ -1015,7 +1212,7 @@ class InstitutionalEtfClient:
 
         new_rows: List[EtfDailyFlow] = []
         for tk, td, close_px, daily_ret, daily_vol in need_fetch:
-            meta = INSTITUTIONAL_ETF_UNIVERSE[tk]
+            meta = universe[tk]
             lev = float(meta["leverage_factor"])
             info = info_map.get(tk) or {}
             nav_px = info.get("nav_price")

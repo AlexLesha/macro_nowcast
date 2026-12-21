@@ -78,4 +78,12 @@ def init_db():
         from backend.app.models.gics_seed import seed_gics_industries
     with SessionLocal() as db:
         seed_gics_industries(db)
+        try:
+            try:
+                from app.ingestion.institutional_etf_client import seed_etf_universe_registry_if_empty
+            except ImportError:
+                from backend.app.ingestion.institutional_etf_client import seed_etf_universe_registry_if_empty
+            seed_etf_universe_registry_if_empty(db)
+        except Exception:
+            pass
 

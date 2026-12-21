@@ -2,9 +2,9 @@
  * ============================================================================
  * CRITICAL ARCHITECTURE CONTRACT: TOP & BOTTOM MENUS (SINGLE SOURCE OF TRUTH)
  * ============================================================================
- * Phase 4 Consolidation (18 -> 5 Decision Modules + Context & Archive):
+ * Phase 5C-2 Promotion (6 Decision Modules + Context & Archive):
  * Both Top Header Navigation (`Navigation.tsx`) and Bottom Footer (`Footer.tsx`)
- * render `MAIN_NAV_ITEMS` (5 Decision Modules) and `CONTEXT_ARCHIVE_NAV_ITEMS`
+ * render `MAIN_NAV_ITEMS` (6 Decision Modules) and `CONTEXT_ARCHIVE_NAV_ITEMS`
  * synchronously so zero legacy URLs break.
  * ============================================================================
  */
@@ -18,6 +18,7 @@ export interface NavItem {
 export const MAIN_NAV_ITEMS: NavItem[] = [
   { label: "Macro Command", href: "/" },
   { label: "Vol & Payoff", href: "/options-lab" },
+  { label: "Capital Flows", href: "/capital-flows" },
   { label: "Opportunities", href: "/trade-ideas-2" },
   { label: "Stock Desk", href: "/stock-xray" },
   { label: "Risk Ledger", href: "/risk-ledger" },
