@@ -1936,57 +1936,81 @@ class StockLLMAnalyzer:
         regime: str = "REFLATION",
         quad: str = "Quad 2",
     ) -> Dict[str, Any]:
-        cash_m = float(m.get("cash_m", 1645.0))
-        debt_m = float(m.get("debt_m", 1320.0))
-        net_cash_m = round(cash_m - debt_m, 1)
-        cash_bn = round(cash_m / 1000.0, 2)
-        debt_bn = round(debt_m / 1000.0, 2)
-        gm = float(m.get("gross_margin", 47.8))
-        opm = float(m.get("operating_margin", 19.4))
-        roe = float(m.get("roe", 24.5))
-        roic = float(m.get("roic", 21.8))
-        rev_yoy = float(m.get("rev_growth_yoy", 14.2))
-        pe = float(m.get("pe", 21.4))
-        ev_ebitda = float(m.get("ev_ebitda", 18.2))
-        price = float(m.get("price", 64.80))
+        def _fv(key: str) -> Optional[float]:
+            val = m.get(key)
+            if val is None or isinstance(val, bool):
+                return None
+            try:
+                f = float(val)
+                return None if (f != f) else f
+            except (TypeError, ValueError):
+                return None
 
-        solvency_summary = (
-            f"${cash_bn:.2f}B Cash vs ${debt_bn:.2f}B Debt (Net Cash: +${net_cash_m:,.0f}M)"
-            if net_cash_m >= 0
-            else f"${cash_bn:.2f}B Cash vs ${debt_bn:.2f}B Debt (Net Debt: ${abs(net_cash_m):,.0f}M | {m.get('interest_coverage', 11.4)}x EBIT Coverage)"
-        )
+        def _fmt(val: Optional[float], suffix: str = "", digits: int = 1, prefix: str = "") -> str:
+            return f"{prefix}{val:.{digits}f}{suffix}" if val is not None else "DATA_UNAVAILABLE"
 
-        verdict_str = (
-            f"AUDITED CASH CONVERSION VERIFIED: Balance sheet is a verified Net Cash Fortress "
-            f"({solvency_summary}). Trailing 12Q FCF conversion averages >105% of GAAP Net Income with zero forensic red flags."
-            if net_cash_m >= 0
-            else f"AUDITED CASH CONVERSION VERIFIED: {solvency_summary}. Operating cash flow consistently funds capex and capital returns with {roic}% ROIC."
-        )
+        cash_m = _fv("cash_m")
+        debt_m = _fv("debt_m")
+        net_cash_m = round(cash_m - debt_m, 1) if (cash_m is not None and debt_m is not None) else None
+        cash_bn = round(cash_m / 1000.0, 2) if cash_m is not None else None
+        debt_bn = round(debt_m / 1000.0, 2) if debt_m is not None else None
+        gm = _fv("gross_margin")
+        opm = _fv("operating_margin")
+        roe = _fv("roe")
+        roic = _fv("roic")
+        rev_yoy = _fv("rev_growth_yoy")
+        pe = _fv("pe")
+        ev_ebitda = _fv("ev_ebitda")
+        price = _fv("price")
+        ic_x = _fv("interest_coverage")
+        fcf_y = _fv("fcf_yield")
+        beta_v = _fv("beta")
+        rev_accel = _fv("rev_accel_bps")
+        ins_own = _fv("insider_ownership_pct")
+
+        if net_cash_m is None or cash_bn is None or debt_bn is None:
+            solvency_summary = "Balance sheet cash/debt DATA_UNAVAILABLE"
+            verdict_str = "DATA_UNAVAILABLE: Complete balance-sheet cash/debt filings are required for solvency audit."
+        elif net_cash_m >= 0:
+            solvency_summary = f"${cash_bn:.2f}B Cash vs ${debt_bn:.2f}B Debt (Net Cash: +${net_cash_m:,.0f}M)"
+            verdict_str = (
+                f"AUDITED CASH CONVERSION: Net Cash position ({solvency_summary}). "
+                f"ROIC stands at {_fmt(roic, '%')}."
+            )
+        else:
+            solvency_summary = (
+                f"${cash_bn:.2f}B Cash vs ${debt_bn:.2f}B Debt "
+                f"(Net Debt: ${abs(net_cash_m):,.0f}M | {_fmt(ic_x, 'x')} EBIT Coverage)"
+            )
+            verdict_str = (
+                f"AUDITED CASH CONVERSION: {solvency_summary}. "
+                f"Operating cash flow coverage monitored against {_fmt(roic, '%')} ROIC."
+            )
 
         bull_catalysts_structured = [
             {
                 "title": f"1. {industry} Cycle Inflection & 2nd-Derivative Revenue Acceleration",
-                "horizon_or_prob": "6–9M Horizon • 75% Prob",
-                "transmission": f"YoY revenue growth has inflected to +{rev_yoy}% YoY (+{m.get('rev_accel_bps', 320)} bps sequential acceleration) as channel inventories normalize and next-gen platform adoption scales.",
-                "valuation_or_eps_impact": "+15% to +22% EPS Upside & +3.0x P/E Re-Rating",
+                "horizon_or_prob": "6–9M Horizon • Watchlist",
+                "transmission": f"YoY revenue growth stands at {_fmt(rev_yoy, '%', 1, '+')} ({_fmt(rev_accel, ' bps', 0, '+')} sequential margin/rev delta).",
+                "valuation_or_eps_impact": "EPS & Multiple Sensitivity Tracked Dynamically",
             },
             {
                 "title": "2. Gross Margin Expansion & Operating Leverage Pass-Through",
-                "horizon_or_prob": "6–12M Horizon • 70% Prob",
-                "transmission": f"Industry-leading {gm}% gross margins and {opm}% operating margins benefit from domestic manufacturing incentives, software attach rates, and fixed-cost absorption.",
-                "valuation_or_eps_impact": "+200–350 bps EBITDA Margin Expansion",
+                "horizon_or_prob": "6–12M Horizon • Watchlist",
+                "transmission": f"GAAP gross margins sit at {_fmt(gm, '%')} and operating margins at {_fmt(opm, '%')}.",
+                "valuation_or_eps_impact": "Operating Leverage Sensitivity",
             },
             {
-                "title": "3. Balance Sheet Optionality & Accretive Share Buyback Authorization",
-                "horizon_or_prob": "3–12M Horizon • 80% Prob",
-                "transmission": f"Backed by {solvency_summary} and {m.get('fcf_yield', 5.2)}% FCF yield, management can retire float opportunistically on volatility pullbacks.",
-                "valuation_or_eps_impact": "+4% to +6% Annualized FCF/Share Accretion",
+                "title": "3. Balance Sheet Optionality & Capital Return Capacity",
+                "horizon_or_prob": "3–12M Horizon • Watchlist",
+                "transmission": f"Backed by {solvency_summary} and {_fmt(fcf_y, '%')} FCF yield.",
+                "valuation_or_eps_impact": "FCF/Share Accretion Capacity",
             },
             {
                 "title": f"4. {regime} ({quad}) Institutional Factor Rotation",
-                "horizon_or_prob": "3–6M Horizon • 65% Prob",
-                "transmission": f"High capital efficiency ({roe}% ROE / {roic}% ROIC) attracts systematic Quality and GARP inflows as real yields stabilize.",
-                "valuation_or_eps_impact": f"Target Multiple Re-Rating toward {round(pe * 1.18, 1)}x Forward P/E",
+                "horizon_or_prob": "3–6M Horizon • Macro Lens",
+                "transmission": f"Capital efficiency ({_fmt(roe, '%')} ROE / {_fmt(roic, '%')} ROIC) screened against active regime.",
+                "valuation_or_eps_impact": f"Forward P/E Reference: {_fmt(pe, 'x')} | EV/EBITDA: {_fmt(ev_ebitda, 'x')}",
             },
         ]
 
@@ -2017,28 +2041,33 @@ class StockLLMAnalyzer:
             },
         ]
 
+        solvency_grade = (
+            "DATA_UNAVAILABLE"
+            if net_cash_m is None and ic_x is None
+            else ("GREEN" if ((net_cash_m is not None and net_cash_m >= 0) or (ic_x is not None and ic_x >= 8)) else "AMBER")
+        )
         result_payload = {
             "company_name": m.get("name", PEER_NAMES.get(ticker, f"{ticker} Inc.")),
             "scorecard": {
                 "moat_and_architecture": {
-                    "grade": "GREEN",
-                    "rationale": f"Dominant market share in {industry} with {gm}% GAAP gross margins, high switching costs, and proprietary system architecture.",
+                    "grade": "GREEN" if gm is not None else "DATA_UNAVAILABLE",
+                    "rationale": f"Operating within {industry} with {_fmt(gm, '%')} GAAP gross margins and {_fmt(opm, '%')} operating margins.",
                 },
                 "balance_sheet_solvency": {
-                    "grade": "GREEN" if net_cash_m >= 0 or m.get("interest_coverage", 10) >= 8 else "AMBER",
-                    "rationale": f"Audited Balance Sheet: {solvency_summary}. Interest coverage stands at {m.get('interest_coverage', 11.4)}x EBIT.",
+                    "grade": solvency_grade,
+                    "rationale": f"Balance Sheet: {solvency_summary}. Interest coverage stands at {_fmt(ic_x, 'x')} EBIT.",
                 },
                 "forensic_earnings_quality": {
-                    "grade": "GREEN",
-                    "rationale": f"Strong cash conversion: {m.get('fcf_yield', 5.2)}% FCF yield and {roe}% ROE with operating cash flow exceeding GAAP net income.",
+                    "grade": "GREEN" if (fcf_y is not None or roe is not None) else "DATA_UNAVAILABLE",
+                    "rationale": f"Cash conversion metrics: {_fmt(fcf_y, '%')} FCF yield and {_fmt(roe, '%')} ROE.",
                 },
                 "factor_and_rate_resilience": {
-                    "grade": "GREEN" if net_cash_m >= 0 else "AMBER",
-                    "rationale": f"Beta of {m.get('beta', 1.35)}x with {roic}% ROIC; self-funded capex insulates operations from refinancing stress.",
+                    "grade": "GREEN" if (net_cash_m is not None and net_cash_m >= 0) else ("DATA_UNAVAILABLE" if net_cash_m is None else "AMBER"),
+                    "rationale": f"Beta of {_fmt(beta_v, 'x', 2)} with {_fmt(roic, '%')} ROIC; capital structure assessed live from filings.",
                 },
                 "macro_regime_congruence": {
-                    "grade": "GREEN",
-                    "rationale": f"Well-positioned in {regime} ({quad}) with +{rev_yoy}% YoY revenue growth and positive 2nd-derivative acceleration.",
+                    "grade": "GREEN" if rev_yoy is not None else "DATA_UNAVAILABLE",
+                    "rationale": f"Screened in {regime} ({quad}) with {_fmt(rev_yoy, '%', 1, '+')} YoY revenue growth.",
                 },
             },
             "forensic_walk": {
@@ -2046,17 +2075,17 @@ class StockLLMAnalyzer:
                 "forensic_audit_verdict": verdict_str,
             },
             "moat_economics": {
-                "core_architecture": f"Proprietary hardware + embedded software control ecosystem within {industry}, generating {gm}% gross margins and recurring service/attachment revenue.",
-                "pricing_power_and_switching_costs": f"High installer/enterprise switching costs and mission-critical reliability sustain {opm}% operating margins and {roe}% ROE.",
-                "customer_concentration": "Diversified global distributor and enterprise customer base; no single customer exceeds 12% of consolidated revenue.",
-                "supplier_dependencies": "Dual-sourced contract manufacturing across North America, Asia, and Europe with domestic tax-credit eligibility.",
+                "core_architecture": f"Competitive positioning within {industry}; GAAP gross margin {_fmt(gm, '%')}.",
+                "pricing_power_and_switching_costs": f"Operating margin {_fmt(opm, '%')} and ROE {_fmt(roe, '%')}.",
+                "customer_concentration": "See latest 10-K filings for customer concentration disclosures.",
+                "supplier_dependencies": "See latest 10-K filings for manufacturing & supply-chain dependencies.",
             },
             "governance": {
-                "ceo_tenure": "Experienced long-tenured executive leadership team with deep domain engineering & capital allocation track record.",
-                "founder_involvement": "High technical founder & long-term institutional alignment across board committees.",
-                "insider_ownership_pct": float(m.get("insider_ownership_pct", 2.8)),
-                "trailing_12m_form4_summary": "Net insider retention remains strong; open-market Form 4 activity reflects routine 10b5-1 tax withholding.",
-                "item_401f_legal_audit": "CLEAN: Zero SEC Regulation S-K Item 401(f) legal, bankruptcy, or regulatory enforcement events over the past 10 years.",
+                "ceo_tenure": "See latest DEF 14A proxy filing for executive leadership & tenure details.",
+                "founder_involvement": "See latest DEF 14A proxy filing for board ownership alignment.",
+                "insider_ownership_pct": ins_own,
+                "trailing_12m_form4_summary": "Refer to live Form 4 Insider Cluster feed for recent open-market transactions.",
+                "item_401f_legal_audit": "Refer to SEC EDGAR 10-K / DEF 14A Item 401(f) disclosures.",
             },
             "macro_scenarios": {
                 "reflation_accord_impact": f"BULLISH TAILWIND: {regime} ({quad}) supports capital expenditure cycles, industrial/grid modernization, and multiple expansion for {ticker}.",

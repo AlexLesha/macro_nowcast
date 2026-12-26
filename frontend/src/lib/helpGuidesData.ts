@@ -132,7 +132,88 @@ export const HELP_GUIDES: Record<HelpSlug, HelpGuide> = {
         howGroupWorksTogether:
           "These four indicators trace the exact chain reaction of a liquidity accident from start to finish: (1) QT or Treasury drains pull WRESBAL/GDP down toward < 9.5% → (2) banks hoard cash and overnight repo tightens, pushing SOFR − IORB above +10 bps → (3) leveraged funds unwind risk, making junk-bond lenders panic so HY OAS 20D Δ jumps > +50 bps → (4) equity desks rush to buy emergency protection, driving VIX9D/VIX above 1.05x. Any single alarm can occasionally be temporary noise (like a tax date or minor headline); two or more firing together confirm systemic plumbing stress.",
         wholeCardOutcome:
-          "This card counts how many of the 4 alarms are firing and outputs your single master safety light — which immediately locks in your IBKR Barbell split (KISS-Lite Core = VT global stocks + GLDM gold, 0% crypto; T-Bills = SGOV/USFR): 0 triggers = GREEN (PLUMBING_CLEAR) → 55% Core / 45% T-Bills; 1 trigger = AMBER (TIGHTEN_STOPS) → 35% Core / 65% T-Bills; ≥ 2 triggers = RED (HALT_SHORT_VOL_AND_CUT_BETA) → 10% Core / 90% T-Bills, automatically banning all short-volatility credit spreads and overriding slower economic optimism.",
+          "This card counts how many of the 4 alarms are firing and outputs your single master safety light — which immediately locks in your IBKR Barbell split (KISS-Lite Core = VT global stocks + GLDM gold, 0% crypto; T-Bills = SGOV/USFR): 0 triggers = GREEN (PLUMBING_CLEAR) → 55% Core / 45% T-Bills; 1 trigger = AMBER (TIGHTEN_STOPS) → 35% Core / 65% T-Bills; ≥ 2 triggers = RED (HALT_SHORT_VOL_AND_CUT_BETA) → 10% Core / 90% T-Bills, automatically banning all short-volatility credit spreads and overriding slower economic optimism. In addition, the Proactive Stress Override steps GREEN down to AMBER whenever Capital Flows flash DANGEROUS_DIVERGENCE, CASSI hits ≥ 70, or DCFI ≥ 75 aligns with Credit-Vol Dislocation ≥ +1.25σ.",
+      },
+      {
+        title: "Band 1 · 5 Zero-API Synthetic Leading Risk & Regime Gauges",
+        plainEnglish:
+          "Five fast, database-only forward gauges that catch tightening credit, equity-vs-credit disagreements, dealer air-pockets, bank-reserve scarcity, and systemic contagion weeks BEFORE lagging official prints move.",
+        items: [
+          {
+            name: "SYNTH_FCI_G (Financial Conditions Impulse on Growth)",
+            formula: "Weighted 63D impulses of Real 10Y (DFII10), HY/IG OAS, ln(UUP), −ln(SPY), and 13W Net Liquidity + Bank Credit acceleration — expressed as an approximate 1Y GDP impulse in bps, cross-checked against Chicago Fed NFCI.",
+            meaning:
+              "Translates live market prices into whether financial conditions are acting like a tailwind or a brake pedal on the real economy 2–4 quarters ahead.",
+            thresholds:
+              "≥ 60 = EXPANSIONARY_TAILWIND | 40–60 = NEUTRAL | ≤ 40 = RESTRICTIVE_DRAG.",
+            whenRising:
+              "Easier real yields, tighter spreads, or a softer dollar lift forward GDP/EPS expectations.",
+            whenFalling:
+              "Tighter financial conditions compress valuation multiples and slow corporate hiring/capex 2–4Q later.",
+            action:
+              "Pair with Clock B Credit Impulse to distinguish durable Q1/Q2 expansions from bear-market rallies.",
+          },
+          {
+            name: "CREDIT_VOL_DISLOC (Credit-vs-Equity-Vol Dislocation Z-Spread)",
+            formula: "0.40·Z(ln(HY OAS / VIX)) + 0.35·Z(20D OLS residual of ΔHY OAS on ΔVIX & ΔMOVE) + 0.25·[Z(CCC−HY) − Z(VIX/VIX3M)].",
+            meaning:
+              "Checks whether junk-bond lenders and equity options traders agree on risk. When credit spreads widen quietly while VIX stays asleep, bond desks are usually right.",
+            thresholds:
+              "Z ≥ +1.25σ = CREDIT_WARNING_VOL_COMPLACENT | −1.25σ to +1.25σ = ALIGNED | Z ≤ −1.25σ = VOL_PANIC_CREDIT_CALM.",
+            whenRising:
+              "Credit is pricing MORE danger than equity volatility — equity downside hedges become comparatively cheap.",
+            whenFalling:
+              "Equity volatility is panicking while credit remains calm — classic tactical dip-buy / vol-crush window once VIX9D/VIX rolls over.",
+            action:
+              "≥ +1.25σ: buy defined-risk hedges or trim high-beta. ≤ −1.25σ: prepare staged re-entry instead of panic-selling.",
+          },
+          {
+            name: "DCFI (Dealer Convexity Fragility Index)",
+            formula: "0.30·S_GEX_neg + 0.20·S_GammaDist + 0.15·S_FlowRebal + 0.15·S_VIX9D/VIX + 0.10·S_Blackout + 0.10·S_VX_COT  [0–100, strictly isolated from Options Replay].",
+            meaning:
+              "Scores how easily a small headline can turn into a 1–15 day air-pocket selloff when dealers are short gamma, corporate buybacks are locked out, and VIX futures specs are crowded short vol.",
+            thresholds:
+              "≥ 75 = AIR_POCKET_FRAGILE | 55–74 = ELEVATED_FRAGILITY | < 55 = PINNED_STABLE.",
+            whenRising:
+              "Mechanical shock absorbers are disappearing — dips accelerate faster than normal.",
+            whenFalling:
+              "Positive dealer gamma and open buybacks suppress volatility and pull price back toward sticky strike magnets.",
+            action:
+              "Above 75 alongside Credit-Vol Z ≥ +1.25σ automatically triggers the Proactive Stress Override (AMBER barbell).",
+          },
+          {
+            name: "RESERVE_LCLOR (Nowcast-Adjusted Reserve Scarcity & Runway)",
+            formula: "(WRESBAL ÷ Nowcasted Nominal GDP) − 9.5% LCLoR Floor + 13W Drain Runway Weeks.",
+            meaning:
+              "Projects BEA's lagged quarterly GDP forward using live real-GDP + CPI nowcasts so reserve scarcity is measured against TODAY's economy, not 5 months ago.",
+            thresholds:
+              "≤ +0.75pp OR runway ≤ 16w = SCARCITY_ALERT | ≤ +1.50pp = WATCH | > +1.50pp = AMPLE.",
+            whenRising:
+              "Ample liquidity cushion keeps overnight repo calm and Treasury auctions orderly.",
+            whenFalling:
+              "Approaching or dipping below 9.5% raises the risk of sudden SOFR−IORB spikes and forced Fed balance-sheet pivots.",
+            action:
+              "On SCARCITY_ALERT, watch SOFR−IORB daily and keep excess collateral in SGOV/USFR T-Bills.",
+          },
+          {
+            name: "CASSI (Cross-Asset Stress Synchronization Index)",
+            formula: "0.35·63D PCA Absorption Ratio Z (8 assets) + 0.35·8-Channel Stress Breadth % + 0.15·Diebold-Yilmaz Connectedness + 0.15·Z(Δ10D COR1M).",
+            meaning:
+              "Separates systemic contagion (everything falling together) from harmless single-sector noise.",
+            thresholds:
+              "≥ 70 = SYSTEMIC_CONTAGION | 36–69 = MIXED_TRANSITION | ≤ 35 = IDIOSYNCRATIC_NOISE_DIP_BUY.",
+            whenRising:
+              "Diversification shrinks as assets lock into one panic trade — hedge broad beta immediately.",
+            whenFalling:
+              "Stress stays isolated in one corner while cross-asset breadth holds up — favor selective stock-picking and buying dips.",
+            action:
+              "≥ 70 automatically activates the Proactive Stress Override and halts short-vol strategies.",
+          },
+        ],
+        howGroupWorksTogether:
+          "SYNTH_FCI_G tracks the 2–4Q structural tide, RESERVE_LCLOR watches the Fed plumbing floor, CREDIT_VOL_DISLOC catches smart-money bond warnings 2–8W early, DCFI spots 1–15D dealer air-pockets, and CASSI verifies whether a selloff is systemic contagion or buyable noise.",
+        wholeCardOutcome:
+          "Feeds directly into GlobalMacroStateManager's macro throttle cap (≤ 50% on stress) and the Risk Ledger's Proactive Stress Override so you de-risk before lagging macro data turns red.",
       },
       {
         title: "Band 1B · Clock B 6–12M Trajectory, Credit Impulse & Macro Quads",
@@ -726,7 +807,7 @@ export const HELP_GUIDES: Record<HelpSlug, HelpGuide> = {
         howGroupWorksTogether:
           "The 4-State Hydraulic Regime names which sleeve is winning, the Vol-Gate checks dealer gamma/correlation beneath it, Buyback Blackout verifies whether corporate dip-buyers are awake, and the 5-Framework Convergence Strip checks if macro plumbing agrees.",
         wholeCardOutcome:
-          "Outputs your master go/no-go signal for capital-flow trading: FULL_CONFIRMATION (press winners), MIXED_SIGNALS (stay balanced), or DANGEROUS_DIVERGENCE (defend capital).",
+          "Outputs your master go/no-go signal for capital-flow trading: FULL_CONFIRMATION (press winners), MIXED_SIGNALS (stay balanced), or DANGEROUS_DIVERGENCE (defend capital — automatically triggers the Proactive Stress Override in Macro Command and Risk Ledger, stepping GREEN down to AMBER 35% KISS-Lite / 65% T-Bills and halting short-vol). Pillar inputs now read live nested SOFR−IORB, HY OAS 20D Δ, global credit impulse (US/China/Eurozone), KISS-Lite VT exposure, CTA trend markets, and 156W CFTC speculator percentiles.",
       },
       {
         title: "Band 2 · 60-Day Sleeve Velocity & Leveraged EOD Rebalance Accelerator",
@@ -1576,7 +1657,7 @@ export const HELP_GUIDES: Record<HelpSlug, HelpGuide> = {
         howGroupWorksTogether:
           "The 1.0% stop rule caps INDIVIDUAL trade blow-ups, the 25% cluster cap prevents SECTOR/THEME correlation blow-ups, and the 35% margin cap prevents BROKERAGE LIQUIDATION blow-ups during volatility spikes.",
         wholeCardOutcome:
-          "Outputs an instant GO / TRIM / BLOCK safety check on every new trade size so no single mistake, hidden correlation, or volatility spike can knock you out of the game.",
+          "Outputs an instant GO / TRIM / BLOCK safety check on every new trade size so no single mistake, hidden correlation, or volatility spike can knock you out of the game. Cluster lookups now read dynamically from the DB (`etf_universe_registry` + `sec_company_metadata`) before falling back to static asset lists, and a Proactive Stress Override banner automatically steps GREEN down to AMBER (35% KISS-Lite / 65% T-Bills, short-vol halted) whenever Capital Flows show DANGEROUS_DIVERGENCE, CASSI ≥ 70, or DCFI ≥ 75 pairs with Credit-Vol Dislocation ≥ +1.25σ.",
       },
       {
         title: "Append-Only Signal Outcome Ledger & Empirical Expectancy",

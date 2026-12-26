@@ -42,6 +42,15 @@ APPEND_ONLY_SETTLED_TABLES: FrozenSet[str] = frozenset({
     "etf_constituent_weights",
     "etf_options_pairing_history",
     "rotation_transition_ledger",
+    "market_daily",
+    "options_vol_history",
+    "options_skew_history",
+    "options_microstructure",
+    "stock_daily_news_cache",
+    "earnings_consensus_snapshots",
+    "signal_ledger",
+    "capital_flow_snapshots",
+    "global_grid_historical_records",
 })
 
 # Backward-compatible alias used by Phase 5A tests & callers.
@@ -51,6 +60,11 @@ APPEND_ONLY_MARKET_TABLES: FrozenSet[str] = APPEND_ONLY_SETTLED_TABLES
 SLOW_STRUCTURAL_DB_TABLES: FrozenSet[str] = frozenset({
     "etf_universe_registry",
     "gics_industries",
+    "sec_company_metadata",
+    "stock_12q_walk_cache",
+    "sector_llm_cache",
+    "central_bank_speeches",
+    "buyback_sync_state",
 })
 
 # Market-settled / final-on-release series that NEVER revise past release
@@ -91,6 +105,8 @@ FRED_NON_REVISABLE_SERIES: FrozenSet[str] = frozenset({
     "IRSTCB01AUM156N",
     "IR3TIB01EZM156N",
     "IR3TIB01JPM156N",
+    "USEPUINDXD",
+    "STLFSI4",
 })
 
 _VOLATILE_TIMESTAMP_KEYS: FrozenSet[str] = frozenset({

@@ -300,7 +300,14 @@ class EconomyHistoricalResyncOrchestrator:
             from backend.app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
 
         cftc_client = CftcSentimentClient()
-        cftc_items = LiquidityAllocationService.get_cftc_cached(force_refresh=True)
+        # Fetch 156W master ONCE and reuse; avoid duplicate overlapping Socrata pulls
+        cftc_156w_cnt = 0
+        try:
+            cftc_156w_res = cftc_client.fetch_156w_master_summary(force_refresh=True, force_network=True)
+            cftc_156w_cnt = len((cftc_156w_res or {}).get("items") or [])
+        except Exception as cftc_156_err:
+            logger.debug(f"[EconomyResync] CFTC 156w master sync notice: {cftc_156_err}")
+        cftc_items = LiquidityAllocationService.get_cftc_cached(force_refresh=False)
         cftc_written = 0
         if cftc_items:
             with SessionLocal() as db:
@@ -309,14 +316,8 @@ class EconomyHistoricalResyncOrchestrator:
                     benchmarks=cftc_items,
                     full_historical_resync=True,
                 )
-        cftc_156w_cnt = 0
         try:
-            cftc_156w_res = cftc_client.fetch_156w_master_summary(force_refresh=True, force_network=True)
-            cftc_156w_cnt = len((cftc_156w_res or {}).get("items") or [])
-        except Exception as cftc_156_err:
-            logger.debug(f"[EconomyResync] CFTC 156w master sync notice: {cftc_156_err}")
-        try:
-            cftc_client.fetch_disaggregated_and_tff_summary(force_refresh=True, force_network=True)
+            cftc_client.fetch_disaggregated_and_tff_summary(force_refresh=False, force_network=False)
         except Exception as cftc_ext_err:
             logger.debug(f"[EconomyResync] CFTC Disagg/TFF sync notice: {cftc_ext_err}")
 
@@ -419,11 +420,22 @@ class EconomyHistoricalResyncOrchestrator:
 
         with SessionLocal() as db:
             seeded = seed_etf_universe_registry_if_empty(db)
+            gics_seeded = False
+            try:
+                try:
+                    from app.db.gics_seed import seed_gics_industries
+                except ImportError:
+                    from backend.app.db.gics_seed import seed_gics_industries
+                seed_gics_industries(db)
+                gics_seeded = True
+            except Exception as g_err:
+                logger.debug(f"[EconomyResync] GICS seed check notice: {g_err}")
             weight_res = InstitutionalEtfClient.sync_constituent_weights_if_due(db)
             snap = CapitalFlowsRotationEngine.compute_and_persist_snapshot(db)
             ledgers = CapitalFlowsWorkstationEngine.persist_daily_workstation_ledgers(db)
         return {
             "registry_seeded": seeded,
+            "gics_seeded": gics_seeded,
             "weights_updated": (weight_res or {}).get("etfs_updated", 0),
             "rotation_regime": (snap or {}).get("rotation_regime"),
             "ledgers": ledgers,

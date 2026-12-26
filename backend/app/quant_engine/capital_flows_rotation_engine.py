@@ -821,6 +821,7 @@ class CapitalFlowsRotationEngine:
         compressed = zlib.compress(json.dumps(blob_payload, separators=(",", ":"), default=str).encode("utf-8"), level=6)
 
         existing = db.query(CapitalFlowSnapshot).filter(CapitalFlowSnapshot.as_of_date == as_of).first()
+        today_utc = datetime.now(timezone.utc).date()
         persisted = False
         if existing is None:
             db.add(
@@ -839,7 +840,8 @@ class CapitalFlowsRotationEngine:
             )
             db.commit()
             persisted = True
-        elif existing.semantic_hash != sem_hash:
+        elif as_of >= today_utc and existing.semantic_hash != sem_hash:
+            # historical_policy.py: settled past dates (< today_utc) are immutable
             existing.rotation_regime = rotation_regime
             existing.growth_flow_z_5d = sleeve_res["growth_flow_z_5d"]
             existing.cyclical_flow_z_5d = sleeve_res["cyclical_flow_z_5d"]

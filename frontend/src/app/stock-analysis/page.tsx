@@ -997,9 +997,24 @@ export default function SingleStockAnalysisPage() {
                         </p>
                       </div>
                       {etfFootprint?.status === "ok" && (
-                        <span className="px-2 py-0.5 rounded bg-slate-900 border border-cyan-500/40 text-cyan-200 text-[10px] font-mono font-bold">
-                          {etfFootprint.eisman_bucket} &bull; {etfFootprint.etf_count} ETFs
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded bg-slate-900 border border-cyan-500/40 text-cyan-200 text-[10px] font-mono font-bold">
+                            {etfFootprint.eisman_bucket} &bull; {etfFootprint.etf_count} ETFs
+                          </span>
+                          {etfFootprint.convergence_status && etfFootprint.convergence_status !== "DATA_UNAVAILABLE" && (
+                            <span
+                              className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${
+                                etfFootprint.convergence_status === "DANGEROUS_DIVERGENCE"
+                                  ? "bg-amber-950/70 border-amber-500/60 text-amber-300"
+                                  : etfFootprint.convergence_status === "FULL_CONFIRMATION"
+                                    ? "bg-emerald-950/70 border-emerald-500/50 text-emerald-300"
+                                    : "bg-slate-900 border-slate-700 text-slate-300"
+                              }`}
+                            >
+                              {etfFootprint.convergence_status.replace(/_/g, " ")}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -1011,7 +1026,7 @@ export default function SingleStockAnalysisPage() {
                       </div>
                     ) : (
                       <>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 font-mono text-xs">
                           <div className="p-2.5 rounded bg-slate-950/80 border border-slate-800">
                             <div className="text-[10px] text-slate-400"><MetricTip term="PFE">PFE 5D (% ADV)</MetricTip></div>
                             <div className="font-bold text-emerald-300 mt-0.5">
@@ -1034,6 +1049,18 @@ export default function SingleStockAnalysisPage() {
                             <div className="text-[10px] text-slate-400">Implied 5D Flow</div>
                             <div className="font-bold text-white mt-0.5">
                               ${Number(etfFootprint.implied_5d_etf_flow_m || 0).toFixed(2)}M
+                            </div>
+                          </div>
+                          <div className="p-2.5 rounded bg-slate-950/80 border border-slate-800">
+                            <div className="text-[10px] text-slate-400">4W / 12W Wt Drift</div>
+                            <div className="font-bold text-indigo-300 mt-0.5">
+                              {etfFootprint.weight_drift_4w_bps != null ? `${Number(etfFootprint.weight_drift_4w_bps) >= 0 ? "+" : ""}${Number(etfFootprint.weight_drift_4w_bps).toFixed(0)}` : "—"} / {etfFootprint.weight_drift_12w_bps != null ? `${Number(etfFootprint.weight_drift_12w_bps) >= 0 ? "+" : ""}${Number(etfFootprint.weight_drift_12w_bps).toFixed(0)} bps` : "—"}
+                            </div>
+                          </div>
+                          <div className="p-2.5 rounded bg-slate-950/80 border border-slate-800">
+                            <div className="text-[10px] text-slate-400">Drift Status</div>
+                            <div className="font-bold text-slate-200 mt-0.5 text-[11px]">
+                              {etfFootprint.drift_status && etfFootprint.drift_status !== "DATA_UNAVAILABLE" ? etfFootprint.drift_status : "—"}
                             </div>
                           </div>
                         </div>

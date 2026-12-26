@@ -811,6 +811,9 @@ class StockCompressedStore:
         sent = day_dict.get("sentiment", "NEUTRAL")
         art_count = day_dict.get("articles_count", 0)
         source = day_dict.get("source", "SYNTHESIS")
+        # historical_policy.py: past settled daily news rows are strictly append-only (DO NOTHING)
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        is_past_settled = str(d_str)[:10] < today_str
 
         if "postgres" in db_url:
             try:
@@ -818,22 +821,31 @@ class StockCompressedStore:
                 dsn = _get_pg_dsn(db_url)
                 with _pg_connect(dsn) as conn:
                     with conn.cursor() as cursor:
-                        cursor.execute("""
-                            INSERT INTO stock_daily_news_cache (
-                                ticker, date, day_name, price_action_json, bullet_points_json,
-                                tags_json, catalyst_type, sentiment, articles_count, source, updated_at
-                            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                            ON CONFLICT (ticker, date) DO UPDATE SET
-                                day_name = EXCLUDED.day_name,
-                                price_action_json = EXCLUDED.price_action_json,
-                                bullet_points_json = EXCLUDED.bullet_points_json,
-                                tags_json = EXCLUDED.tags_json,
-                                catalyst_type = EXCLUDED.catalyst_type,
-                                sentiment = EXCLUDED.sentiment,
-                                articles_count = EXCLUDED.articles_count,
-                                source = EXCLUDED.source,
-                                updated_at = EXCLUDED.updated_at;
-                        """, (clean_t, d_str, day_name, pa_json, bullets_json, tags_json, cat, sent, art_count, source, now_epoch))
+                        if is_past_settled:
+                            cursor.execute("""
+                                INSERT INTO stock_daily_news_cache (
+                                    ticker, date, day_name, price_action_json, bullet_points_json,
+                                    tags_json, catalyst_type, sentiment, articles_count, source, updated_at
+                                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                ON CONFLICT (ticker, date) DO NOTHING;
+                            """, (clean_t, d_str, day_name, pa_json, bullets_json, tags_json, cat, sent, art_count, source, now_epoch))
+                        else:
+                            cursor.execute("""
+                                INSERT INTO stock_daily_news_cache (
+                                    ticker, date, day_name, price_action_json, bullet_points_json,
+                                    tags_json, catalyst_type, sentiment, articles_count, source, updated_at
+                                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                ON CONFLICT (ticker, date) DO UPDATE SET
+                                    day_name = EXCLUDED.day_name,
+                                    price_action_json = EXCLUDED.price_action_json,
+                                    bullet_points_json = EXCLUDED.bullet_points_json,
+                                    tags_json = EXCLUDED.tags_json,
+                                    catalyst_type = EXCLUDED.catalyst_type,
+                                    sentiment = EXCLUDED.sentiment,
+                                    articles_count = EXCLUDED.articles_count,
+                                    source = EXCLUDED.source,
+                                    updated_at = EXCLUDED.updated_at;
+                            """, (clean_t, d_str, day_name, pa_json, bullets_json, tags_json, cat, sent, art_count, source, now_epoch))
                         conn.commit()
             except Exception as e:
                 logger.warning(f"[StockCompressedStore] Postgres news write error for {clean_t} {d_str}: {e}")
@@ -842,22 +854,30 @@ class StockCompressedStore:
             try:
                 with _sqlite_connect(db_path) as conn:
                     cursor = conn.cursor()
-                    cursor.execute("""
-                        INSERT INTO stock_daily_news_cache (
-                            ticker, date, day_name, price_action_json, bullet_points_json,
-                            tags_json, catalyst_type, sentiment, articles_count, source, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT (ticker, date) DO UPDATE SET
-                            day_name = excluded.day_name,
-                            price_action_json = excluded.price_action_json,
-                            bullet_points_json = excluded.bullet_points_json,
-                            tags_json = excluded.tags_json,
-                            catalyst_type = excluded.catalyst_type,
-                            sentiment = excluded.sentiment,
-                            articles_count = excluded.articles_count,
-                            source = excluded.source,
-                            updated_at = excluded.updated_at;
-                    """, (clean_t, d_str, day_name, pa_json, bullets_json, tags_json, cat, sent, art_count, source, now_epoch))
+                    if is_past_settled:
+                        cursor.execute("""
+                            INSERT OR IGNORE INTO stock_daily_news_cache (
+                                ticker, date, day_name, price_action_json, bullet_points_json,
+                                tags_json, catalyst_type, sentiment, articles_count, source, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        """, (clean_t, d_str, day_name, pa_json, bullets_json, tags_json, cat, sent, art_count, source, now_epoch))
+                    else:
+                        cursor.execute("""
+                            INSERT INTO stock_daily_news_cache (
+                                ticker, date, day_name, price_action_json, bullet_points_json,
+                                tags_json, catalyst_type, sentiment, articles_count, source, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT (ticker, date) DO UPDATE SET
+                                day_name = excluded.day_name,
+                                price_action_json = excluded.price_action_json,
+                                bullet_points_json = excluded.bullet_points_json,
+                                tags_json = excluded.tags_json,
+                                catalyst_type = excluded.catalyst_type,
+                                sentiment = excluded.sentiment,
+                                articles_count = excluded.articles_count,
+                                source = excluded.source,
+                                updated_at = excluded.updated_at;
+                        """, (clean_t, d_str, day_name, pa_json, bullets_json, tags_json, cat, sent, art_count, source, now_epoch))
                     conn.commit()
             except Exception as e:
                 logger.warning(f"[StockCompressedStore] SQLite news write error for {clean_t} {d_str}: {e}")

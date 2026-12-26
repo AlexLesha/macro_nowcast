@@ -26,11 +26,21 @@ import yfinance as yf
 try:
     from app.db import SessionLocal
     from app.db.stock_compressed_store import StockCompressedStore
-    from app.models.db_models import MarketDaily, SignalLedger
+    from app.models.db_models import (
+        EtfUniverseRegistry,
+        MarketDaily,
+        SecCompanyMetadata,
+        SignalLedger,
+    )
 except ImportError:
     from backend.app.db import SessionLocal
     from backend.app.db.stock_compressed_store import StockCompressedStore
-    from backend.app.models.db_models import MarketDaily, SignalLedger
+    from backend.app.models.db_models import (
+        EtfUniverseRegistry,
+        MarketDaily,
+        SecCompanyMetadata,
+        SignalLedger,
+    )
 
 logger = logging.getLogger("macropulse.risk_budget")
 
@@ -42,9 +52,67 @@ CORRELATED_CLUSTERS = [
     ("FX", {"FXE", "FXY", "FXA", "UUP", "M6E", "M6J", "EWZ", "EWA", "EWJ", "FXI"}),
 ]
 
+_CLUSTER_DB_CACHE: Dict[str, str] = {}
 
-def _classify_cluster(ticker: str) -> str:
+
+def _map_sector_or_category_to_cluster(label: str) -> Optional[str]:
+    low = (label or "").strip().lower()
+    if not low:
+        return None
+    if any(k in low for k in ("energy", "oil", "gas", "petroleum", "uranium")):
+        return "Energy"
+    if any(k in low for k in ("gold", "silver", "precious", "metal", "mining", "copper", "materials", "commodit")):
+        return "Precious Metals"
+    if any(k in low for k in ("bond", "treasury", "duration", "rates", "fixed income", "credit", "cash", "t-bill")):
+        return "Duration/Rates"
+    if any(k in low for k in ("fx", "currency", "dollar", "yen", "euro", "emerging", "international", "global ex")):
+        return "FX"
+    if any(k in low for k in ("equit", "tech", "semiconductor", "health", "financial", "industrial", "consumer", "utility", "growth", "value", "sector", "thematic")):
+        return "US Equities"
+    return None
+
+
+def _classify_cluster(ticker: str, db_session: Optional[Any] = None) -> str:
     clean = (ticker or "").strip().upper().lstrip("$")
+    if not clean:
+        return "US Equities"
+    if clean in _CLUSTER_DB_CACHE:
+        return _CLUSTER_DB_CACHE[clean]
+
+    # 1. Dynamic DB lookup via EtfUniverseRegistry & SecCompanyMetadata
+    def _lookup_with_session(sess: Any) -> Optional[str]:
+        try:
+            etf_row = sess.query(EtfUniverseRegistry).filter(EtfUniverseRegistry.etf_ticker == clean).first()
+            if etf_row is not None:
+                mapped = _map_sector_or_category_to_cluster(
+                    f"{getattr(etf_row, 'sleeve', '')} {getattr(etf_row, 'category', '')} {getattr(etf_row, 'asset_class', '')}"
+                )
+                if mapped:
+                    return mapped
+            meta_row = sess.query(SecCompanyMetadata).filter(SecCompanyMetadata.ticker == clean).first()
+            if meta_row is not None:
+                mapped = _map_sector_or_category_to_cluster(
+                    f"{getattr(meta_row, 'sector', '')} {getattr(meta_row, 'industry', '')}"
+                )
+                if mapped:
+                    return mapped
+        except Exception:
+            return None
+        return None
+
+    mapped = _lookup_with_session(db_session) if db_session is not None else None
+    if mapped is None and db_session is None:
+        try:
+            with SessionLocal() as _db:
+                mapped = _lookup_with_session(_db)
+        except Exception:
+            mapped = None
+
+    if mapped:
+        _CLUSTER_DB_CACHE[clean] = mapped
+        return mapped
+
+    # 2. Static fallback dictionary for futures/unregistered tickers
     for cluster_name, members in CORRELATED_CLUSTERS:
         if clean in members:
             return cluster_name
@@ -66,6 +134,10 @@ class RiskBudgetEngine:
         cb_status = "UNKNOWN"
         active_regime = "UNKNOWN"
         cb_label = "UNKNOWN"
+        convergence_status = "UNKNOWN"
+        cassi_stress_sync = None
+        dcfi = None
+        credit_vol_disloc_z = None
         try:
             try:
                 from app.quant_engine.global_macro_state import GlobalMacroStateManager
@@ -79,26 +151,61 @@ class RiskBudgetEngine:
                     cb_label = str(cb.get("label") or cb_status)
                 reg = gms.get("regime") or {}
                 active_regime = str(reg.get("active_regime_label") or reg.get("forty_two_macro_grid") or "UNKNOWN")
+                cf = gms.get("capital_flows_state") or {}
+                if cf.get("convergence_status"):
+                    convergence_status = str(cf["convergence_status"]).upper()
+                la = gms.get("leading_indicators") or {}
+                cassi_stress_sync = la.get("cassi_stress_sync")
+                dcfi = la.get("dealer_convexity_fragility")
+                credit_vol_disloc_z = la.get("credit_vol_disloc_z")
         except Exception:
             pass
         return {
             "circuit_breaker_status": cb_status,
             "circuit_breaker_label": cb_label,
             "active_regime": active_regime,
+            "convergence_status": convergence_status,
+            "cassi_stress_sync": cassi_stress_sync,
+            "dealer_convexity_fragility": dcfi,
+            "credit_vol_disloc_z": credit_vol_disloc_z,
         }
 
     @classmethod
-    def compute_barbell_allocation(cls, nav_usd: float, cb_status: str) -> Dict[str, Any]:
+    def compute_barbell_allocation(
+        cls,
+        nav_usd: float,
+        cb_status: str,
+        stress_context: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         nav = max(1000.0, float(nav_usd or 100000.0))
         cb = (cb_status or "UNKNOWN").upper()
+        proactive_reasons: List[str] = []
+        if isinstance(stress_context, dict) and cb in ("GREEN", "UNKNOWN"):
+            if str(stress_context.get("convergence_status") or "").upper() == "DANGEROUS_DIVERGENCE":
+                proactive_reasons.append("Capital Flows DANGEROUS_DIVERGENCE")
+            cassi = stress_context.get("cassi_stress_sync")
+            if cassi is not None and float(cassi) >= 70.0:
+                proactive_reasons.append(f"CASSI Systemic Contagion ({float(cassi):.1f}/100)")
+            dcfi = stress_context.get("dealer_convexity_fragility")
+            cvd = stress_context.get("credit_vol_disloc_z")
+            if dcfi is not None and cvd is not None and float(dcfi) >= 75.0 and float(cvd) >= 1.25:
+                proactive_reasons.append(
+                    f"DCFI Air-Pocket ({float(dcfi):.1f}) + Credit-Vol Dislocation ({float(cvd):+.2f}s)"
+                )
+        proactive_override_active = bool(cb != "RED" and cb != "AMBER" and proactive_reasons)
+
         if cb == "RED":
             kiss_pct, tbill_pct = 10.0, 90.0
             short_vol_allowed = False
             stance = "DEFENSIVE CRISIS BARBELL (90% T-Bill Collateral / Short-Vol Halted)"
-        elif cb == "AMBER":
+        elif cb == "AMBER" or proactive_override_active:
             kiss_pct, tbill_pct = 35.0, 65.0
             short_vol_allowed = False
-            stance = "CAUTIOUS AMBER BARBELL (35% KISS-Lite / 65% T-Bill Collateral)"
+            stance = (
+                f"PROACTIVE STRESS OVERRIDE BARBELL (35% KISS-Lite / 65% T-Bill — {'; '.join(proactive_reasons)})"
+                if proactive_override_active
+                else "CAUTIOUS AMBER BARBELL (35% KISS-Lite / 65% T-Bill Collateral)"
+            )
         else:
             kiss_pct, tbill_pct = 55.0, 45.0
             short_vol_allowed = True
@@ -110,6 +217,8 @@ class RiskBudgetEngine:
             "nav_reference_usd": round(nav, 2),
             "sizing_unit_label": f"Per ${int(round(nav / 1000.0)):,}k NAV" if nav == 100000.0 else f"Custom ${nav:,.0f} NAV",
             "circuit_breaker_status": cb,
+            "proactive_override_active": proactive_override_active,
+            "proactive_override_reasons": proactive_reasons,
             "kiss_lite_pct": kiss_pct,
             "kiss_lite_usd": kiss_usd,
             "tbill_collateral_pct": tbill_pct,
@@ -278,7 +387,7 @@ class RiskBudgetEngine:
                 logger.debug(f"[RiskBudget] Outcome settlement notice: {exc}")
 
         ctx = cls._get_macro_plumbing_context()
-        barbell = cls.compute_barbell_allocation(nav_usd, ctx["circuit_breaker_status"])
+        barbell = cls.compute_barbell_allocation(nav_usd, ctx["circuit_breaker_status"], stress_context=ctx)
         max_per_trade_risk_usd = round(barbell["nav_reference_usd"] * 0.01, 2)
 
         with SessionLocal() as db:

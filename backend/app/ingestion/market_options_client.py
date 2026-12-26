@@ -87,7 +87,13 @@ class MarketOptionsClient:
             logger.error(f"Error fetching history for {ticker}: {e}")
             return pd.DataFrame()
 
-    def compute_market_analytics(self, ticker: str, df: pd.DataFrame, asset_class: str = "EQUITY") -> pd.DataFrame:
+    def compute_market_analytics(
+        self,
+        ticker: str,
+        df: pd.DataFrame,
+        asset_class: str = "EQUITY",
+        compute_window: int = 10,
+    ) -> pd.DataFrame:
         """Calculates 21d realized vol, multi-horizon VAMS momentum score, and Hedgeye Risk Ranges using canonical signals.py as the single source of truth."""
         if df.empty or len(df) < 25:
             return df
@@ -119,8 +125,9 @@ class MarketOptionsClient:
         rr_trend_states = ["BULLISH" if c >= e else "BEARISH" for c, e in zip(close, ema_63)]
         rr_tail_pivots = (close * 0.88).tolist()
 
-        # Compute exact canonical signals for the latest 10 trading sessions (drastically speeds up ingestion from 65s to <1s)
-        start_idx = max(20, len(res) - 10)
+        # Compute exact canonical signals for the latest trading sessions (drastically speeds up ingestion from 65s to <1s)
+        win = max(1, min(int(compute_window or 10), 10))
+        start_idx = max(20, len(res) - win)
         for i in range(start_idx, len(res)):
             sub_df = res.iloc[max(0, i - 120):i + 1]
             v_res = compute_vams(sub_df)
@@ -156,16 +163,17 @@ class MarketOptionsClient:
         total_ingested = 0
 
         # Check DB freshness: skip download if SPY was already updated within the last 12 hours
+        # (4-day window accommodates 3-4 day holiday weekends such as Christmas/Easter).
         if not force:
             try:
                 cutoff = datetime.now(timezone.utc) - timedelta(hours=12)
                 recent_market = (
                     db.query(MarketDaily.ticker)
-                    .filter(MarketDaily.ticker == "SPY", MarketDaily.date >= (cutoff.date() - timedelta(days=2)))
+                    .filter(MarketDaily.ticker == "SPY", MarketDaily.date >= (cutoff.date() - timedelta(days=4)))
                     .first()
                 )
                 if recent_market:
-                    logger.info("Market daily data (MarketDaily) already fresh in DB (<12h). Skipping re-download.")
+                    logger.info("Market daily data (MarketDaily) already fresh in DB (<12h / holiday-aware). Skipping re-download.")
                     return len(target_tickers)
             except Exception as e:
                 logger.warning(f"Error checking MarketDaily freshness: {e}")
@@ -192,11 +200,35 @@ class MarketOptionsClient:
         except Exception as e:
             logger.warning(f"Batch market download notice (falling back to sequential): {e}")
 
+        batch_succeeded = len(batch_dfs) >= max(1, len(target_tickers) // 2)
+        today_utc = datetime.now(timezone.utc).date()
+
+        # Single batched DB read across all target tickers (replaces 48 sequential Neon round-trips)
+        all_min_dates = [df.tail(days_back).index[0].date() for df in batch_dfs.values() if not df.empty]
+        global_min_dt = min(all_min_dates) if all_min_dates else (today_utc - timedelta(days=max(days_back * 2, 30)))
+        existing_by_ticker: Dict[str, Dict[date, MarketDaily]] = {}
+        try:
+            for r in (
+                db.query(MarketDaily)
+                .filter(MarketDaily.ticker.in_(target_tickers), MarketDaily.date >= global_min_dt)
+                .all()
+            ):
+                existing_by_ticker.setdefault(r.ticker, {})[r.date] = r
+        except Exception as e:
+            logger.warning(f"Batched MarketDaily preload notice: {e}")
+
         for ticker in target_tickers:
             df = batch_dfs.get(ticker)
             if df is None or df.empty:
-                df = self.fetch_ticker_daily(ticker, period="1y")
+                if batch_succeeded:
+                    continue
+                df = self.fetch_ticker_daily(ticker, period="3mo")
             if df.empty:
+                continue
+
+            existing_items = existing_by_ticker.setdefault(ticker, {})
+            tail_dates = [dt.date() for dt in df.tail(days_back).index]
+            if tail_dates and all((d < today_utc and d in existing_items) for d in tail_dates):
                 continue
 
             # Classify asset class
@@ -210,20 +242,14 @@ class MarketOptionsClient:
             elif ticker in ["VIXY"]:
                 asset_class = "VOLATILITY"
 
-            analyzed = self.compute_market_analytics(ticker, df, asset_class=asset_class)
+            analyzed = self.compute_market_analytics(
+                ticker,
+                df,
+                asset_class=asset_class,
+                compute_window=min(days_back, 10),
+            )
             recent = analyzed.tail(days_back)
 
-            # Pre-load only dates within the incoming window (prevents multi-year full scan)
-            incoming_dates = [dt.date() for dt in recent.index]
-            min_dt = min(incoming_dates) if incoming_dates else date.today()
-            existing_items = {
-                r.date: r
-                for r in db.query(MarketDaily)
-                .filter(MarketDaily.ticker == ticker, MarketDaily.date >= min_dt)
-                .all()
-            }
-
-            today_utc = datetime.now(timezone.utc).date()
             for dt, row in recent.iterrows():
                 rec_date = dt.date()
                 close_val = float(row["close"]) if pd.notnull(row.get("close")) else None

@@ -1105,6 +1105,31 @@ class InstitutionalEtfClient:
         errors: List[str] = []
         t0 = time.monotonic()
 
+        # historical_policy.py: Skip 78-ETF Yahoo download if >= 70 tickers already exist
+        # for the latest completed US trading session (4-day weekend/holiday freshness window).
+        if not force:
+            latest_dt = db.query(func.max(EtfDailyFlow.trade_date)).scalar()
+            if latest_dt is not None:
+                utc_today = datetime.now(timezone.utc).date()
+                age_days = (utc_today - latest_dt).days
+                if age_days <= 4:
+                    existing_cnt = (
+                        db.query(func.count(EtfDailyFlow.etf_ticker))
+                        .filter(EtfDailyFlow.trade_date == latest_dt)
+                        .scalar()
+                        or 0
+                    )
+                    if existing_cnt >= 70:
+                        return {
+                            "synced_count": 0,
+                            "skipped_existing": int(existing_cnt),
+                            "error_count": 0,
+                            "errors": [],
+                            "trade_date": latest_dt.isoformat(),
+                            "source_status": "cached_fresh",
+                            "elapsed_sec": round(time.monotonic() - t0, 3),
+                        }
+
         # 1. Batched OHLCV download (5d for latest close, prev_close, daily_return, volume)
         try:
             px_df = yf.download(

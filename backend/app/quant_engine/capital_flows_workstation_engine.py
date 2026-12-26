@@ -141,9 +141,24 @@ def _extract_credit_impulse(gms: Dict[str, Any]) -> Dict[str, Any]:
     fp = gms.get("funding_plumbing") or {}
     liq = gms.get("liquidity") or {}
     gci = fp.get("global_credit_impulse") or liq.get("global_liquidity_tap") or liq.get("global_credit_impulse") or {}
-    ci_us = _sf(fp.get("us_credit_impulse_13w") if fp.get("us_credit_impulse_13w") is not None else gci.get("us_credit_impulse_13w"), 2)
-    ci_cn = _sf(gci.get("china_credit_impulse") if gci.get("china_credit_impulse") is not None else fp.get("china_credit_impulse"), 2)
-    ci_ez = _sf(gci.get("eurozone_credit_impulse") if gci.get("eurozone_credit_impulse") is not None else fp.get("eurozone_credit_impulse"), 2)
+    ci_us = _sf(
+        gci.get("us_13w")
+        if gci.get("us_13w") is not None
+        else (fp.get("us_credit_impulse_13w") if fp.get("us_credit_impulse_13w") is not None else gci.get("us_credit_impulse_13w")),
+        2,
+    )
+    ci_cn = _sf(
+        gci.get("china_bis_impulse")
+        if gci.get("china_bis_impulse") is not None
+        else (gci.get("china_credit_impulse") if gci.get("china_credit_impulse") is not None else fp.get("china_credit_impulse")),
+        2,
+    )
+    ci_ez = _sf(
+        gci.get("eurozone_bis_impulse")
+        if gci.get("eurozone_bis_impulse") is not None
+        else (gci.get("eurozone_credit_impulse") if gci.get("eurozone_credit_impulse") is not None else fp.get("eurozone_credit_impulse")),
+        2,
+    )
     bias = gci.get("global_cycle_bias") or fp.get("global_cycle_bias") or "DATA_UNAVAILABLE"
     return {
         "us_credit_impulse": ci_us,
@@ -198,17 +213,27 @@ class CapitalFlowsWorkstationEngine:
         # Pillar 1: Funding Plumbing & Global Credit Impulse
         cb = macro_state.get("early_risk_off_circuit_breaker") or {}
         fp = macro_state.get("funding_plumbing") or {}
+        fp_repo = fp.get("repo_stress") if isinstance(fp.get("repo_stress"), dict) else {}
+        fp_csv = fp.get("credit_spread_velocity") if isinstance(fp.get("credit_spread_velocity"), dict) else {}
         cb_level = str(cb.get("status") or "DATA_UNAVAILABLE").upper()
         sofr_iorb_bps = _sf(
             cb.get("sofr_iorb_spread_bps")
             if cb.get("sofr_iorb_spread_bps") is not None
-            else fp.get("sofr_iorb_bps"),
+            else (
+                fp_repo.get("sofr_iorb_bps")
+                if fp_repo.get("sofr_iorb_bps") is not None
+                else fp.get("sofr_iorb_bps")
+            ),
             1,
         )
         hy_oas_20d_delta_bps = _sf(
             cb.get("hy_oas_chg_20d_bps")
             if cb.get("hy_oas_chg_20d_bps") is not None
-            else fp.get("hy_oas_20d_delta_bps"),
+            else (
+                fp_csv.get("hy_oas_chg_20d_bps")
+                if fp_csv.get("hy_oas_chg_20d_bps") is not None
+                else fp.get("hy_oas_20d_delta_bps")
+            ),
             1,
         )
         ci = _extract_credit_impulse(macro_state)
@@ -225,9 +250,13 @@ class CapitalFlowsWorkstationEngine:
         kiss = macro_state.get("kiss_lite_summary") or {}
         exposures = kiss.get("actual_exposures_pct") or {}
         kiss_eq_pct = _sf(
-            exposures.get("equities")
-            if isinstance(exposures, dict) and exposures.get("equities") is not None
-            else (exposures.get("equity") if isinstance(exposures, dict) else kiss.get("equity_pct")),
+            exposures.get("VT")
+            if isinstance(exposures, dict) and exposures.get("VT") is not None
+            else (
+                exposures.get("equities")
+                if isinstance(exposures, dict) and exposures.get("equities") is not None
+                else (exposures.get("equity") if isinstance(exposures, dict) else kiss.get("equity_pct"))
+            ),
             1,
         )
         pillar_42macro = {
@@ -305,21 +334,25 @@ class CapitalFlowsWorkstationEngine:
         }
 
         # Pillar 5: CTA Trend x Carry & 156w CFTC COT
-        cta_items = cta_cache.get("contracts") or cta_cache.get("items") or []
+        cta_items = cta_cache.get("markets") or cta_cache.get("contracts") or cta_cache.get("items") or []
+
+        def _cta_sig(x: Dict[str, Any]) -> str:
+            return str(x.get("cta_signal") or x.get("signal") or x.get("trend_signal") or x.get("trend_state") or "").upper()
+
+        def _cta_cls(x: Dict[str, Any]) -> str:
+            return str(x.get("asset_class") or x.get("category") or x.get("group") or "").upper()
+
         cta_eq_signals = [
-            str(x.get("signal") or x.get("trend_state") or "").upper()
-            for x in cta_items
-            if isinstance(x, dict) and str(x.get("asset_class") or "").upper() in ("EQUITY", "EQUITIES", "INDEX")
+            _cta_sig(x) for x in cta_items
+            if isinstance(x, dict) and _cta_cls(x) in ("EQUITY", "EQUITIES", "INDEX")
         ]
         cta_bond_signals = [
-            str(x.get("signal") or x.get("trend_state") or "").upper()
-            for x in cta_items
-            if isinstance(x, dict) and str(x.get("asset_class") or "").upper() in ("RATES", "BONDS", "FIXED_INCOME")
+            _cta_sig(x) for x in cta_items
+            if isinstance(x, dict) and _cta_cls(x) in ("RATES", "BONDS", "FIXED_INCOME", "FIXED INCOME", "TREASURIES")
         ]
         cta_cmd_signals = [
-            str(x.get("signal") or x.get("trend_state") or "").upper()
-            for x in cta_items
-            if isinstance(x, dict) and str(x.get("asset_class") or "").upper() in ("COMMODITY", "COMMODITIES", "METALS", "ENERGY")
+            _cta_sig(x) for x in cta_items
+            if isinstance(x, dict) and _cta_cls(x) in ("COMMODITY", "COMMODITIES", "METALS", "ENERGY", "AGRICULTURE")
         ]
 
         def _dominant(sigs: List[str]) -> str:
@@ -334,18 +367,20 @@ class CapitalFlowsWorkstationEngine:
             return "NEUTRAL"
 
         cot_items = cot_cache.get("items") or cot_cache.get("contracts") or []
-        cot_extremes = [
-            {
-                "contract": x.get("contract") or x.get("name") or x.get("ticker"),
-                "z_score": _sf(x.get("z_score") if x.get("z_score") is not None else x.get("z_156w"), 2),
-            }
-            for x in cot_items
-            if isinstance(x, dict)
-            and (
-                (x.get("z_score") is not None and abs(float(x["z_score"])) >= 1.5)
-                or (x.get("z_156w") is not None and abs(float(x["z_156w"])) >= 1.5)
-            )
-        ]
+        cot_extremes = []
+        for x in cot_items:
+            if not isinstance(x, dict):
+                continue
+            sp = _sf(x.get("spec_pctile_3y") if x.get("spec_pctile_3y") is not None else x.get("percentile_3y"), 1)
+            zs = _sf(x.get("z_score") if x.get("z_score") is not None else x.get("z_156w"), 2)
+            is_ext = (sp is not None and (sp >= 85.0 or sp <= 15.0)) or (zs is not None and abs(zs) >= 1.5)
+            if is_ext:
+                cot_extremes.append({
+                    "contract": x.get("contract") or x.get("name") or x.get("symbol") or x.get("ticker"),
+                    "symbol": x.get("symbol") or x.get("ticker"),
+                    "spec_pctile_3y": sp,
+                    "z_score": zs,
+                })
         pillar_cta_cot = {
             "status": "ok" if (cta_items or cot_items) else "DATA_UNAVAILABLE",
             "cta_equity_trend": _dominant(cta_eq_signals),

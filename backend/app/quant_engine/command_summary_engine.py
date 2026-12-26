@@ -477,8 +477,16 @@ class CommandSummaryEngine:
         if oecd_diff is None and isinstance(vp_cache, dict):
             oecd_diff = _sf(vp_cache.get("global_cli_diffusion_pct"), digits=1)
 
-        # IBKR Barbell & KISS-Lite posture
-        barbell = RiskBudgetEngine.compute_barbell_allocation(100000.0, cb_status)
+        # IBKR Barbell & KISS-Lite posture (honors Proactive Stress Override!)
+        la_sum = gms.get("leading_indicators") or {}
+        cf_sum = gms.get("capital_flows_state") or {}
+        stress_ctx = {
+            "convergence_status": cf_sum.get("convergence_status"),
+            "cassi_stress_sync": la_sum.get("cassi_stress_sync"),
+            "dealer_convexity_fragility": la_sum.get("dealer_convexity_fragility"),
+            "credit_vol_disloc_z": la_sum.get("credit_vol_disloc_z"),
+        }
+        barbell = RiskBudgetEngine.compute_barbell_allocation(100000.0, cb_status, stress_context=stress_ctx)
         kiss_lite = gms.get("kiss_lite_summary") or {}
         actual_exp = kiss_lite.get("actual_exposures_pct") or {}
 
@@ -487,6 +495,37 @@ class CommandSummaryEngine:
         )
         quad_lbl = str(reg.get("hedgeye_monthly_quad_label") or "DATA_UNAVAILABLE")
         fwd_quad = str(reg.get("hedgeye_forward_1q") or "DATA_UNAVAILABLE").replace("_", " ")
+
+        synthetic_leading_radar = {
+            "status": la_sum.get("status", "DATA_UNAVAILABLE"),
+            "tactical_next_regime": la_sum.get("tactical_next_regime") or cf_sum.get("tactical_next_regime") or "DATA_UNAVAILABLE",
+            "structural_next_regime": la_sum.get("structural_next_regime") or cf_sum.get("structural_next_regime") or "DATA_UNAVAILABLE",
+            "convergence_status": cf_sum.get("convergence_status") or "DATA_UNAVAILABLE",
+            "proactive_stress_override": reg.get("proactive_stress_override") or gms.get("proactive_stress_override") or "NONE",
+            "proactive_stress_reasons": reg.get("proactive_stress_reasons") or gms.get("proactive_stress_reasons") or [],
+            "synth_fci_g": {
+                "score": la_sum.get("synth_fci_g_score"),
+                "impulse_bps": la_sum.get("synth_fci_g_impulse_bps"),
+                "state": la_sum.get("synth_fci_g_state") or "DATA_UNAVAILABLE",
+            },
+            "credit_vol_disloc": {
+                "z_score": la_sum.get("credit_vol_disloc_z"),
+                "state": la_sum.get("credit_vol_disloc_state") or "DATA_UNAVAILABLE",
+            },
+            "dealer_convexity_fragility": {
+                "score": la_sum.get("dealer_convexity_fragility"),
+                "state": la_sum.get("dcfi_state") or "DATA_UNAVAILABLE",
+            },
+            "reserve_lclor": {
+                "distance_pp": la_sum.get("reserve_lclor_distance_pp"),
+                "runway_weeks": la_sum.get("reserve_runway_weeks"),
+                "state": la_sum.get("reserve_lclor_state") or "DATA_UNAVAILABLE",
+            },
+            "cassi_stress_sync": {
+                "score": la_sum.get("cassi_stress_sync"),
+                "state": la_sum.get("cassi_state") or "DATA_UNAVAILABLE",
+            },
+        }
 
         return {
             "status": "ok",
@@ -519,11 +558,19 @@ class CommandSummaryEngine:
                 "active_regime_label": active_regime_lbl,
                 "hedgeye_quad": quad_lbl,
                 "forward_1q_quad": fwd_quad,
+                "tactical_next_regime": synthetic_leading_radar["tactical_next_regime"],
+                "structural_next_regime": synthetic_leading_radar["structural_next_regime"],
+                "convergence_status": synthetic_leading_radar["convergence_status"],
                 "macro_throttle_pct": _sf(reg.get("macro_throttle_pct"), digits=1),
+                "proactive_stress_override": synthetic_leading_radar["proactive_stress_override"],
+                "proactive_stress_reasons": synthetic_leading_radar["proactive_stress_reasons"],
             },
+            "synthetic_leading_radar": synthetic_leading_radar,
             "ibkr_barbell": {
                 "status": "ok",
                 "circuit_breaker_status": cb_status,
+                "proactive_override_active": bool(barbell.get("proactive_override_active")),
+                "proactive_override_reasons": barbell.get("proactive_override_reasons") or [],
                 "stance": barbell.get("stance"),
                 "kiss_lite_pct": barbell.get("kiss_lite_pct"),
                 "tbill_collateral_pct": barbell.get("tbill_collateral_pct"),
@@ -1031,6 +1078,8 @@ class CommandSummaryEngine:
             "cta_flows": cta_flows,
             "cta_status": cta_status,
             "institutional_rotation": inst_rotation,
+            "synthetic_leading_radar": band1.get("synthetic_leading_radar") or {},
+            "convergence_status": (band1.get("clock_b_regime_trajectory") or {}).get("convergence_status", "DATA_UNAVAILABLE"),
             "plain_english_summary": (
                 f"Cross-asset PCA flags `{lying_lbl}` as the top macro outlier while {gap_cnt} liquid assets trade >=1.5s from cross-asset fair value; "
                 f"combining 60D DFII10 momentum with {cycle_bias} Credit Impulse ranks the 6-12M flow waterfall."

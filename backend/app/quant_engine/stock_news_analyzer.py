@@ -393,7 +393,7 @@ class StockHotNewsEngine:
             "days": [
                 {
                     "date": d.get("date"),
-                    "close": (d.get("price_action") or {}).get("close"),
+                    # Strip intraday `close` price so routine ticks never re-trigger LLM news synthesis
                     "titles": [a.get("headline") for a in (d.get("articles") or [])],
                 }
                 for d in un_cached_days

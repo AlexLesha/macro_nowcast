@@ -2084,14 +2084,15 @@ class SingleStockXRayEngine:
                                 "fcf": round(fcf_est_m * 1e6),
                                 "free_cash_flow_m": fcf_est_m,
                                 "fcf_conversion_pct": round((ocf_est_m / max(1.0, ni_m)) * 100.0, 1) if ni_m > 0 else None,
-                                "sbc_pct_rev": 3.8,
-                                "cash_and_equivalents_m": 1480.0,
-                                "total_debt_m": 1315.0,
-                                "net_cash_m": 165.0,
-                                "net_debt": -165000000.0,
-                                "quick_ratio": 2.15,
-                                "ebit_interest_coverage": round(max(0.1, op_m / 12.0), 1),
-                                "roic_pct": 18.5,
+                                "sbc_pct_rev": None,
+                                "cash_and_equivalents_m": None,
+                                "total_debt_m": None,
+                                "net_cash_m": None,
+                                "net_debt": None,
+                                "quick_ratio": None,
+                                "ebit_interest_coverage": round(max(0.1, op_m / 12.0), 1) if op_m is not None else None,
+                                "roic_pct": None,
+                                "data_status": "PARTIAL_INCOME_ONLY",
                                 "source": "massive_v1_income_statements",
                             })
                         if parsed:
@@ -2536,30 +2537,28 @@ class SingleStockXRayEngine:
         # Raises ValueError(f"Ticker '{clean_ticker}' not found in Massive API database.") if not in Massive
         overview = cls.fetch_company_overview(db, clean_ticker)
 
-        # 2. Derive macro regime/quad if not provided
-        if not active_market_regime or not active_economic_quad or active_economic_quad == "Quad 2":
-            try:
-                from app.quant_engine.macro_nowcast import (
-                    compute_growth_nowcast,
-                    compute_inflation_nowcast,
-                    compute_quads_and_base_effects,
-                )
-                g = compute_growth_nowcast()
-                inf = compute_inflation_nowcast()
-                q_data = compute_quads_and_base_effects(g, inf)
+        # 2. Hydrate macro regime/quad from centralized GlobalMacroStateManager
+        try:
+            from app.quant_engine.global_macro_state import GlobalMacroStateManager
+            _gms_sa = GlobalMacroStateManager.get_global_macro_state(force_refresh=False)
+            _reg_sa = (_gms_sa.get("regime") or {}) if isinstance(_gms_sa, dict) else {}
+            if not active_economic_quad or active_economic_quad == "Quad 2":
                 active_economic_quad = (
-                    active_economic_quad
-                    if (active_economic_quad and active_economic_quad != "Quad 2")
-                    else q_data.get("current_quad", "Quad 3")
+                    _reg_sa.get("hedgeye_monthly_quad_label")
+                    or _reg_sa.get("hedgeye_monthly_quad")
+                    or active_economic_quad
+                    or "DATA_UNAVAILABLE"
                 )
+            if not active_market_regime or active_market_regime == "REFLATION":
                 active_market_regime = (
-                    active_market_regime
-                    if (active_market_regime and active_market_regime != "REFLATION")
-                    else q_data.get("current_regime", "STAGFLATION")
+                    _reg_sa.get("active_regime_label")
+                    or _reg_sa.get("forty_two_macro_grid")
+                    or active_market_regime
+                    or "DATA_UNAVAILABLE"
                 )
-            except Exception:
-                active_economic_quad = active_economic_quad or "Quad 3"
-                active_market_regime = active_market_regime or "STAGFLATION"
+        except Exception:
+            active_economic_quad = active_economic_quad or "DATA_UNAVAILABLE"
+            active_market_regime = active_market_regime or "DATA_UNAVAILABLE"
 
         # 3. Fetch 12-Quarter Financial Statements (Massive with SEC EDGAR fallback)
         cik10 = overview.get("cik") or cls.resolve_cik(clean_ticker)
@@ -2944,21 +2943,26 @@ class SingleStockXRayEngine:
         try:
             from app.quant_engine.stock_llm_analyzer import StockLLMAnalyzer
             dossier_m = {
-                "cash_m": solvency_matrix.get("cash_and_equivalents_m", 1645.0),
-                "debt_m": solvency_matrix.get("total_debt_m", 1320.0),
-                "gross_margin": gross_margin_val or 47.8,
-                "operating_margin": pod2_unit_economics.get("operating_margin_pct", 19.4),
-                "roe": roe_val or 24.5,
-                "roic": cash_conversion.get("roic_pct", 21.8),
-                "rev_growth_yoy": rev_growth_val or 14.2,
-                "pe": pe_val or 21.4,
-                "ev_ebitda": ev_ebitda_val or 18.2,
-                "price": curr_px or 64.80,
-                "beta": round(spy_beta_126d, 2),
-                "interest_coverage": solvency_matrix.get("interest_coverage_x", 11.4),
-                "fcf_yield": fcf_yield_val or 5.2,
-                "rev_accel_bps": pod2_unit_economics.get("gross_margin_delta_yoy_bps", 320),
-                "insider_ownership_pct": factor_dna.get("insider_own_pct", 2.8),
+                "cash_m": solvency_matrix.get("cash_and_equivalents_m"),
+                "debt_m": solvency_matrix.get("total_debt_m"),
+                "gross_margin": gross_margin_val,
+                "operating_margin": pod2_unit_economics.get("operating_margin_pct"),
+                "roe": roe_val,
+                "roic": cash_conversion.get("roic_pct"),
+                "rev_growth_yoy": rev_growth_val,
+                "pe": pe_val,
+                "ev_ebitda": ev_ebitda_val,
+                "price": curr_px,
+                "beta": round(spy_beta_126d, 2) if spy_beta_126d is not None else None,
+                "interest_coverage": solvency_matrix.get("interest_coverage_x"),
+                "fcf_yield": fcf_yield_val,
+                "rev_accel_bps": pod2_unit_economics.get("gross_margin_delta_yoy_bps"),
+                "insider_ownership_pct": factor_dna.get("insider_own_pct"),
+                "data_status": (
+                    "DATA_UNAVAILABLE"
+                    if all(v is None for v in (solvency_matrix.get("cash_and_equivalents_m"), gross_margin_val, pe_val))
+                    else "ok"
+                ),
             }
             forensic_dossier = StockLLMAnalyzer._build_grounded_dossier(
                 ticker=clean_ticker,
@@ -3608,7 +3612,20 @@ class SingleStockXRayEngine:
             except ImportError:
                 from backend.app.db.historical_policy import compute_semantic_hash
                 from backend.app.db.stock_compressed_store import StockCompressedStore
-            sem_hash = compute_semantic_hash(context_data)
+            # Strip volatile intraday price/multiple/IV fields so routine ticks never re-trigger Groq 70B
+            stable_hash_ctx = {
+                k: v
+                for k, v in context_data.items()
+                if k not in (
+                    "spot_price",
+                    "market_cap_bn",
+                    "enterprise_value_bn",
+                    "forward_pe",
+                    "beta_126d",
+                    "mean_implied_volatility_pct",
+                )
+            }
+            sem_hash = compute_semantic_hash(stable_hash_ctx)
             cached_dos = StockCompressedStore.get_macro_liquidity_payload(cache_hash_key, max_age_seconds=14 * 86400)
             if (
                 isinstance(cached_dos, dict)

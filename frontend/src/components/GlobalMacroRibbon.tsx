@@ -70,6 +70,10 @@ export const GlobalMacroRibbon: React.FC<{ compact?: boolean }> = ({ compact = f
   const gci = traj?.global_credit_impulse || {};
   const barbell = b1?.ibkr_barbell || {};
   const lead = b1?.leading_pulse || {};
+  const radar = b1?.synthetic_leading_radar || {};
+  const convStatus = String(radar?.convergence_status || traj?.convergence_status || "").toUpperCase();
+  const cassiScore = radar?.cassi_stress_sync?.score;
+  const dcfiScore = radar?.dealer_convexity_fragility?.score;
 
   const cbStatus = String(cb?.status || (data ? "DATA_UNAVAILABLE" : "SYNCING")).toUpperCase();
   const badgeCls =
@@ -140,6 +144,45 @@ export const GlobalMacroRibbon: React.FC<{ compact?: boolean }> = ({ compact = f
                 <AlertTriangle className="h-3 w-3" /> SPY DIV
               </span>
             )}
+          </span>
+        )}
+
+        {convStatus && convStatus !== "DATA_UNAVAILABLE" && (
+          <Link
+            href="/capital-flows"
+            className={`px-2 py-0.5 rounded border font-bold ${
+              convStatus === "DANGEROUS_DIVERGENCE"
+                ? "bg-amber-500/20 border-amber-500/60 text-amber-300"
+                : convStatus === "FULL_CONFIRMATION"
+                  ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                  : "bg-slate-900 border-slate-700 text-slate-300"
+            }`}
+          >
+            <MetricTip term="PROACTIVE_STRESS_OVERRIDE">Flows</MetricTip>: {convStatus.replace(/_/g, " ")}
+          </Link>
+        )}
+
+        {!compact && cassiScore !== null && cassiScore !== undefined && (
+          <span
+            className={`px-2 py-0.5 rounded border ${
+              Number(cassiScore) >= 70
+                ? "bg-rose-500/20 border-rose-500/60 text-rose-300 font-bold"
+                : "bg-slate-900 border-slate-800 text-slate-300"
+            }`}
+          >
+            <MetricTip term="CASSI">CASSI</MetricTip>: <strong className="text-white">{cassiScore}</strong>
+          </span>
+        )}
+
+        {!compact && dcfiScore !== null && dcfiScore !== undefined && (
+          <span
+            className={`px-2 py-0.5 rounded border ${
+              Number(dcfiScore) >= 75
+                ? "bg-amber-500/20 border-amber-500/60 text-amber-300 font-bold"
+                : "bg-slate-900 border-slate-800 text-slate-300"
+            }`}
+          >
+            <MetricTip term="DCFI">DCFI</MetricTip>: <strong className="text-white">{dcfiScore}</strong>
           </span>
         )}
       </div>

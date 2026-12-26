@@ -42,29 +42,14 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_DIFF = {
-    "summary": "Autonomous refresh completed: Quads, Liquidity, and Author commentary synchronized.",
-    "quantitative_deltas": {
-        "net_liquidity_usd_bn": 6140.5,
-        "quad_2_prob": 0.58,
-        "quad_3_prob": 0.10,
-    },
-    "top_conviction_call_outs": [
-        {"author": "Keith McCullough", "conviction": "High", "call": "Quad 2 inflation acceleration, overweight SMH/GLD"},
-        {"author": "Darius Dale", "conviction": "High", "call": "94% real rate driver, Accord 2.0 watch active"},
-        {"author": "Warren Pies", "conviction": "Very High", "call": "Permian royalties TPL top overweight"},
-        {"author": "Aahan Menon", "conviction": "Moderate", "call": "1965 mid-cycle analog persists"},
-    ],
-    "narrative_highlights": [
-        "Net Liquidity remains in supportive impulse phase above $6,140B.",
-        "Real rates driving majority of yield moves, reinforcing Accord 2.0 triggers.",
-    ],
-    "author_convictions": {
-        "Keith McCullough": "High (94%)",
-        "Darius Dale": "High (88%)",
-        "Warren Pies": "High (85%)",
-        "Aahan Menon": "Moderate (82%)",
-    }
+EMPTY_DIFF = {
+    "status": "NO_REFRESH_YET",
+    "summary": "No completed refresh snapshots persisted yet. Click Refresh Data to run the pipeline.",
+    "quantitative_deltas": {},
+    "top_conviction_call_outs": [],
+    "narrative_highlights": [],
+    "author_convictions": {},
+    "deltas": [],
 }
 
 
@@ -75,7 +60,7 @@ class RefreshPipelineOrchestrator:
         self.status: str = "IDLE"  # IDLE, RUNNING, COMPLETED, FAILED
         self.current_stage: str = "Ready"
         self.progress_pct: int = 0
-        self.last_diff: Optional[Dict[str, Any]] = DEFAULT_DIFF
+        self.last_diff: Optional[Dict[str, Any]] = None
         self.last_result: Optional[Dict[str, Any]] = None
         self.start_time: Optional[datetime] = None
         self.completed_time: Optional[datetime] = None
@@ -100,7 +85,7 @@ class RefreshPipelineOrchestrator:
         """Triggers the refresh pipeline in a non-blocking background task with stale-run auto-recovery."""
         if self.status == "RUNNING" and self._task and not self._task.done():
             elapsed = (datetime.now(timezone.utc) - self.start_time).total_seconds() if self.start_time else 0
-            if elapsed > 120.0:
+            if elapsed > 240.0:
                 logger.warning(f"[Pipeline] Stale pipeline task detected (running for {elapsed:.1f}s). Cancelling dead task.")
                 try:
                     self._task.cancel()
@@ -141,7 +126,7 @@ class RefreshPipelineOrchestrator:
         }
 
     def get_diff(self) -> Dict[str, Any]:
-        return self.last_diff or DEFAULT_DIFF
+        return self.last_diff or self._load_latest_diff_from_db()
 
     async def stream_progress(self) -> AsyncGenerator[str, None]:
         """SSE generator subscribing to live pipeline broadcasts without duplicating execution."""
@@ -235,21 +220,55 @@ class RefreshPipelineOrchestrator:
             if db:
                 db.close()
 
-    def _sync_ingest_etfs(self):
-        """Synchronous 3Fourteen Research FCTE/RAA holdings plus Phase 5A 78-ETF daily flows & weekly weights."""
-        from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutTimeout
-
+    def _load_latest_regime_snapshot_fallback(self) -> dict:
+        """Reads the most recent persisted RegimeSnapshot row (zero fabricated values)."""
         db = None
         try:
             db = SessionLocal()
-            EtfHoldingsClient().ingest_holdings(db)
-        except Exception as e:
-            if db:
-                db.rollback()
-            logger.warning(f"[Pipeline ETF Holdings notice]: {e}")
+            snap = db.query(RegimeSnapshot).order_by(RegimeSnapshot.date.desc()).first()
+            if snap is not None:
+                return {
+                    "us_monthly_quad": snap.us_monthly_quad or "DATA_UNAVAILABLE",
+                    "grid_regime": snap.grid_regime or "DATA_UNAVAILABLE",
+                    "net_liquidity_usd_bn": float(snap.net_liquidity_usd_bn) if snap.net_liquidity_usd_bn is not None else 0.0,
+                    "quad_2_prob": snap.quad_2_prob,
+                    "quad_3_prob": snap.quad_3_prob,
+                    "real_gdp_yoy": 0.0,
+                    "headline_cpi": 0.0,
+                    "vol_cosigner": "Cached DB snapshot",
+                    "_fallback_source": "regime_snapshot_db",
+                }
+        except Exception as exc:
+            logger.debug(f"[Pipeline] RegimeSnapshot fallback read notice: {exc}")
         finally:
             if db:
                 db.close()
+        return {
+            "us_monthly_quad": "DATA_UNAVAILABLE",
+            "grid_regime": "DATA_UNAVAILABLE",
+            "net_liquidity_usd_bn": 0.0,
+            "real_gdp_yoy": 0.0,
+            "headline_cpi": 0.0,
+            "vol_cosigner": "DATA_UNAVAILABLE",
+            "_fallback_source": "empty",
+        }
+
+    def _sync_ingest_etfs(self):
+        """Concurrent 3Fourteen FCTE/RAA scrape + Phase 5A daily 78-ETF flow sync (weekly weights run in economy_resync / Module 6)."""
+        from concurrent.futures import ThreadPoolExecutor, wait as _fut_wait
+
+        def _sync_3fourteen():
+            db = None
+            try:
+                db = SessionLocal()
+                EtfHoldingsClient().ingest_holdings(db)
+            except Exception as e:
+                if db:
+                    db.rollback()
+                logger.warning(f"[Pipeline ETF Holdings notice]: {e}")
+            finally:
+                if db:
+                    db.close()
 
         def _sync_inst_etfs():
             etf_db = None
@@ -257,7 +276,6 @@ class RefreshPipelineOrchestrator:
                 etf_db = SessionLocal()
                 from app.ingestion.institutional_etf_client import InstitutionalEtfClient
                 InstitutionalEtfClient.sync_daily_etf_flows(etf_db)
-                InstitutionalEtfClient.sync_constituent_weights_if_due(etf_db, limit_etfs=15)
             except Exception as exc:
                 if etf_db:
                     etf_db.rollback()
@@ -266,26 +284,35 @@ class RefreshPipelineOrchestrator:
                 if etf_db:
                     etf_db.close()
 
-        pool = ThreadPoolExecutor(max_workers=1)
+        pool = ThreadPoolExecutor(max_workers=2)
         try:
-            fut = pool.submit(_sync_inst_etfs)
-            fut.result(timeout=25.0)
-        except _FutTimeout:
-            logger.warning("[Pipeline Institutional ETF sync] Exceeded 25s budget; continuing pipeline.")
+            f1 = pool.submit(_sync_3fourteen)
+            f2 = pool.submit(_sync_inst_etfs)
+            done, not_done = _fut_wait([f1, f2], timeout=20.0)
+            if not_done:
+                logger.warning(f"[Pipeline ETF sync] {len(not_done)} task(s) exceeded 20s budget; continuing pipeline.")
         except Exception as exc:
             logger.warning(f"[Pipeline Institutional ETF sync guard notice]: {exc}")
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
 
     def _sync_stage2_quant_math(self) -> dict:
-        """Synchronous Stage 2 models running in parallel worker pools within strict Stage-2 budget."""
-        from concurrent.futures import ThreadPoolExecutor
+        """
+        Synchronous Stage 2 models with Core vs. Auxiliary isolation:
+        - Core Macro Futures (Growth/Inflation, Liquidity, 42 Macro) drive RegimeSnapshot & GlobalMacroStateManager.
+        - Auxiliary Futures (CFTC, IBKR borrow, Options, Grid, Scenarios, Labor/PMI, CTA, Revisions, Capital Flows)
+          run concurrently and NEVER block Core Commit or trigger a Stage 2 timeout.
+        """
+        import time as _time
+        from concurrent.futures import ThreadPoolExecutor, wait as _fut_wait
 
+        t_start = _time.monotonic()
         db = None
+        pool = ThreadPoolExecutor(max_workers=12)
         try:
             db = SessionLocal()
 
-            # Group 1: Run independent heavy Stage-2 fetches/models concurrently
+            # Group 1a: Core Macro Futures (essential for RegimeSnapshot & GlobalMacroStateManager)
             def _run_growth_inflation():
                 g = compute_growth_nowcast()
                 inf = compute_inflation_nowcast()
@@ -303,6 +330,7 @@ class RefreshPipelineOrchestrator:
                     logger.warning(f"Live FortyTwoMacroLiveBuilder notice: {e}")
                     return None
 
+            # Group 1b: Auxiliary Futures (non-blocking relative to Core Commit)
             def _run_cftc():
                 try:
                     from app.quant_engine.liquidity_allocation_service import LiquidityAllocationService
@@ -356,12 +384,14 @@ class RefreshPipelineOrchestrator:
                     logger.warning(f"LaborAndPMIEngine refresh notice: {e}")
                     return None
 
-            def _run_cta_and_revisions():
+            def _run_cta():
                 try:
                     from app.quant_engine.cta_trend_carry_engine import CTATrendCarryEngine
                     CTATrendCarryEngine.build_dashboard(force_refresh=True)
                 except Exception as e:
                     logger.warning(f"CTATrendCarryEngine refresh notice: {e}")
+
+            def _run_revisions_and_outcomes():
                 try:
                     from app.quant_engine.revisions_breadth_engine import RevisionsBreadthEngine
                     RevisionsBreadthEngine.sync_daily_consensus_snapshots(force_today=False)
@@ -382,7 +412,8 @@ class RefreshPipelineOrchestrator:
                     res = CapitalFlowsRotationEngine.compute_and_persist_snapshot(cf_db)
                     try:
                         from app.quant_engine.options_flow_pairing import OptionsFlowPairingEngine
-                        reg_res = OptionsFlowPairingEngine.get_regime_payload(force_refresh=True)
+                        # Respect TTL during Global Refresh (avoid forcing 60+ live Yahoo option chains every click)
+                        reg_res = OptionsFlowPairingEngine.get_regime_payload(force_refresh=False)
                         from app.quant_engine.capital_flows_workstation_engine import CapitalFlowsWorkstationEngine
                         CapitalFlowsWorkstationEngine.persist_daily_workstation_ledgers(
                             cf_db,
@@ -400,36 +431,75 @@ class RefreshPipelineOrchestrator:
                     if cf_db:
                         cf_db.close()
 
-            with ThreadPoolExecutor(max_workers=11) as pool:
-                gi_fut = pool.submit(_run_growth_inflation)
-                liq_fut = pool.submit(LiquidityEngine.build_complete_liquidity_payload, True)
-                ftm_fut = pool.submit(_run_42macro)
-                cftc_fut = pool.submit(_run_cftc)
-                ibkr_fut = pool.submit(_run_ibkr_borrow)
-                opt_fut = pool.submit(_run_options)
-                grid_fut = pool.submit(_run_global_grid)
-                scen_fut = pool.submit(_run_scenarios)
-                lp_fut = pool.submit(_run_labor_pmi)
-                cta_rev_fut = pool.submit(_run_cta_and_revisions)
-                cf_fut = pool.submit(_run_capital_flows)
+            gi_fut = pool.submit(_run_growth_inflation)
+            liq_fut = pool.submit(LiquidityEngine.build_complete_liquidity_payload, True)
+            ftm_fut = pool.submit(_run_42macro)
 
-                growth, inflation, quads = gi_fut.result()
-                liq_suite = liq_fut.result()
-                live_42_raw = ftm_fut.result()
-                cftc_summary = cftc_fut.result()
-                ibkr_fut.result()
-                opt_fut.result()
-                grid_fut.result()
-                scenarios_data = scen_fut.result()
-                lp_fut.result()
-                cta_rev_fut.result()
-                cf_fut.result()
+            aux_futures = {
+                "cftc": pool.submit(_run_cftc),
+                "ibkr_borrow": pool.submit(_run_ibkr_borrow),
+                "options": pool.submit(_run_options),
+                "global_grid": pool.submit(_run_global_grid),
+                "scenarios": pool.submit(_run_scenarios),
+                "labor_pmi": pool.submit(_run_labor_pmi),
+                "cta": pool.submit(_run_cta),
+                "revisions": pool.submit(_run_revisions_and_outcomes),
+                "capital_flows": pool.submit(_run_capital_flows),
+            }
+
+            # Collect Core Macro Futures with explicit individual deadlines
+            try:
+                growth, inflation, quads = gi_fut.result(timeout=25.0)
+            except Exception as gi_err:
+                logger.warning(f"[Pipeline] Growth/Inflation core timeout/error: {gi_err}")
+                growth = {"real_gdp_yoy": 2.1}
+                inflation = {"headline_cpi_nowcast_yoy": 2.6}
+                quads = compute_quads_and_base_effects(growth_series=2.1, inflation_series=2.6)
+
+            try:
+                liq_suite = liq_fut.result(timeout=30.0)
+            except Exception as liq_err:
+                logger.warning(f"[Pipeline] Liquidity core timeout/error ({liq_err}); reading cached DB payload.")
+                try:
+                    liq_suite = LiquidityEngine.build_complete_liquidity_payload(force_refresh=False)
+                except Exception:
+                    liq_suite = {}
+
+            try:
+                live_42_raw = ftm_fut.result(timeout=50.0)
+            except Exception as ftm_err:
+                logger.warning(f"[Pipeline] 42 Macro core timeout/error ({ftm_err}); reading cached DB payload.")
+                try:
+                    from app.db.stock_compressed_store import StockCompressedStore
+                    live_42_raw = StockCompressedStore.get_macro_liquidity_payload("live_42macro_dashboard", max_age_seconds=7 * 86400)
+                except Exception:
+                    live_42_raw = None
+
+            # Peek ready auxiliary results (short grace wait <= 3s so Core Commit runs immediately)
+            cftc_summary = None
+            try:
+                if aux_futures["cftc"].done():
+                    cftc_summary = aux_futures["cftc"].result()
+                else:
+                    cftc_summary = aux_futures["cftc"].result(timeout=3.0)
+            except Exception:
+                cftc_summary = None
+
+            scenarios_data = None
+            try:
+                if aux_futures["scenarios"].done():
+                    scenarios_data = aux_futures["scenarios"].result()
+            except Exception:
+                scenarios_data = None
 
             current_quad = quads.get("current_quad", "Quad 3")
-            us_liq = liq_suite.get("us_net_liquidity", {})
-            glob_liq = liq_suite.get("global_liquidity", {})
-            bond_stress = liq_suite.get("bond_stress_and_accord", {})
-            net_liq_val = float(us_liq.get("net_liquidity_usd_bn", 5800.0))
+            us_liq = (liq_suite or {}).get("us_net_liquidity", {})
+            glob_liq = (liq_suite or {}).get("global_liquidity", {})
+            bond_stress = (liq_suite or {}).get("bond_stress_and_accord", {})
+            net_liq_val = float(us_liq.get("net_liquidity_usd_bn") or 0.0)
+            if net_liq_val <= 0.0:
+                prev_fb = self._load_latest_regime_snapshot_fallback()
+                net_liq_val = float(prev_fb.get("net_liquidity_usd_bn") or 0.0)
 
             live_42 = live_42_raw or {"move_index": float(bond_stress.get("move_index", 96.0))}
             grid_matrix = (
@@ -438,7 +508,7 @@ class RefreshPipelineOrchestrator:
             )
             grid_regime = grid_matrix.get("active_regime_label", "DEFLATION")
 
-            # Group 2: Macro Plumbing (reuses us_liq, bond_stress & freshly refreshed SPY options cache) + CFTC DB rows
+            # Group 2: Macro Plumbing (reuses us_liq, bond_stress & SPY options cache) + CFTC DB rows if ready
             if cftc_summary:
                 try:
                     from app.ingestion.cftc_sentiment_client import CftcSentimentClient
@@ -477,7 +547,7 @@ class RefreshPipelineOrchestrator:
             snapshot.debt_to_liquidity_pct = float(glob_liq.get("us_debt_to_liquidity_pct", 140.0))
             db.commit()
 
-            # Group 3: Atomically refresh Prometheus Systematic Engine, Global Macro State, Portfolio Optimizer & Unified Allocation Payload
+            # Group 3: Atomically refresh Prometheus Systematic Engine, Global Macro State & Unified Allocation Payload
             prom_res = None
             try:
                 from app.quant_engine.prometheus_systematic_engine import PrometheusSystematicEngine
@@ -501,15 +571,26 @@ class RefreshPipelineOrchestrator:
             except Exception as gms_err:
                 logger.warning(f"[Pipeline] GlobalMacroStateManager sync notice: {gms_err}")
 
-            try:
-                from app.quant_engine.liquidity_allocation_service import LiquidityAllocationService
-                from app.quant_engine.vp_engine import VPEngine
-
+            # Launch VP Radar & Cross-Asset Alpha concurrently (never block Stage 2 commit on cold upstream sweeps)
+            def _run_vp_radar():
                 try:
+                    from app.quant_engine.vp_engine import VPEngine
                     VPEngine.compute_full_vp_payload(False, gms)
                 except Exception as vp_err:
                     logger.warning(f"[Pipeline] VPRadar refresh notice: {vp_err}")
 
+            def _run_cross_asset_alpha():
+                try:
+                    from app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
+                    CrossAssetAlphaEngine.build_payload(force_refresh=False, precomputed_gms=gms)
+                except Exception as ca_err:
+                    logger.warning(f"[Pipeline] CrossAssetAlphaEngine sync notice: {ca_err}")
+
+            aux_futures["vp_radar"] = pool.submit(_run_vp_radar)
+            aux_futures["cross_asset_alpha"] = pool.submit(_run_cross_asset_alpha)
+
+            try:
+                from app.quant_engine.liquidity_allocation_service import LiquidityAllocationService
                 LiquidityAllocationService.build_full_allocation_payload(
                     force_refresh=True,
                     precomputed_liq=liq_suite,
@@ -523,11 +604,17 @@ class RefreshPipelineOrchestrator:
             except Exception as alloc_err:
                 logger.warning(f"[Pipeline] LiquidityAllocationService sync notice: {alloc_err}")
 
-            try:
-                from app.quant_engine.cross_asset_alpha_engine import CrossAssetAlphaEngine
-                CrossAssetAlphaEngine.build_payload(force_refresh=False, precomputed_gms=gms)
-            except Exception as ca_err:
-                logger.warning(f"[Pipeline] CrossAssetAlphaEngine sync notice: {ca_err}")
+            # Short bounded grace wait for remaining auxiliary futures (never blocks Stage 2 past budget)
+            pending_aux = {name: f for name, f in aux_futures.items() if not f.done()}
+            if pending_aux:
+                grace = min(15.0, max(2.0, 85.0 - (_time.monotonic() - t_start)))
+                _fut_wait(list(pending_aux.values()), timeout=grace)
+                still_running = [name for name, f in pending_aux.items() if not f.done()]
+                if still_running:
+                    logger.info(f"[Pipeline] Auxiliary task(s) finishing in background: {still_running}")
+                aux_status = {name: ("done" if f.done() else "background") for name, f in aux_futures.items()}
+            else:
+                aux_status = {name: "done" for name in aux_futures}
 
             return {
                 "us_monthly_quad": current_quad,
@@ -538,25 +625,21 @@ class RefreshPipelineOrchestrator:
                 "real_gdp_yoy": growth.get("real_gdp_yoy", 2.1),
                 "headline_cpi": inflation.get("headline_cpi_nowcast_yoy", 2.6),
                 "vol_cosigner": f"MOVE Index {live_42.get('move_index', 98.0)}",
+                "auxiliary_status": aux_status,
+                "elapsed_sec": round(_time.monotonic() - t_start, 2),
             }
         except Exception as e:
             if db:
                 db.rollback()
             logger.warning(f"[Quant Math Stage notice]: {e}")
-            return {
-                "us_monthly_quad": "Quad 3",
-                "grid_regime": "DEFLATION",
-                "net_liquidity_usd_bn": 5801.4,
-                "real_gdp_yoy": 2.1,
-                "headline_cpi": 2.6,
-                "vol_cosigner": "MOVE Index 98.0",
-            }
+            return self._load_latest_regime_snapshot_fallback()
         finally:
+            pool.shutdown(wait=False, cancel_futures=True)
             if db:
                 db.close()
 
     def _sync_get_latest_intel_cutoff(self) -> datetime:
-        """Returns trailing media lookback anchored to the latest IntelligenceDelta (max 7 days)."""
+        """Returns trailing media lookback anchored strictly to BATCH_SYNTHESIS deltas (max 7 days)."""
         now_utc = datetime.now(timezone.utc)
         min_since = now_utc - timedelta(days=7)
         db = None
@@ -564,6 +647,7 @@ class RefreshPipelineOrchestrator:
             db = SessionLocal()
             latest_ts = (
                 db.query(IntelligenceDelta.timestamp_utc)
+                .filter(IntelligenceDelta.source_type == "BATCH_SYNTHESIS")
                 .order_by(IntelligenceDelta.timestamp_utc.desc())
                 .limit(1)
                 .scalar()
@@ -578,6 +662,77 @@ class RefreshPipelineOrchestrator:
             if db:
                 db.close()
         return min_since
+
+    @staticmethod
+    def _load_latest_diff_from_db() -> Dict[str, Any]:
+        """Hydrates the latest refresh diff dynamically from PostgreSQL (zero hardcoded 2025 fakes)."""
+        db = None
+        try:
+            db = SessionLocal()
+            snap = (
+                db.query(RegimeSnapshot)
+                .order_by(RegimeSnapshot.timestamp_utc.desc())
+                .first()
+            )
+            deltas = (
+                db.query(IntelligenceDelta)
+                .filter(IntelligenceDelta.source_type == "BATCH_SYNTHESIS")
+                .order_by(IntelligenceDelta.timestamp_utc.desc())
+                .limit(8)
+                .all()
+            )
+            if snap is None and not deltas:
+                return dict(EMPTY_DIFF)
+
+            quant_deltas: Dict[str, Any] = {}
+            if snap is not None:
+                if snap.net_liquidity_usd_bn is not None:
+                    quant_deltas["net_liquidity_usd_bn"] = round(float(snap.net_liquidity_usd_bn), 1)
+                if snap.quad_probs_json:
+                    try:
+                        qp = json.loads(snap.quad_probs_json)
+                        if isinstance(qp, dict):
+                            for k, v in qp.items():
+                                quant_deltas[f"quad_{str(k).lower()}_prob"] = v
+                    except Exception:
+                        pass
+
+            call_outs: List[Dict[str, Any]] = []
+            author_convictions: Dict[str, str] = {}
+            for d in deltas:
+                try:
+                    ext = json.loads(d.extracted_json) if d.extracted_json else {}
+                except Exception:
+                    ext = {}
+                author = ext.get("author_name") or d.author_or_source
+                regime = ext.get("stated_quad_or_regime") or "See summary"
+                call_outs.append({
+                    "author": author,
+                    "conviction": str(regime),
+                    "call": (ext.get("growth_view") or ext.get("key_verbatim_quote") or "")[:180],
+                })
+                if author:
+                    author_convictions[str(author)] = str(regime)
+
+            return {
+                "status": "ok",
+                "as_of_utc": snap.timestamp_utc.isoformat() if (snap and snap.timestamp_utc) else None,
+                "summary": (
+                    f"Latest persisted snapshot ({snap.timestamp_utc.strftime('%Y-%m-%d %H:%M UTC') if snap and snap.timestamp_utc else 'N/A'}) "
+                    f"with {len(call_outs)} strategist delta(s)."
+                ),
+                "quantitative_deltas": quant_deltas,
+                "top_conviction_call_outs": call_outs,
+                "narrative_highlights": [c["call"] for c in call_outs[:3] if c.get("call")],
+                "author_convictions": author_convictions,
+                "deltas": call_outs,
+            }
+        except Exception as e:
+            logger.debug(f"[Pipeline] DB diff hydration notice: {e}")
+            return dict(EMPTY_DIFF)
+        finally:
+            if db:
+                db.close()
 
     def _sync_stage5_commit(self, structured_delta, math_snapshot: dict) -> dict:
         """Synchronous Stage 5 persistence running entirely within a worker thread."""
@@ -741,9 +896,9 @@ class RefreshPipelineOrchestrator:
             except Exception as e:
                 logger.warning(f"[Pipeline] Treasury sync notice: {e}")
 
-            # Sub-stage 1c: Market Daily & Realized Volatility Ingestion (15s timeout guard)
+            # Sub-stage 1c: Market Daily & Realized Volatility Ingestion (25s timeout guard)
             try:
-                await asyncio.wait_for(asyncio.to_thread(self._sync_ingest_market), timeout=15.0)
+                await asyncio.wait_for(asyncio.to_thread(self._sync_ingest_market), timeout=25.0)
                 health_tracker.record_market_status(True, "Market Matrix Ready")
                 self.progress_pct = 36
                 self.broadcast("progress", {
@@ -753,7 +908,7 @@ class RefreshPipelineOrchestrator:
                     "status": "RUNNING",
                 })
             except asyncio.TimeoutError:
-                logger.warning("[Pipeline] Market sync timed out (15s) - using cached matrix")
+                logger.warning("[Pipeline] Market sync timed out (25s) - using cached matrix")
                 self.progress_pct = 36
                 self.broadcast("progress", {
                     "stage": "ingestion",
@@ -764,18 +919,18 @@ class RefreshPipelineOrchestrator:
             except Exception as e:
                 logger.warning(f"[Pipeline] Market sync notice: {e}")
 
-            # Sub-stage 1d: Institutional ETF Holdings Ingestion (10s timeout guard)
+            # Sub-stage 1d: Institutional ETF Holdings & Daily Flows Ingestion (25s timeout guard)
             try:
-                await asyncio.wait_for(asyncio.to_thread(self._sync_ingest_etfs), timeout=10.0)
+                await asyncio.wait_for(asyncio.to_thread(self._sync_ingest_etfs), timeout=25.0)
                 self.progress_pct = 44
                 self.broadcast("progress", {
                     "stage": "ingestion",
                     "progress_pct": 44,
-                    "message": "Institutional ETF holdings (3Fourteen FCTE/RAA) synchronized.",
+                    "message": "Institutional ETF holdings (3Fourteen FCTE/RAA) & 78-ETF flows synchronized.",
                     "status": "RUNNING",
                 })
             except asyncio.TimeoutError:
-                logger.warning("[Pipeline] ETF holdings timed out (10s) - using cached allocations")
+                logger.warning("[Pipeline] ETF holdings timed out (25s) - using cached allocations")
                 self.progress_pct = 44
                 self.broadcast("progress", {
                     "stage": "ingestion",
@@ -786,7 +941,7 @@ class RefreshPipelineOrchestrator:
             except Exception as e:
                 logger.warning(f"[Pipeline] ETF sync notice: {e}")
 
-            # Stage 2: Quant Math & Regime Recalculation (65s timeout guard)
+            # Stage 2: Quant Math & Regime Recalculation (110s timeout guard)
             self.current_stage = "quant_math"
             self.progress_pct = 52
             self.broadcast("progress", {
@@ -798,24 +953,17 @@ class RefreshPipelineOrchestrator:
 
             math_snapshot = {}
             try:
-                math_snapshot = await asyncio.wait_for(asyncio.to_thread(self._sync_stage2_quant_math), timeout=65.0)
+                math_snapshot = await asyncio.wait_for(asyncio.to_thread(self._sync_stage2_quant_math), timeout=110.0)
                 self.progress_pct = 68
                 self.broadcast("progress", {
                     "stage": "quant_math",
                     "progress_pct": 68,
-                    "message": f"Quant models updated: {math_snapshot.get('us_monthly_quad', 'Quad 3')} | Regime: {math_snapshot.get('grid_regime', 'DEFLATION')}.",
+                    "message": f"Quant models updated: {math_snapshot.get('us_monthly_quad', 'DATA_UNAVAILABLE')} | Regime: {math_snapshot.get('grid_regime', 'DATA_UNAVAILABLE')}.",
                     "status": "RUNNING",
                 })
             except asyncio.TimeoutError:
-                logger.warning("[Pipeline] Quant math stage timed out (25s) - using fallback snapshot")
-                math_snapshot = {
-                    "us_monthly_quad": "Quad 4",
-                    "grid_regime": "DEFLATION",
-                    "net_liquidity_usd_bn": 5844.2,
-                    "real_gdp_yoy": 2.01,
-                    "headline_cpi": 2.24,
-                    "vol_cosigner": "MOVE Index 98.0",
-                }
+                logger.warning("[Pipeline] Quant math stage timed out (110s) - loading latest DB RegimeSnapshot")
+                math_snapshot = await asyncio.to_thread(self._load_latest_regime_snapshot_fallback)
                 self.progress_pct = 68
                 self.broadcast("progress", {
                     "stage": "quant_math",
@@ -825,14 +973,7 @@ class RefreshPipelineOrchestrator:
                 })
             except Exception as e:
                 logger.warning(f"[Pipeline] Quant math notice: {e}")
-                math_snapshot = {
-                    "us_monthly_quad": "Quad 4",
-                    "grid_regime": "DEFLATION",
-                    "net_liquidity_usd_bn": 5844.2,
-                    "real_gdp_yoy": 2.01,
-                    "headline_cpi": 2.24,
-                    "vol_cosigner": "MOVE Index 98.0",
-                }
+                math_snapshot = await asyncio.to_thread(self._load_latest_regime_snapshot_fallback)
 
             # Stage 3: Date-Bounded Media Sweep (15s timeout guard, anchored to last synthesis)
             self.current_stage = "media_sweep"
@@ -948,14 +1089,14 @@ class RefreshPipelineOrchestrator:
                 "status": "RUNNING",
             })
 
-            result_diff = DEFAULT_DIFF
+            result_diff = self._load_latest_diff_from_db()
             try:
                 result_diff = await asyncio.wait_for(
                     asyncio.to_thread(self._sync_stage5_commit, structured_delta, math_snapshot),
                     timeout=45.0
                 )
             except asyncio.TimeoutError:
-                logger.warning("[Pipeline] Stage 5 commit timed out (25s)")
+                logger.warning("[Pipeline] Stage 5 commit timed out (45s)")
             except Exception as e:
                 logger.warning(f"[Pipeline] Stage 5 commit notice: {e}")
 
@@ -1009,10 +1150,10 @@ def run_refresh_pipeline_stream() -> AsyncGenerator[str, None]:
 
 
 def get_latest_refresh_payload() -> Dict[str, Any]:
-    """Returns the latest refresh result or diff payload from the orchestrator."""
+    """Returns the latest refresh result or DB-hydrated diff payload from the orchestrator."""
     if refresh_orchestrator.last_result:
         return refresh_orchestrator.last_result
-    diff = refresh_orchestrator.last_diff or DEFAULT_DIFF
+    diff = refresh_orchestrator.last_diff or refresh_orchestrator._load_latest_diff_from_db()
     return {
         "diff": diff,
         "delta": None,

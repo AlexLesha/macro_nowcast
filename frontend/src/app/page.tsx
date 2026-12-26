@@ -379,7 +379,18 @@ export default function CommandCenterHomepage() {
               <div className="text-[11px] font-mono text-slate-400">
                 Forward 1Q Context: <strong className="text-slate-200">{traj?.forward_1q_quad || "N/A"}</strong> · Macro Throttle:{" "}
                 <strong className="text-slate-200">{traj?.macro_throttle_pct ?? "N/A"}%</strong>
+                {traj?.tactical_next_regime && traj.tactical_next_regime !== "DATA_UNAVAILABLE" && (
+                  <>
+                    {" "}· Tactical Next: <strong className="text-amber-300">{String(traj.tactical_next_regime).replace(/_/g, " ")}</strong>
+                  </>
+                )}
               </div>
+              {traj?.proactive_stress_override && traj.proactive_stress_override !== "NONE" && (
+                <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-amber-950/60 border border-amber-500/60 text-[11px] font-mono text-amber-200">
+                  <strong><MetricTip term="PROACTIVE_STRESS_OVERRIDE">{traj.proactive_stress_override}</MetricTip>:</strong>{" "}
+                  {(traj.proactive_stress_reasons || []).join(" · ")}
+                </div>
+              )}
             </div>
 
             {/* IBKR Barbell Posture */}
@@ -490,6 +501,164 @@ export default function CommandCenterHomepage() {
                   </div>
                 );
               })}
+            </div>
+          </div>
+        )}
+
+        {/* 5 ZERO-API SYNTHETIC LEADING RISK & REGIME RADAR */}
+        {band1?.synthetic_leading_radar && band1.synthetic_leading_radar.status !== "DATA_UNAVAILABLE" && (
+          <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-cyan-300 uppercase">
+                  Synthetic Leading Risk &amp; Regime Radar (5 Zero-API Gauges)
+                </span>
+                {band1.synthetic_leading_radar.convergence_status &&
+                  band1.synthetic_leading_radar.convergence_status !== "DATA_UNAVAILABLE" && (
+                    <span
+                      className={`px-2 py-0.5 rounded border font-bold ${
+                        band1.synthetic_leading_radar.convergence_status === "DANGEROUS_DIVERGENCE"
+                          ? "bg-amber-950/70 border-amber-500 text-amber-300"
+                          : band1.synthetic_leading_radar.convergence_status === "FULL_CONFIRMATION"
+                            ? "bg-emerald-950/70 border-emerald-500 text-emerald-300"
+                            : "bg-slate-900 border-slate-700 text-slate-300"
+                      }`}
+                    >
+                      Flows: {String(band1.synthetic_leading_radar.convergence_status).replace(/_/g, " ")}
+                    </span>
+                  )}
+              </div>
+              <span className="text-[11px] text-slate-400">
+                Structural: <strong className="text-slate-200">{String(band1.synthetic_leading_radar.structural_next_regime || "N/A").replace(/_/g, " ")}</strong>
+                {" "}· Tactical: <strong className="text-amber-300">{String(band1.synthetic_leading_radar.tactical_next_regime || "N/A").replace(/_/g, " ")}</strong>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 font-mono text-xs">
+              {/* 1. SYNTH_FCI_G */}
+              <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold text-slate-300">
+                    <MetricTip term="SYNTH_FCI_G">SYNTH_FCI_G</MetricTip>
+                  </span>
+                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                    band1.synthetic_leading_radar.synth_fci_g?.state === "RESTRICTIVE_DRAG"
+                      ? "bg-rose-950/80 text-rose-300 border border-rose-500/50"
+                      : band1.synthetic_leading_radar.synth_fci_g?.state === "EXPANSIONARY_TAILWIND"
+                        ? "bg-emerald-950/80 text-emerald-300 border border-emerald-500/50"
+                        : "bg-slate-900 text-slate-300 border border-slate-700"
+                  }`}>
+                    {String(band1.synthetic_leading_radar.synth_fci_g?.state || "N/A").replace(/_/g, " ")}
+                  </span>
+                </div>
+                <div className="text-sm font-extrabold text-white">
+                  {band1.synthetic_leading_radar.synth_fci_g?.score ?? "N/A"}/100
+                  {band1.synthetic_leading_radar.synth_fci_g?.impulse_bps != null && (
+                    <span className="ml-1.5 text-[10px] text-slate-400">
+                      ({band1.synthetic_leading_radar.synth_fci_g.impulse_bps >= 0 ? "+" : ""}
+                      {band1.synthetic_leading_radar.synth_fci_g.impulse_bps} bps)
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] font-sans text-slate-400">2–4Q GDP/EPS impulse from rates, spreads, USD &amp; liquidity.</div>
+              </div>
+
+              {/* 2. CREDIT_VOL_DISLOC */}
+              <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold text-slate-300">
+                    <MetricTip term="CREDIT_VOL_DISLOC">Credit-Vol Z</MetricTip>
+                  </span>
+                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                    band1.synthetic_leading_radar.credit_vol_disloc?.state === "CREDIT_WARNING_VOL_COMPLACENT"
+                      ? "bg-amber-950/80 text-amber-300 border border-amber-500/50"
+                      : band1.synthetic_leading_radar.credit_vol_disloc?.state === "VOL_PANIC_CREDIT_CALM"
+                        ? "bg-emerald-950/80 text-emerald-300 border border-emerald-500/50"
+                        : "bg-slate-900 text-slate-300 border border-slate-700"
+                  }`}>
+                    {String(band1.synthetic_leading_radar.credit_vol_disloc?.state || "N/A").replace(/_/g, " ")}
+                  </span>
+                </div>
+                <div className="text-sm font-extrabold text-white">
+                  {band1.synthetic_leading_radar.credit_vol_disloc?.z_score != null
+                    ? `${Number(band1.synthetic_leading_radar.credit_vol_disloc.z_score) >= 0 ? "+" : ""}${Number(band1.synthetic_leading_radar.credit_vol_disloc.z_score).toFixed(2)}σ`
+                    : "N/A"}
+                </div>
+                <div className="text-[10px] font-sans text-slate-400">2–8W lead: ≥+1.25σ means credit warns while VIX sleeps.</div>
+              </div>
+
+              {/* 3. DCFI */}
+              <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold text-slate-300">
+                    <MetricTip term="DCFI">DCFI Fragility</MetricTip>
+                  </span>
+                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                    band1.synthetic_leading_radar.dealer_convexity_fragility?.state === "AIR_POCKET_FRAGILE"
+                      ? "bg-rose-950/80 text-rose-300 border border-rose-500/50"
+                      : band1.synthetic_leading_radar.dealer_convexity_fragility?.state === "ELEVATED_FRAGILITY"
+                        ? "bg-amber-950/80 text-amber-300 border border-amber-500/50"
+                        : "bg-emerald-950/80 text-emerald-300 border border-emerald-500/50"
+                  }`}>
+                    {String(band1.synthetic_leading_radar.dealer_convexity_fragility?.state || "N/A").replace(/_/g, " ")}
+                  </span>
+                </div>
+                <div className="text-sm font-extrabold text-white">
+                  {band1.synthetic_leading_radar.dealer_convexity_fragility?.score ?? "N/A"}/100
+                </div>
+                <div className="text-[10px] font-sans text-slate-400">1–15D air-pocket risk: GEX, flip dist, blackout &amp; VX COT.</div>
+              </div>
+
+              {/* 4. RESERVE_LCLOR */}
+              <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold text-slate-300">
+                    <MetricTip term="RESERVE_LCLOR">LCLoR Dist</MetricTip>
+                  </span>
+                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                    band1.synthetic_leading_radar.reserve_lclor?.state === "SCARCITY_ALERT"
+                      ? "bg-rose-950/80 text-rose-300 border border-rose-500/50"
+                      : band1.synthetic_leading_radar.reserve_lclor?.state === "WATCH"
+                        ? "bg-amber-950/80 text-amber-300 border border-amber-500/50"
+                        : "bg-emerald-950/80 text-emerald-300 border border-emerald-500/50"
+                  }`}>
+                    {String(band1.synthetic_leading_radar.reserve_lclor?.state || "N/A").replace(/_/g, " ")}
+                  </span>
+                </div>
+                <div className="text-sm font-extrabold text-white">
+                  {band1.synthetic_leading_radar.reserve_lclor?.distance_pp != null
+                    ? `${Number(band1.synthetic_leading_radar.reserve_lclor.distance_pp) >= 0 ? "+" : ""}${Number(band1.synthetic_leading_radar.reserve_lclor.distance_pp).toFixed(2)}pp`
+                    : "N/A"}
+                  {band1.synthetic_leading_radar.reserve_lclor?.runway_weeks != null && (
+                    <span className="ml-1.5 text-[10px] text-amber-300">
+                      ({band1.synthetic_leading_radar.reserve_lclor.runway_weeks}w)
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] font-sans text-slate-400">Bank reserves vs 9.5% LCLoR floor (nowcasted GDP).</div>
+              </div>
+
+              {/* 5. CASSI */}
+              <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold text-slate-300">
+                    <MetricTip term="CASSI">CASSI Sync</MetricTip>
+                  </span>
+                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                    band1.synthetic_leading_radar.cassi_stress_sync?.state === "SYSTEMIC_CONTAGION"
+                      ? "bg-rose-950/80 text-rose-300 border border-rose-500/50"
+                      : band1.synthetic_leading_radar.cassi_stress_sync?.state === "IDIOSYNCRATIC_NOISE_DIP_BUY"
+                        ? "bg-emerald-950/80 text-emerald-300 border border-emerald-500/50"
+                        : "bg-slate-900 text-slate-300 border border-slate-700"
+                  }`}>
+                    {String(band1.synthetic_leading_radar.cassi_stress_sync?.state || "N/A").replace(/_/g, " ")}
+                  </span>
+                </div>
+                <div className="text-sm font-extrabold text-white">
+                  {band1.synthetic_leading_radar.cassi_stress_sync?.score ?? "N/A"}/100
+                </div>
+                <div className="text-[10px] font-sans text-slate-400">≥70 = systemic contagion (hedge beta); ≤35 = dip-buy noise.</div>
+              </div>
             </div>
           </div>
         )}

@@ -761,13 +761,26 @@ def get_quant_signals(ticker: str = "SPY", db: Session = Depends(get_db)):
 # ----------------------------------------------------
 @api_router.get("/options/chain-analysis")
 @api_router.get("/options/microstructure/{ticker}")
-def get_options_chain_analysis(ticker: str = "SPY", db: Session = Depends(get_db)):
+def get_options_chain_analysis(ticker: str = "SPY", force: bool = False, db: Session = Depends(get_db)):
     """Calculates Net Dealer Gamma (GEX), 0DTE Heat, Gamma Flip, Call/Put Walls, and 25d Skew."""
     today = date.today()
     cached = db.query(OptionsMicrostructure).filter_by(ticker=ticker, date=today).first()
-    
+    if not force and cached is not None and cached.total_gex is not None:
+        return {
+            "ticker": ticker,
+            "date": today.isoformat(),
+            "total_gex_millions": cached.total_gex,
+            "zero_dte_heat_ratio": cached.zero_dte_heat_ratio,
+            "gamma_flip_level": cached.gamma_flip_level,
+            "call_wall": cached.call_wall,
+            "put_wall": cached.put_wall,
+            "skew_25d": cached.skew_25d,
+            "put_call_vol_ratio": cached.put_call_vol_ratio,
+            "_cache_hit": True,
+        }
+
     result = analyze_options_chain(ticker=ticker)
-    
+
     if result:
         if not cached:
             cached = OptionsMicrostructure(ticker=ticker, date=today)

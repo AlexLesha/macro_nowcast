@@ -147,7 +147,7 @@ class IBKRBorrowClient:
         for host, user, passwd in _IBKR_FTP_ENDPOINTS:
             buf = io.BytesIO()
             try:
-                with ftplib.FTP(host, timeout=15) as ftp:
+                with ftplib.FTP(host, timeout=8) as ftp:
                     ftp.login(user, passwd)
                     ftp.retrbinary(f"RETR {_IBKR_FTP_PATH.lstrip('/')}", buf.write)
                 raw_text = buf.getvalue().decode("utf-8", errors="ignore")

@@ -109,6 +109,8 @@ class GlobalMacroStateManager:
                     and "liquidity" in db_payload
                     and "funding_plumbing" in db_payload
                     and "early_risk_off_circuit_breaker" in db_payload
+                    and "capital_flows_state" in db_payload
+                    and "leading_indicators" in db_payload
                 ):
                     _IN_MEMORY_STATE_CACHE["payload"] = db_payload
                     _IN_MEMORY_STATE_CACHE["timestamp"] = now
@@ -271,30 +273,96 @@ class GlobalMacroStateManager:
 
             accord_2_watch = (real_rate_share > 70.0 and move_val > 105.0) or (accord_prob >= 55.0) or (net_liq_val is not None and net_liq_val < 5700.0)
 
-            # 5. Options Microstructure & OpEx Calendar (hydrate live SPY GEX strikes from OptionsLab v7)
+            # 5. Options Microstructure & OpEx Calendar
+            # Prefer live OptionsDualClockCache (SPY) first; fall back to legacy options_lab_v7_SPY
             opex_cal = calculate_opex_calendar()
             spy_spot = float(vol_proxies.get("spy_price", 590.0))
             gamma_flip: Optional[float] = None
             call_wall: Optional[float] = None
             put_wall: Optional[float] = None
+            net_gex_m: Optional[float] = None
+            days_to_opex_dc: Optional[int] = None
             dealer_regime = "DATA_UNAVAILABLE"
             try:
-                opt_v7 = StockCompressedStore.get_macro_liquidity_payload("options_lab_v7_SPY", max_age_seconds=7 * 86400)
-                if opt_v7 and isinstance(opt_v7.get("module_1_gex_and_collar"), dict):
-                    m1 = opt_v7["module_1_gex_and_collar"]
-                    if m1.get("gamma_flip") is not None:
-                        gamma_flip = round(float(m1["gamma_flip"]), 2)
-                    if m1.get("call_wall") is not None:
-                        call_wall = round(float(m1["call_wall"]), 2)
-                    if m1.get("put_wall") is not None:
-                        put_wall = round(float(m1["put_wall"]), 2)
-                    if gamma_flip is not None:
-                        dealer_regime = "POSITIVE_GAMMA_STABILIZING" if spy_spot >= gamma_flip else "NEGATIVE_GAMMA_ACCELERATING"
+                import json as _json
+                try:
+                    from app.models.db_models import OptionsDualClockCache
+                except ImportError:
+                    from backend.app.models.db_models import OptionsDualClockCache
+                with SessionLocal() as _db:
+                    odc = _db.query(OptionsDualClockCache).filter_by(ticker="SPY").first()
+                    if odc and odc.clock1_json:
+                        c1 = _json.loads(odc.clock1_json)
+                        if odc.spot_price is not None:
+                            spy_spot = round(float(odc.spot_price), 2)
+                        if c1.get("gamma_flip") is not None:
+                            gamma_flip = round(float(c1["gamma_flip"]), 2)
+                        if c1.get("call_wall") is not None:
+                            call_wall = round(float(c1["call_wall"]), 2)
+                        if c1.get("put_wall") is not None:
+                            put_wall = round(float(c1["put_wall"]), 2)
+                        if c1.get("net_gex_m") is not None:
+                            net_gex_m = round(float(c1["net_gex_m"]), 2)
+                        if c1.get("days_to_opex") is not None:
+                            days_to_opex_dc = int(c1["days_to_opex"])
+                        if gamma_flip is not None:
+                            dealer_regime = "POSITIVE_GAMMA_STABILIZING" if spy_spot >= gamma_flip else "NEGATIVE_GAMMA_ACCELERATING"
             except Exception:
                 pass
+            if gamma_flip is None:
+                try:
+                    opt_v7 = StockCompressedStore.get_macro_liquidity_payload("options_lab_v7_SPY", max_age_seconds=7 * 86400)
+                    if opt_v7 and isinstance(opt_v7.get("module_1_gex_and_collar"), dict):
+                        m1 = opt_v7["module_1_gex_and_collar"]
+                        if m1.get("gamma_flip") is not None:
+                            gamma_flip = round(float(m1["gamma_flip"]), 2)
+                        if m1.get("call_wall") is not None:
+                            call_wall = round(float(m1["call_wall"]), 2)
+                        if m1.get("put_wall") is not None:
+                            put_wall = round(float(m1["put_wall"]), 2)
+                        if gamma_flip is not None:
+                            dealer_regime = "POSITIVE_GAMMA_STABILIZING" if spy_spot >= gamma_flip else "NEGATIVE_GAMMA_ACCELERATING"
+                except Exception:
+                    pass
+
+            # 6. Hydrate Leading Alpha & Capital Flows State, then apply Proactive Stress Override
+            leading_summary = _leading_indicators_summary_safe()
+            cf_state = _capital_flows_state_safe()
+            cb_status_u = str((circuit_breaker or {}).get("status") or "UNKNOWN").upper()
+            conv_status_u = str((cf_state or {}).get("convergence_status") or "").upper()
+            cassi_val = leading_summary.get("cassi_stress_sync")
+            dcfi_val = leading_summary.get("dealer_convexity_fragility")
+            cvd_z = leading_summary.get("credit_vol_disloc_z")
+
+            proactive_stress_reasons: list = []
+            proactive_stress_override = "NONE"
+            if cb_status_u == "RED":
+                proactive_stress_override = "RED_CIRCUIT_BREAKER"
+                proactive_stress_reasons.append("Funding Plumbing Circuit Breaker RED")
+                if throttle_pct > 25.0:
+                    throttle_pct = 25.0
+                macro_verdict = "CRISIS OVERRIDE: Circuit Breaker RED (≤25% Sizing)"
+            else:
+                if cb_status_u == "AMBER":
+                    proactive_stress_reasons.append("Circuit Breaker AMBER")
+                if conv_status_u == "DANGEROUS_DIVERGENCE":
+                    proactive_stress_reasons.append("Capital Flows DANGEROUS_DIVERGENCE")
+                if cassi_val is not None and float(cassi_val) >= 70.0:
+                    proactive_stress_reasons.append(f"CASSI Systemic Contagion ({float(cassi_val):.1f}/100)")
+                if dcfi_val is not None and cvd_z is not None and float(dcfi_val) >= 75.0 and float(cvd_z) >= 1.25:
+                    proactive_stress_reasons.append(
+                        f"DCFI Air-Pocket ({float(dcfi_val):.1f}) + Credit-Vol Dislocation ({float(cvd_z):+.2f}s)"
+                    )
+                if proactive_stress_reasons:
+                    proactive_stress_override = "AMBER_PROACTIVE_STRESS"
+                    if throttle_pct > 50.0:
+                        throttle_pct = 50.0
+                    macro_verdict = f"PROACTIVE STRESS CAP (≤50% Sizing): {'; '.join(proactive_stress_reasons)}"
 
             payload = {
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                "proactive_stress_override": proactive_stress_override,
+                "proactive_stress_reasons": proactive_stress_reasons,
                 "regime": {
                     "hedgeye_monthly_quad": f"QUAD_{current_quad.replace('Quad ', '')}",
                     "hedgeye_monthly_quad_label": current_quad,
@@ -306,6 +374,8 @@ class GlobalMacroStateManager:
                     "headline_cpi_nowcast_yoy": round(headline_cpi_yoy, 2),
                     "macro_throttle_pct": throttle_pct,
                     "macro_verdict": macro_verdict,
+                    "proactive_stress_override": proactive_stress_override,
+                    "proactive_stress_reasons": proactive_stress_reasons,
                 },
                 "liquidity": {
                     "net_liquidity_usd_bn": round(net_liq_val, 1) if net_liq_val is not None else None,
@@ -341,11 +411,12 @@ class GlobalMacroStateManager:
                     "spy_gamma_flip": gamma_flip,
                     "spy_call_wall": call_wall,
                     "spy_put_wall": put_wall,
+                    "net_gex_m": net_gex_m,
                     "dealer_gamma_regime": dealer_regime,
                     "opex_phase": opex_cal.get("phase", "PRE_OPEX_STRUCTURAL_PIN"),
                     "opex_phase_label": opex_cal.get("phase_label", "Pre-OpEx Structural Pin"),
                     "valve_status": opex_cal.get("valve_status", "VALVES_CLOSED"),
-                    "days_until_opex": opex_cal.get("days_until_next_opex", 5),
+                    "days_until_opex": days_to_opex_dc if days_to_opex_dc is not None else opex_cal.get("days_until_next_opex", 5),
                     "days_since_last_opex": opex_cal.get("days_since_last_opex", 15),
                     "is_window_of_weakness": opex_cal.get("is_window_of_weakness", False),
                     "is_structural_pin": opex_cal.get("is_structural_pin", True),
@@ -354,8 +425,8 @@ class GlobalMacroStateManager:
                 "labor_and_pmi": _labor_pmi_summary_safe(),
                 "cross_asset_alpha": _cross_asset_alpha_summary_safe(),
                 "prometheus_signals": _prometheus_signals_summary_safe(),
-                "leading_indicators": _leading_indicators_summary_safe(),
-                "capital_flows_state": _capital_flows_state_safe(),
+                "leading_indicators": leading_summary,
+                "capital_flows_state": cf_state,
                 "kiss_lite_summary": kiss_lite_summary,
                 "funding_plumbing": funding_plumbing,
                 "early_risk_off_circuit_breaker": circuit_breaker,

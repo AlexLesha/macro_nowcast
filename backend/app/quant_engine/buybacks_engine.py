@@ -2265,11 +2265,19 @@ def _compute_series_aggregates(
     return rows_out
 
 
-def _recompute_aggregates_sync(gdp_data: Optional[Dict[str, Any]] = None) -> int:
+def _recompute_aggregates_sync(
+    gdp_data: Optional[Dict[str, Any]] = None,
+    full_historical_resync: bool = False,
+) -> int:
     """
     Aggregates all persisted company-quarter rows into country ("ALL") & US 11-GICS Sector series,
     computes YoY/QoQ/TTM ROC and % of SPY Cap / % of Country GDP denominators, and stores into DB.
+    Honors historical_policy.py: incremental runs freeze already-persisted quarters older than 90 days.
     """
+    try:
+        from app.db.historical_policy import get_revisable_cutoff_date
+    except ImportError:
+        from backend.app.db.historical_policy import get_revisable_cutoff_date
     max_q = last_completed_calendar_quarter()
     if gdp_data is None:
         gdp_data = _fetch_country_gdp_sync(force=False)
@@ -2292,6 +2300,14 @@ def _recompute_aggregates_sync(gdp_data: Optional[Dict[str, Any]] = None) -> int
         )
         bm_rows = db.query(BuybackBenchmarkQuarter).all()
         bm_map = {r.calendar_quarter: r.to_dict() for r in bm_rows}
+        existing_agg_keys = {
+            (r[0], r[1], r[2])
+            for r in db.query(
+                BuybackQuarterlyAggregate.country_iso3,
+                BuybackQuarterlyAggregate.gics_sector,
+                BuybackQuarterlyAggregate.calendar_quarter,
+            ).all()
+        }
 
     # Build lookup structures: {(country, sector): {q: {entity_key: (gross, net)}}}
     buckets: Dict[Tuple[str, str], Dict[str, Dict[str, Tuple[float, float]]]] = {}
@@ -2315,6 +2331,22 @@ def _recompute_aggregates_sync(gdp_data: Optional[Dict[str, Any]] = None) -> int
             continue
         scope_max_q = usa_latest_q if scope_key[0] == "USA" else max_q
         agg_rows.extend(_compute_series_aggregates(scope_key, co_by_q, bm_map, gdp_data, scope_max_q))
+
+    # Incremental runs only upsert missing quarters or quarters within the trailing 90-day revision window
+    if not full_historical_resync:
+        cutoff_dt = get_revisable_cutoff_date()
+        agg_rows = [
+            r for r in agg_rows
+            if (r.get("country_iso3"), r.get("gics_sector"), r.get("calendar_quarter")) not in existing_agg_keys
+            or (
+                r.get("period_end") is not None
+                and (
+                    r["period_end"] >= cutoff_dt
+                    if isinstance(r["period_end"], date)
+                    else date.fromisoformat(str(r["period_end"])[:10]) >= cutoff_dt
+                )
+            )
+        ]
 
     _bulk_upsert_aggregates(agg_rows, max_q)
 

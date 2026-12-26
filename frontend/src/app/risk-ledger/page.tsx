@@ -58,11 +58,11 @@ export default function RiskLedgerPage() {
   }, [navNumeric]);
 
   useEffect(() => {
-    fetchRiskLedger(false, 100000);
+    fetchRiskLedger(false, navNumeric);
     const onGlobalRefresh = () => fetchRiskLedger(false, navNumeric);
     window.addEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
     return () => window.removeEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
-  }, []);
+  }, [fetchRiskLedger, navNumeric]);
 
   const handleLogSignal = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -152,6 +152,20 @@ export default function RiskLedgerPage() {
           {error && (
             <div className="p-3 rounded-lg bg-rose-950/70 border border-rose-500 text-rose-200 text-xs font-mono">
               {error}
+            </div>
+          )}
+
+          {barbell?.proactive_override_active && (
+            <div className="p-3 rounded-lg bg-amber-950/60 border border-amber-500/70 text-amber-200 text-xs font-mono flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold uppercase">
+                  <MetricTip term="PROACTIVE_STRESS_OVERRIDE">Proactive Stress Override Active</MetricTip> — Stepped Down to AMBER Barbell (35% KISS-Lite / 65% T-Bill Collateral · Short-Vol Halted)
+                </div>
+                <div className="text-[11px] text-amber-100/90 mt-0.5">
+                  Triggered by: {(barbell.proactive_override_reasons || []).join(" · ")}
+                </div>
+              </div>
             </div>
           )}
 
@@ -368,6 +382,8 @@ export default function RiskLedgerPage() {
                 <option value="COT_UNWIND">COT_UNWIND</option>
                 <option value="REVISIONS">REVISIONS</option>
                 <option value="VRP">VRP</option>
+                <option value="CAPITAL_FLOWS_M6">CAPITAL_FLOWS_M6</option>
+                <option value="CAPITAL_FLOWS_PFE">CAPITAL_FLOWS_PFE</option>
                 <option value="STOCK_DESK">STOCK_DESK</option>
               </select>
               <div className="grid grid-cols-2 gap-2">

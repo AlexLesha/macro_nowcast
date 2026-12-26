@@ -24,6 +24,41 @@ def _get_labor_pmi_cached_summary() -> Dict[str, Any]:
     except Exception:
         return {}
 
+def _preload_fred_series_from_db(series_ids: List[str], limit_per_series: int = 260) -> Dict[str, pd.Series]:
+    """Single batched DB query loading recent MacroSeries observations for nowcasts (<0.2s)."""
+    clean_ids = [s.strip().upper() for s in series_ids if s]
+    if not clean_ids:
+        return {}
+    try:
+        try:
+            from app.db import SessionLocal
+            from app.models.db_models import MacroSeries
+        except ImportError:
+            from backend.app.db import SessionLocal
+            from backend.app.models.db_models import MacroSeries
+
+        by_id: Dict[str, List[Tuple[Any, float]]] = {}
+        with SessionLocal() as db:
+            rows = (
+                db.query(MacroSeries.series_id, MacroSeries.date, MacroSeries.value)
+                .filter(MacroSeries.series_id.in_(clean_ids), MacroSeries.value.isnot(None))
+                .order_by(MacroSeries.date.asc())
+                .all()
+            )
+            for sid, dt, val in rows:
+                by_id.setdefault(str(sid).strip().upper(), []).append((dt, float(val)))
+
+        out: Dict[str, pd.Series] = {}
+        for sid, pts in by_id.items():
+            tail = pts[-limit_per_series:] if limit_per_series > 0 else pts
+            idx = pd.to_datetime([p[0] for p in tail])
+            out[sid] = pd.Series([p[1] for p in tail], index=idx, dtype=float)
+        return out
+    except Exception as exc:
+        logger.debug(f"[MacroNowcast] Batched DB preload notice: {exc}")
+        return {}
+
+
 # ==============================================================================
 # 1. GROWTH NOWCAST ENGINE
 # ==============================================================================
@@ -69,11 +104,23 @@ def compute_growth_nowcast(
     elif isinstance(df_macro, dict):
         series_map = {k.upper(): float(v) for k, v in df_macro.items() if v is not None}
 
+    db_series: Dict[str, pd.Series] = {}
+    if df_macro is None:
+        db_series = _preload_fred_series_from_db(
+            [
+                "PCEC96", "W875RX1", "ICSA", "INDPRO", "Y001RC1Q027SBEA",
+                "CES2023610001", "UNDCONTSA", "CPIAUCSL", "PSAVERT",
+            ],
+            limit_per_series=80,
+        )
+
     def _live_fred_yoy(series_id: str, periods_per_year: int = 12, default_val: float = 2.0) -> float:
         if series_id in series_map:
             return series_map[series_id]
-        s = fetch_fred_series_live(series_id, limit=periods_per_year + 4)
-        if len(s) >= periods_per_year + 1:
+        s = db_series.get(series_id)
+        if s is None or len(s) < periods_per_year + 1:
+            s = fetch_fred_series_live(series_id, limit=periods_per_year + 4)
+        if s is not None and len(s) >= periods_per_year + 1:
             curr_v = float(s.iloc[-1])
             prev_v = float(s.iloc[-(periods_per_year + 1)])
             if abs(prev_v) > 1e-6:
@@ -129,8 +176,10 @@ def compute_growth_nowcast(
         savings_rate = series_map["PSAVERT"]
         savings_rate_delta = series_map.get("PSAVERT_MOM", -0.3)
     else:
-        psav_s = fetch_fred_series_live("PSAVERT", limit=6)
-        if len(psav_s) >= 2:
+        psav_s = db_series.get("PSAVERT")
+        if psav_s is None or len(psav_s) < 2:
+            psav_s = fetch_fred_series_live("PSAVERT", limit=6)
+        if psav_s is not None and len(psav_s) >= 2:
             savings_rate = round(float(psav_s.iloc[-1]), 2)
             savings_rate_delta = round(float(psav_s.iloc[-1]) - float(psav_s.iloc[-2]), 2)
         else:
@@ -155,9 +204,11 @@ def compute_growth_nowcast(
     # ----------------------------------------------------
     # Flags if Residential Construction Payrolls (CES2023610001) draws down > 5% from cycle peak
     if not history_ces:
-        ces_s = fetch_fred_series_live("CES2023610001", limit=36)
-        if not ces_s.empty:
-            history_ces = [float(x) for x in ces_s.dropna().tolist()]
+        ces_s = db_series.get("CES2023610001")
+        if ces_s is None or ces_s.empty:
+            ces_s = fetch_fred_series_live("CES2023610001", limit=36)
+        if ces_s is not None and not ces_s.empty:
+            history_ces = [float(x) for x in ces_s.dropna().tail(36).tolist()]
     if not history_ces:
         peak_level = 948.5
         current_level = series_map.get("CES2023610001_VAL", 941.2)
@@ -317,11 +368,21 @@ def compute_inflation_nowcast(
     elif isinstance(df_macro, dict):
         series_map = {k.upper(): float(v) for k, v in df_macro.items() if v is not None}
 
+    db_inf_series: Dict[str, pd.Series] = {}
+    if df_macro is None:
+        db_inf_series = _preload_fred_series_from_db(
+            ["DCOILBRENTEU", "CUSR0000SAH1", "CORESTICKM159SFRBATL", "CES0500000003"],
+            limit_per_series=280,
+        )
+
     def _live_inf_yoy(series_id: str, periods_per_year: int = 12, is_already_rate: bool = False, default_val: float = 3.0) -> float:
         if series_id in series_map:
             return series_map[series_id]
-        s = fetch_fred_series_live(series_id, limit=periods_per_year + 4)
-        if not s.empty:
+        s = db_inf_series.get(series_id)
+        min_needed = 1 if is_already_rate else (periods_per_year + 1)
+        if s is None or len(s) < min_needed:
+            s = fetch_fred_series_live(series_id, limit=periods_per_year + 4)
+        if s is not None and not s.empty:
             if is_already_rate:
                 return round(float(s.iloc[-1]), 2)
             if len(s) >= periods_per_year + 1:

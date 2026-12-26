@@ -1682,17 +1682,38 @@ def compute_dual_clock_live(ticker: str) -> Dict[str, Any]:
     skew_iv_rows: List[Tuple[date, Optional[float]]] = []
     try:
         with SessionLocal() as db:
+            try:
+                from app.db.historical_policy import values_materially_equal
+            except ImportError:
+                from backend.app.db.historical_policy import values_materially_equal
             row_id = f"{sym}:{today_dt.isoformat()}"
             srec = db.query(OptionsSkewHistory).filter_by(id=row_id).first()
+            utc_today = datetime.now(timezone.utc).date()
             if srec is None:
-                srec = OptionsSkewHistory(id=row_id, ticker=sym, trade_date=today_dt)
+                srec = OptionsSkewHistory(
+                    id=row_id,
+                    ticker=sym,
+                    trade_date=today_dt,
+                    atm_iv_30d=atm_iv_30d,
+                    atm_iv_90d=atm_iv_90d,
+                    skew_25d_30d=skew_30d,
+                    skew_25d_90d=skew_90d,
+                    updated_at=datetime.now(timezone.utc),
+                )
                 db.add(srec)
-            srec.atm_iv_30d = atm_iv_30d
-            srec.atm_iv_90d = atm_iv_90d
-            srec.skew_25d_30d = skew_30d
-            srec.skew_25d_90d = skew_90d
-            srec.updated_at = datetime.now(timezone.utc)
-            db.commit()
+                db.commit()
+            elif today_dt >= utc_today and not (
+                values_materially_equal(srec.atm_iv_30d, atm_iv_30d, tol=1e-4)
+                and values_materially_equal(srec.atm_iv_90d, atm_iv_90d, tol=1e-4)
+                and values_materially_equal(srec.skew_25d_30d, skew_30d, tol=1e-4)
+                and values_materially_equal(srec.skew_25d_90d, skew_90d, tol=1e-4)
+            ):
+                srec.atm_iv_30d = atm_iv_30d
+                srec.atm_iv_90d = atm_iv_90d
+                srec.skew_25d_30d = skew_30d
+                srec.skew_25d_90d = skew_90d
+                srec.updated_at = datetime.now(timezone.utc)
+                db.commit()
 
             hist_skews = (
                 db.query(OptionsSkewHistory)

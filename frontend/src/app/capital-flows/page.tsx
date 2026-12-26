@@ -461,6 +461,9 @@ export default function CapitalFlowsPage() {
 
   useEffect(() => {
     loadWorkstation();
+    const onGlobalRefresh = () => loadWorkstation();
+    window.addEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
+    return () => window.removeEventListener("macro-nowcast-global-refresh", onGlobalRefresh);
   }, [loadWorkstation]);
 
   const handleIncrementalRefresh = async () => {

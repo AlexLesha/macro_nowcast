@@ -242,71 +242,103 @@ class EtfHoldingsClient:
         return FALLBACK_RAA_ALLOCATIONS
 
     def ingest_holdings(self, db: Session) -> Dict[str, Any]:
-        """Ingests FCTE and RAA updates into the IntelligenceDelta table."""
+        """Ingests FCTE and RAA updates into the IntelligenceDelta table (12h freshness + hash + no fallback overwrite)."""
         import json
+        try:
+            from app.db.historical_policy import compute_semantic_hash
+        except ImportError:
+            from backend.app.db.historical_policy import compute_semantic_hash
+
+        now = datetime.now(timezone.utc)
+        fcte_id = f"fcte-{now.strftime('%Y%m%d')}"
+        raa_id = f"raa-{now.strftime('%Y%m%d')}"
+
+        delta_fcte = db.query(IntelligenceDelta).filter_by(id=fcte_id).first()
+        delta_raa = db.query(IntelligenceDelta).filter_by(id=raa_id).first()
+
+        # 12-hour freshness guard: skip re-scraping 3Fourteen when today's rows are already fresh
+        if delta_fcte and delta_fcte.timestamp_utc:
+            ts_f = delta_fcte.timestamp_utc if delta_fcte.timestamp_utc.tzinfo else delta_fcte.timestamp_utc.replace(tzinfo=timezone.utc)
+            if (now - ts_f).total_seconds() < 12 * 3600 and delta_raa is not None:
+                try:
+                    cached_fcte = (json.loads(delta_fcte.extracted_json or "{}").get("fcte_holdings") or [])
+                    cached_raa = (json.loads(delta_raa.extracted_json or "{}").get("raa_allocations") or [])
+                    return {
+                        "fcte_count": len(cached_fcte),
+                        "raa_count": len(cached_raa),
+                        "affected_tickers": [h["ticker"] for h in cached_fcte if isinstance(h, dict) and h.get("ticker")],
+                        "skipped_fresh": True,
+                    }
+                except Exception:
+                    pass
 
         fcte = self.scrape_fcte_holdings()
         raa = self.scrape_raa_allocations()
-
-        now = datetime.now(timezone.utc)
+        fcte_is_fallback = bool(getattr(fcte, "error", None)) or (list(fcte) == FALLBACK_FCTE_HOLDINGS)
+        raa_is_fallback = bool(getattr(raa, "error", None)) or (list(raa) == FALLBACK_RAA_ALLOCATIONS)
         affected_tickers = [h["ticker"] for h in fcte]
+        changed = False
 
-        # Register FCTE snapshot
-        fcte_id = f"fcte-{now.strftime('%Y%m%d')}"
-        delta_fcte = db.query(IntelligenceDelta).filter_by(id=fcte_id).first()
-        top_allocs = ", ".join(f"{h['ticker']} ({h['weight_pct']}%)" for h in fcte[:5])
-        summary_text = (
-            f"**Warren Pies (3Fourteen Research) Active Portfolio**: Top {len(fcte)} systematic equity holdings. "
-            f"Top allocations: {top_allocs}."
-        )
-
-        if not delta_fcte:
-            delta_fcte = IntelligenceDelta(
-                id=fcte_id,
-                timestamp_utc=now,
-                framework_author="Warren Pies / 3Fourteen Research",
-                source_type="ETF_HOLDINGS",
-                source_title="3Fourteen FCTE Core 20 High-Conviction Holdings",
-                source_url=FCTE_URL,
-                published_at=now,
-                summary_markdown=summary_text,
-                extracted_json=json.dumps({"fcte_holdings": fcte}),
-                affected_tickers=",".join(affected_tickers),
+        # Never overwrite valid live DB holdings with static fallback lists
+        if not fcte_is_fallback or delta_fcte is None:
+            new_fcte_json = json.dumps({"fcte_holdings": list(fcte)})
+            top_allocs = ", ".join(f"{h['ticker']} ({h['weight_pct']}%)" for h in fcte[:5])
+            summary_text = (
+                f"**Warren Pies (3Fourteen Research) Active Portfolio**: Top {len(fcte)} systematic equity holdings. "
+                f"Top allocations: {top_allocs}."
             )
-            db.add(delta_fcte)
-        else:
-            delta_fcte.timestamp_utc = now
-            delta_fcte.summary_markdown = summary_text
-            delta_fcte.extracted_json = json.dumps({"fcte_holdings": fcte})
-            delta_fcte.affected_tickers = ",".join(affected_tickers)
+            if not delta_fcte:
+                delta_fcte = IntelligenceDelta(
+                    id=fcte_id,
+                    timestamp_utc=now,
+                    framework_author="Warren Pies / 3Fourteen Research",
+                    source_type="ETF_HOLDINGS",
+                    source_title="3Fourteen FCTE Core 20 High-Conviction Holdings",
+                    source_url=FCTE_URL,
+                    published_at=now,
+                    summary_markdown=summary_text,
+                    extracted_json=new_fcte_json,
+                    affected_tickers=",".join(affected_tickers),
+                )
+                db.add(delta_fcte)
+                changed = True
+            elif not fcte_is_fallback and compute_semantic_hash(json.loads(delta_fcte.extracted_json or "{}")) != compute_semantic_hash(json.loads(new_fcte_json)):
+                delta_fcte.timestamp_utc = now
+                delta_fcte.summary_markdown = summary_text
+                delta_fcte.extracted_json = new_fcte_json
+                delta_fcte.affected_tickers = ",".join(affected_tickers)
+                changed = True
 
-        # Register RAA snapshot
-        raa_id = f"raa-{now.strftime('%Y%m%d')}"
-        delta_raa = db.query(IntelligenceDelta).filter_by(id=raa_id).first()
-        if not delta_raa:
-            delta_raa = IntelligenceDelta(
-                id=raa_id,
-                timestamp_utc=now,
-                framework_author="Warren Pies / 3Fourteen Research",
-                source_type="ASSET_ALLOCATION",
-                source_title="3Fourteen RAA Multi-Asset Allocation Model",
-                source_url=RAA_URL,
-                published_at=now,
-                summary_markdown="**3Fourteen RAA Multi-Asset Model**: Quantitative macro regime posture balancing equities, duration, commodities, gold, and liquidity.",
-                extracted_json=json.dumps({"raa_allocations": raa}),
-                affected_tickers="SPY,QQQ,TLT,GLD,USO,BIL",
-            )
-            db.add(delta_raa)
-        else:
-            delta_raa.timestamp_utc = now
-            delta_raa.extracted_json = json.dumps({"raa_allocations": raa})
+        if not raa_is_fallback or delta_raa is None:
+            new_raa_json = json.dumps({"raa_allocations": list(raa)})
+            if not delta_raa:
+                delta_raa = IntelligenceDelta(
+                    id=raa_id,
+                    timestamp_utc=now,
+                    framework_author="Warren Pies / 3Fourteen Research",
+                    source_type="ASSET_ALLOCATION",
+                    source_title="3Fourteen RAA Multi-Asset Allocation Model",
+                    source_url=RAA_URL,
+                    published_at=now,
+                    summary_markdown="**3Fourteen RAA Multi-Asset Model**: Quantitative macro regime posture balancing equities, duration, commodities, gold, and liquidity.",
+                    extracted_json=new_raa_json,
+                    affected_tickers="SPY,QQQ,TLT,GLD,USO,BIL",
+                )
+                db.add(delta_raa)
+                changed = True
+            elif not raa_is_fallback and compute_semantic_hash(json.loads(delta_raa.extracted_json or "{}")) != compute_semantic_hash(json.loads(new_raa_json)):
+                delta_raa.timestamp_utc = now
+                delta_raa.extracted_json = new_raa_json
+                changed = True
 
         try:
-            db.commit()
+            if changed:
+                db.commit()
             return {
                 "fcte_count": len(fcte),
                 "raa_count": len(raa),
                 "affected_tickers": affected_tickers,
+                "changed": changed,
             }
         except Exception as e:
             db.rollback()
@@ -315,4 +347,5 @@ class EtfHoldingsClient:
                 "fcte_count": len(fcte),
                 "raa_count": len(raa),
                 "affected_tickers": affected_tickers,
+                "changed": False,
             }

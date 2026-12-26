@@ -1239,16 +1239,18 @@ class OptionsFlowPairingEngine:
         except Exception:
             pass
 
-        # Keep CapitalFlowSnapshot.rotation_regime aligned in DB
+        # Keep CapitalFlowSnapshot.rotation_regime aligned in DB (strictly today/future only; settled past dates immutable)
         try:
             as_of_s = flow_snap.get("as_of_date")
             if as_of_s:
                 as_of_dt = date.fromisoformat(str(as_of_s)[:10])
+                today_utc = datetime.now(timezone.utc).date()
                 with SessionLocal() as db:
                     snap_row = db.query(CapitalFlowSnapshot).filter_by(as_of_date=as_of_dt).first()
                     if snap_row and snap_row.rotation_regime != cls_res["rotation_regime"]:
-                        snap_row.rotation_regime = cls_res["rotation_regime"]
-                        db.commit()
+                        if as_of_dt >= today_utc or not snap_row.rotation_regime:
+                            snap_row.rotation_regime = cls_res["rotation_regime"]
+                            db.commit()
         except Exception:
             pass
 
@@ -1389,15 +1391,44 @@ class OptionsFlowPairingEngine:
         iv_disp = (matched_stock or {}).get("iv_dispersion_pts")
         primary_etf = (matched_stock or {}).get("primary_sector_etf") or (holding_etfs[0]["etf_ticker"] if holding_etfs else "SPY")
 
+        # Enrich with latest weight drift (4W/12W bps) & convergence_status from RotationTransitionLedger
+        weight_drift_4w_bps = (matched_stock or {}).get("weight_drift_4w_bps")
+        weight_drift_12w_bps = (matched_stock or {}).get("weight_drift_12w_bps")
+        drift_status = (matched_stock or {}).get("drift_status")
+        convergence_status = "DATA_UNAVAILABLE"
+        try:
+            try:
+                from app.models.db_models import RotationTransitionLedger
+            except ImportError:
+                from backend.app.models.db_models import RotationTransitionLedger
+            with SessionLocal() as db:
+                led = db.query(RotationTransitionLedger).order_by(RotationTransitionLedger.as_of_date.desc()).first()
+                if led and led.convergence_status:
+                    convergence_status = str(led.convergence_status).upper()
+        except Exception:
+            pass
+        if weight_drift_4w_bps is None and isinstance(reg_cached, dict):
+            dr = (reg_cached.get("weight_drift_summary") or {})
+            if isinstance(dr, dict):
+                entry = dr.get(clean_tk)
+                if isinstance(entry, dict):
+                    weight_drift_4w_bps = entry.get("weight_drift_4w_bps")
+                    weight_drift_12w_bps = entry.get("weight_drift_12w_bps")
+                    drift_status = entry.get("drift_status")
+
         return {
             "status": "ok",
             "ticker": clean_tk,
             "rotation_regime": (reg_cached or {}).get("rotation_regime", "UNKNOWN"),
+            "convergence_status": convergence_status,
             "eisman_bucket": eisman_bucket,
             "etf_count": len(holding_etfs),
             "overlap_count_2pct": sum(1 for h in holding_etfs if h["weight_pct"] >= 2.0),
             "pfe_5d_pct_adv": pfe_val,
             "crowd_ratio_pct": crowd_val,
+            "weight_drift_4w_bps": weight_drift_4w_bps,
+            "weight_drift_12w_bps": weight_drift_12w_bps,
+            "drift_status": drift_status or "DATA_UNAVAILABLE",
             "implied_5d_etf_flow_m": round(total_implied_5d_usd / 1e6, 2),
             "etf_owned_usd_m": round(total_etf_owned_usd / 1e6, 1),
             "primary_sector_etf": primary_etf,

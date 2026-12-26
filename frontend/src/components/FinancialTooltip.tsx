@@ -1435,6 +1435,30 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "156W CFTC Positioning Extremes Across ES/NQ, Yen Carry (6J), Treasuries (ZN) & Commodities",
     explanation: "Flags crowded speculative air-pockets (4–12 week horizon) vulnerable to sharp deleveraging squeezes or carry unwinds.",
   },
+  "SYNTH_FCI_G": {
+    formula: "63D Impulse of Real 10Y (DFII10), HY/IG OAS, ln(UUP), −ln(SPY) & 13W Net Liq + Bank Credit (bps GDP impact)",
+    explanation: "Zero-API Goldman-style Financial Conditions Impulse on Growth (2–4Q lead). Above 60 = expansionary tailwind; below 40 = restrictive drag compressing GDP and multiples.",
+  },
+  "CREDIT_VOL_DISLOC": {
+    formula: "0.40·Z(ln(HY_OAS/VIX)) + 0.35·Z(20D OLS resid ΔHY on ΔVIX, ΔMOVE) + 0.25·[Z(CCC−HY) − Z(VIX/VIX3M)]",
+    explanation: "Measures whether credit spreads and equity volatility agree (2–8W lead). ≥+1.25σ = Credit warns while VIX sleeps (caution); ≤−1.25σ = Vol panics while credit stays calm (tactical dip-buy).",
+  },
+  "DCFI": {
+    formula: "0.30·S_GEX_neg + 0.20·S_GammaDist + 0.15·S_FlowRebal + 0.15·S_VIX9D/VIX + 0.10·S_Blackout + 0.10·S_VX_COT",
+    explanation: "Dealer Convexity Fragility Index (0–100, 1–15D air-pocket risk). ≥75 = AIR_POCKET_FRAGILE (amplified selloffs); 55–74 = elevated; <55 = pinned stable. Strictly isolated from Options Replay.",
+  },
+  "RESERVE_LCLOR": {
+    formula: "(WRESBAL ÷ Nowcasted Nominal GDP) − 9.5% LCLoR Floor + 13W Drain Runway Weeks",
+    explanation: "Tracks bank reserve scarcity using real-time GDP nowcasting to eliminate the 5-month BEA GDP lag. ≤+0.75pp or runway ≤16w triggers SCARCITY_ALERT ahead of repo spikes.",
+  },
+  "CASSI": {
+    formula: "0.35·PCA Absorption Ratio Z (8 assets) + 0.35·8-Ch Stress Breadth + 0.15·Diebold-Yilmaz + 0.15·Z(Δ10d COR1M)",
+    explanation: "Cross-Asset Stress Synchronization Index (0–100, 5–20D). ≥70 = SYSTEMIC_CONTAGION (hedge beta); ≤35 = IDIOSYNCRATIC_NOISE_DIP_BUY (isolated headline noise).",
+  },
+  "PROACTIVE_STRESS_OVERRIDE": {
+    formula: "Hard Risk Gate: DANGEROUS_DIVERGENCE | CASSI ≥ 70 | (DCFI ≥ 75 & Credit-Vol Z ≥ +1.25σ)",
+    explanation: "Automatically steps a GREEN barbell down to AMBER (35% KISS-Lite / 65% T-Bill collateral, short-vol halted) and caps macro throttle at ≤50% before lagging funding alarms fire.",
+  },
   "R-SQUARED": {
     formula: "Coefficient of Determination R² ∈ [0, 1] from Cross-Asset Regression",
     explanation: "Fraction of an asset's trailing return variance explained by the macro factor model; >=0.50 confirms high structural fair-value explanatory power.",
