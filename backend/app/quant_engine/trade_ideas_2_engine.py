@@ -941,6 +941,7 @@ class TradeIdeas2Engine:
             "prometheus_liquidity_state": fcti_liq,
             "prometheus_derisk_status": derisk_status,
             "macro_throttle": macro_throttle,
+            "vp_climax_alerts": ((gms.get("vp_climax_breadth") or {}).get("lppl_climax_alerts") or [])[:3],
         }
         return ctx, macro_throttle
 
@@ -2595,6 +2596,12 @@ class TradeIdeas2Engine:
             },
             "_cache_tier": "live_computed",
         }
+        # Step 1 Archive Signal Harvest Enrichment (LPPL climax, Shareholder Yield, Physical Carry fallback)
+        try:
+            cls._enrich_with_archive_signals(payload)
+        except Exception as harv_err:
+            logger.debug(f"[TradeIdeas2] Archive harvest enrichment notice: {harv_err}")
+
         sanitized = _sanitize_floats(payload)
 
         # Protect healthy persisted DB caches from being overwritten by a transient 0-idea run
@@ -2609,3 +2616,160 @@ class TradeIdeas2Engine:
                 logger.debug(f"[TradeIdeas2] Master DB save notice: {e}")
 
         return sanitized
+
+    @classmethod
+    def _apply_commodities_carry_fallback(
+        cls,
+        cta_payload: Dict[str, Any],
+        carry_feed: Dict[str, Any],
+        s6_ideas: Optional[List[Dict[str, Any]]] = None,
+    ) -> int:
+        """
+        Replaces UNAVAILABLE Yahoo F1/F2 commodity carry with verified Structure #1
+        physical `rate_adjusted_carry_pct` & `curve_state` from `commodities_harvest_feed_v1`.
+        """
+        ranked = (carry_feed or {}).get("ranked_carry") or []
+        if not ranked:
+            return 0
+        by_sym: Dict[str, Dict[str, Any]] = {}
+        for row in ranked:
+            if not isinstance(row, dict):
+                continue
+            for key in ("symbol", "futures_etf"):
+                val = str(row.get(key) or "").upper().strip()
+                if val:
+                    by_sym[val] = row
+
+        alias_map = {
+            "MCL": "CL=F",
+            "CL=F": "CL=F",
+            "USO": "CL=F",
+            "MGC": "GC=F",
+            "GC=F": "GC=F",
+            "GLD": "GC=F",
+            "MHG": "HG=F",
+            "HG=F": "HG=F",
+            "CPER": "HG=F",
+            "QG": "NG=F",
+            "NG=F": "NG=F",
+            "UNG": "NG=F",
+            "SIL": "SI=F",
+            "SI=F": "SI=F",
+        }
+
+        def _match_row(obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            for k in ("futures_ticker", "etf_proxy", "micro_symbol", "ticker", "symbol"):
+                tk = str(obj.get(k) or "").upper().lstrip("$").strip()
+                if not tk:
+                    continue
+                if tk in by_sym:
+                    return by_sym[tk]
+                mapped = alias_map.get(tk)
+                if mapped and mapped in by_sym:
+                    return by_sym[mapped]
+            return None
+
+        updated = 0
+        for m in ((cta_payload or {}).get("markets") or []):
+            if not isinstance(m, dict):
+                continue
+            if str(m.get("carry_status") or "").upper() != "UNAVAILABLE" and m.get("carry_ann_pct") is not None:
+                continue
+            hit = _match_row(m)
+            if not hit:
+                continue
+            adj = hit.get("rate_adjusted_carry_pct")
+            raw_r = hit.get("roll_yield_ann_pct")
+            if adj is None and raw_r is None:
+                continue
+            m["carry_ann_pct"] = raw_r if raw_r is not None else adj
+            m["rate_adjusted_carry_pct"] = adj
+            m["curve_state"] = hit.get("curve_state")
+            m["carry_status"] = "LIVE"
+            m["carry_source"] = "PHYSICAL_STRUCTURE_1"
+            m["carry_note"] = f"Physical Structure #1 ({hit.get('curve_state')}, roll {raw_r}% / rate-adj {adj}%)"
+            updated += 1
+
+        if s6_ideas:
+            for idea in s6_ideas:
+                if not isinstance(idea, dict):
+                    continue
+                hit = _match_row(idea)
+                if hit and (idea.get("curve_state") is None or str(idea.get("carry_status") or "").upper() == "UNAVAILABLE"):
+                    idea["curve_state"] = hit.get("curve_state")
+                    idea["rate_adjusted_carry_pct"] = hit.get("rate_adjusted_carry_pct")
+                    idea["carry_source"] = "PHYSICAL_STRUCTURE_1"
+        return updated
+
+    @classmethod
+    def _enrich_with_archive_signals(cls, payload: Dict[str, Any]) -> None:
+        """Single fast DB pass annotating TI2 rows with LPPL alerts, Shareholder Yield, and Physical Carry."""
+        try:
+            from app.quant_engine.archive_signal_harvester import (
+                extract_physical_commodity_carry_feed,
+                extract_shareholder_yield_batch,
+                extract_vp_climax_and_breadth_feed,
+            )
+        except ImportError:
+            from backend.app.quant_engine.archive_signal_harvester import (
+                extract_physical_commodity_carry_feed,
+                extract_shareholder_yield_batch,
+                extract_vp_climax_and_breadth_feed,
+            )
+
+        with SessionLocal() as db:
+            vp_feed = extract_vp_climax_and_breadth_feed(db)
+            carry_feed = extract_physical_commodity_carry_feed(db)
+
+            # Collect all unique tickers across all scanner lists
+            idea_lists: List[List[Dict[str, Any]]] = []
+            sc = payload.get("scanners") or {}
+            for bucket in ("short_horizon", "long_horizon"):
+                b_obj = sc.get(bucket) or {}
+                if isinstance(b_obj, dict):
+                    for k, v in b_obj.items():
+                        if isinstance(v, list):
+                            idea_lists.append(v)
+            if isinstance(sc.get("spinoff_watchlist"), list):
+                idea_lists.append(sc["spinoff_watchlist"])
+
+            all_tickers: set = set()
+            for lst in idea_lists:
+                for row in lst:
+                    if isinstance(row, dict) and row.get("ticker"):
+                        all_tickers.add(str(row["ticker"]).strip().upper().lstrip("$"))
+
+            sy_map = extract_shareholder_yield_batch(db, sorted(all_tickers)) if all_tickers else {}
+
+        # Feed 1: LPPL Climax alerts
+        alerts_by_tk = {
+            str(a["ticker"]).upper(): {
+                "climax_type": a["climax_type"],
+                "confidence_score": a["confidence_score"],
+                "days_to_tc": a["days_to_tc"],
+            }
+            for a in (vp_feed.get("lppl_climax_alerts") or [])
+            if isinstance(a, dict) and a.get("ticker")
+        }
+        if isinstance(payload.get("macro_context"), dict):
+            payload["macro_context"]["vp_climax_alerts"] = (vp_feed.get("lppl_climax_alerts") or [])[:3]
+
+        # Annotate every idea row with Feed 1 + Feed 2
+        for lst in idea_lists:
+            for row in lst:
+                if not isinstance(row, dict):
+                    continue
+                tk = str(row.get("ticker") or "").strip().upper().lstrip("$")
+                if not tk:
+                    continue
+                if tk in alerts_by_tk:
+                    row["lppl_climax_warning"] = alerts_by_tk[tk]
+                sy = sy_map.get(tk)
+                if sy and sy.get("status") == "OK":
+                    row["net_buyback_yield_pct"] = sy.get("net_buyback_yield_pct")
+                    row["shareholder_yield_pct"] = sy.get("shareholder_yield_pct")
+                    row["dilution_warning"] = bool(sy.get("dilution_warning"))
+
+        # Feed 3: Physical Commodity Carry fallback for CTA markets + S6 ideas
+        s6_list = ((payload.get("scanners") or {}).get("short_horizon") or {}).get("s6_cta_trend_carry") or []
+        cls._apply_commodities_carry_fallback(payload.get("cta_trend_carry") or {}, carry_feed, s6_list)

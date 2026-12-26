@@ -985,6 +985,68 @@ export default function SingleStockAnalysisPage() {
                     </div>
                   </div>
 
+                  {/* STEP 1 HARVEST: SHAREHOLDER YIELD & DILUTION AUDIT */}
+                  {(() => {
+                    const sy = data?.shareholder_yield;
+                    return (
+                      <div className="rounded-lg border border-slate-800 bg-[#090e18] p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                          <div>
+                            <span className="text-xs font-mono font-bold uppercase text-emerald-300">
+                              <MetricTip term="SHAREHOLDER YIELD">Shareholder Yield &amp; Dilution Audit</MetricTip>
+                            </span>
+                            <p className="text-xs text-slate-400 mt-0.5">
+                              {sy?.plain_english_verdict || `True net cash returned to $${activeTicker} shareholders after accounting for share issuance dilution.`}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 font-mono text-[10px]">
+                            {sy?.dilution_warning && (
+                              <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-500 text-rose-300 font-bold">
+                                NET DILUTER
+                              </span>
+                            )}
+                            <Link href="/buybacks" className="text-cyan-400 hover:text-cyan-300 font-bold">
+                              Sector Buybacks &rarr;
+                            </Link>
+                          </div>
+                        </div>
+
+                        {!sy || sy.status !== "OK" ? (
+                          <div className="text-xs font-mono text-slate-400">
+                            DATA_UNAVAILABLE: No cached SEC buyback filings found for ${activeTicker}.
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs">
+                            <div className="p-2.5 rounded bg-slate-950/80 border border-slate-800">
+                              <div className="text-[10px] text-slate-400">TTM Gross Buybacks</div>
+                              <div className="font-bold text-white mt-0.5">
+                                {sy.ttm_gross_buybacks_usd_bn != null ? `$${Number(sy.ttm_gross_buybacks_usd_bn).toFixed(2)}B` : "N/A"}
+                              </div>
+                            </div>
+                            <div className="p-2.5 rounded bg-slate-950/80 border border-slate-800">
+                              <div className="text-[10px] text-slate-400">TTM Share Issuance</div>
+                              <div className={`font-bold mt-0.5 ${sy.dilution_warning ? "text-rose-300" : "text-slate-200"}`}>
+                                {sy.ttm_issuance_usd_bn != null ? `$${Number(sy.ttm_issuance_usd_bn).toFixed(2)}B` : "N/A"}
+                              </div>
+                            </div>
+                            <div className="p-2.5 rounded bg-slate-950/80 border border-slate-800">
+                              <div className="text-[10px] text-slate-400">Net Buyback Yield</div>
+                              <div className={`font-bold mt-0.5 ${Number(sy.net_buyback_yield_pct || 0) >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                                {sy.net_buyback_yield_pct != null ? `${Number(sy.net_buyback_yield_pct) >= 0 ? "+" : ""}${Number(sy.net_buyback_yield_pct).toFixed(2)}%` : "N/A"}
+                              </div>
+                            </div>
+                            <div className="p-2.5 rounded bg-slate-950/80 border border-slate-800">
+                              <div className="text-[10px] text-slate-400">Total Shareholder Yield</div>
+                              <div className={`font-bold mt-0.5 ${Number(sy.shareholder_yield_pct || 0) >= 0 ? "text-cyan-300" : "text-rose-300"}`}>
+                                {sy.shareholder_yield_pct != null ? `${Number(sy.shareholder_yield_pct) >= 0 ? "+" : ""}${Number(sy.shareholder_yield_pct).toFixed(2)}%` : "N/A"}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* PHASE 5B: ETF FLOW & OPTIONS FOOTPRINT */}
                   <div className="rounded-lg border border-cyan-500/30 bg-[#090e18] p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">

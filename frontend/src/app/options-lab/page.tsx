@@ -456,6 +456,12 @@ export default function OptionsLabPage() {
               >
                 {loading ? "Scanning..." : "↻ Sync Live Data"}
               </button>
+              <Link
+                href="/options-replay"
+                className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-200 text-xs font-mono font-semibold inline-flex items-center gap-1 transition"
+              >
+                <span>Historical Options Replay &rarr;</span>
+              </Link>
               <ExplainPageLink slug="options-lab" />
             </div>
           </div>

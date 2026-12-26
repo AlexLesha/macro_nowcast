@@ -662,6 +662,59 @@ export default function CommandCenterHomepage() {
             </div>
           </div>
         )}
+
+        {/* STEP 1 HARVEST: COMPACT VP LPPL CLIMAX & BREADTH THRUST RISK STRIP */}
+        {(() => {
+          const vpH = band1?.vp_climax_breadth;
+          if (!vpH || vpH.status === "DATA_UNAVAILABLE") return null;
+          const alerts = Array.isArray(vpH.lppl_climax_alerts) ? vpH.lppl_climax_alerts.slice(0, 3) : [];
+          return (
+            <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-slate-300 uppercase">
+                  <MetricTip term="BREADTH THRUST">VP Breadth &amp; Climax</MetricTip>:
+                </span>
+                {vpH.breadth_thrust_active ? (
+                  <span className="px-2 py-0.5 rounded border border-emerald-500/60 bg-emerald-950/60 text-emerald-300 font-bold">
+                    BREADTH THRUST ACTIVE
+                  </span>
+                ) : vpH.narrow_breadth_warning ? (
+                  <span className="px-2 py-0.5 rounded border border-amber-500/60 bg-amber-950/60 text-amber-300 font-bold">
+                    NARROW BREADTH WARNING
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-300">
+                    BREADTH BALANCED
+                  </span>
+                )}
+                <span className="text-slate-600">|</span>
+                <span className="text-slate-400">
+                  <MetricTip term="LPPL CLIMAX">LPPL Climax</MetricTip>:
+                </span>
+                {alerts.length === 0 ? (
+                  <span className="text-slate-400 font-sans">No active LPPL climax alerts</span>
+                ) : (
+                  alerts.map((a: any) => (
+                    <span
+                      key={`${a.ticker}-${a.climax_type}`}
+                      className={`px-2 py-0.5 rounded border font-bold ${
+                        a.climax_type === "BUBBLE_CLIMAX"
+                          ? "border-rose-500/60 bg-rose-950/60 text-rose-300"
+                          : "border-amber-500/60 bg-amber-950/60 text-amber-300"
+                      }`}
+                    >
+                      ${a.ticker} {a.climax_type === "BUBBLE_CLIMAX" ? "BUBBLE" : "CRASH"} {a.confidence_score}%
+                      {a.days_to_tc != null ? ` (${a.days_to_tc}d)` : ""}
+                    </span>
+                  ))
+                )}
+              </div>
+              <Link href="/vp-radar" className="text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-0.5 font-bold shrink-0">
+                <span>Deep-Dive &rarr;</span>
+              </Link>
+            </div>
+          );
+        })()}
       </section>
 
       {/* BAND 2: OPTIONS & VOL GATE + NEXT 10-DAY BINARY CATALYSTS */}
@@ -1134,6 +1187,42 @@ export default function CommandCenterHomepage() {
                   )}
                 </div>
               </div>
+            </div>
+          );
+        })()}
+
+        {/* STEP 1 HARVEST: PHYSICAL COMMODITY CARRY MINI-ROW */}
+        {(() => {
+          const cc = band4?.commodity_carry_highlight;
+          if (!cc || cc.status !== "OK") return null;
+          const back = Array.isArray(cc.top_backwardation) ? cc.top_backwardation.slice(0, 2) : [];
+          const cont = Array.isArray(cc.top_contango) ? cc.top_contango.slice(0, 2) : [];
+          const cg = cc.copper_gold_barometer || {};
+          return (
+            <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-slate-300 uppercase">
+                  <MetricTip term="PHYSICAL CARRY">Physical Carry</MetricTip>:
+                </span>
+                {back.length > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/50 text-emerald-300">
+                    BACKWARDATION: {back.map((b: any) => `${b.symbol} (${b.rate_adjusted_carry_pct != null ? `${b.rate_adjusted_carry_pct >= 0 ? "+" : ""}${b.rate_adjusted_carry_pct}%` : "N/A"})`).join(", ")}
+                  </span>
+                )}
+                {cont.length > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-rose-950/60 border border-rose-500/50 text-rose-300">
+                    CONTANGO: {cont.map((c: any) => `${c.symbol} (${c.roll_yield_ann_pct != null ? `${c.roll_yield_ann_pct}%` : "N/A"})`).join(", ")}
+                  </span>
+                )}
+                {cg.ratio != null && (
+                  <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200">
+                    Cu/Au: <strong>{cg.ratio}</strong> ({cg.signal || "—"})
+                  </span>
+                )}
+              </div>
+              <Link href="/commodities-alternatives" className="text-cyan-400 hover:text-cyan-300 font-bold shrink-0">
+                Commodities &amp; Alts &rarr;
+              </Link>
             </div>
           );
         })()}

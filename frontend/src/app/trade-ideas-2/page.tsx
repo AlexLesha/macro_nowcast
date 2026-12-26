@@ -342,6 +342,45 @@ function TradeIdeas2Content() {
                   {idea.outlier_score} &bull; {idea.conviction_tier || (isTier1 ? "T1" : "T2")}
                 </span>
                 {renderAlarmBadge(idea.flashing_alarm)}
+                {idea.lppl_climax_warning && (
+                  <span
+                    title={`LPPL ${idea.lppl_climax_warning.climax_type} (${idea.lppl_climax_warning.confidence_score}% conf${idea.lppl_climax_warning.days_to_tc != null ? `, tc ~${idea.lppl_climax_warning.days_to_tc}d` : ""})`}
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border ${
+                      idea.lppl_climax_warning.climax_type === "BUBBLE_CLIMAX"
+                        ? "bg-rose-950/70 border-rose-500/60 text-rose-300"
+                        : "bg-amber-950/70 border-amber-500/60 text-amber-300"
+                    }`}
+                  >
+                    LPPL CLIMAX
+                  </span>
+                )}
+                {idea.dilution_warning ? (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border bg-rose-950/70 border-rose-500/60 text-rose-300">
+                    NET DILUTER
+                  </span>
+                ) : idea.shareholder_yield_pct != null ? (
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border ${
+                      Number(idea.shareholder_yield_pct) >= 0
+                        ? "bg-emerald-950/60 border-emerald-500/50 text-emerald-300"
+                        : "bg-amber-950/60 border-amber-500/50 text-amber-300"
+                    }`}
+                  >
+                    SH YIELD {Number(idea.shareholder_yield_pct) >= 0 ? "+" : ""}{Number(idea.shareholder_yield_pct).toFixed(1)}%
+                  </span>
+                ) : null}
+                {(idea.curve_state === "BACKWARDATION" || idea.curve_state === "CONTANGO") && (
+                  <span
+                    title={idea.carry_source ? `Source: ${idea.carry_source}` : undefined}
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border ${
+                      idea.curve_state === "BACKWARDATION"
+                        ? "bg-emerald-950/60 border-emerald-500/50 text-emerald-300"
+                        : "bg-rose-950/60 border-rose-500/50 text-rose-300"
+                    }`}
+                  >
+                    {idea.curve_state}
+                  </span>
+                )}
               </div>
             </div>
             <div className="text-right shrink-0 space-y-1">
@@ -1254,8 +1293,22 @@ function TradeIdeas2Content() {
                                 UNAVAILABLE
                               </span>
                             ) : (
-                              <span className={Number(m.carry_ann_pct) >= 0 ? "text-emerald-300" : "text-rose-300"}>
-                                {Number(m.carry_ann_pct) >= 0 ? "+" : ""}{m.carry_ann_pct}%
+                              <span className="inline-flex items-center gap-1">
+                                <span className={Number(m.carry_ann_pct) >= 0 ? "text-emerald-300" : "text-rose-300"}>
+                                  {Number(m.carry_ann_pct) >= 0 ? "+" : ""}{m.carry_ann_pct}%
+                                </span>
+                                {(m.curve_state === "BACKWARDATION" || m.curve_state === "CONTANGO") && (
+                                  <span
+                                    title={m.carry_source || "Physical Structure #1"}
+                                    className={`px-1 py-0.5 rounded text-[9px] font-bold border ${
+                                      m.curve_state === "BACKWARDATION"
+                                        ? "bg-emerald-950/60 border-emerald-500/50 text-emerald-300"
+                                        : "bg-rose-950/60 border-rose-500/50 text-rose-300"
+                                    }`}
+                                  >
+                                    {m.curve_state === "BACKWARDATION" ? "BACK" : "CONT"}
+                                  </span>
+                                )}
                               </span>
                             )}
                           </td>

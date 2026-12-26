@@ -390,6 +390,12 @@ class RefreshPipelineOrchestrator:
                     CTATrendCarryEngine.build_dashboard(force_refresh=True)
                 except Exception as e:
                     logger.warning(f"CTATrendCarryEngine refresh notice: {e}")
+                try:
+                    from app.quant_engine.archive_signal_harvester import persist_commodities_harvest_feed
+                    with SessionLocal() as _hdb:
+                        persist_commodities_harvest_feed(_hdb)
+                except Exception as ch_err:
+                    logger.debug(f"Commodities harvest feed refresh notice: {ch_err}")
 
             def _run_revisions_and_outcomes():
                 try:

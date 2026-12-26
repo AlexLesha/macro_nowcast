@@ -2126,6 +2126,18 @@ class SingleStockXRayEngine:
         return cls.fetch_yfinance_12q_financials(clean_t)
 
     @classmethod
+    def _get_shareholder_yield_safe(cls, db: Session, ticker: str) -> Dict[str, Any]:
+        """Read-only DB lookup for TTM Buybacks, Shareholder Yield & Dilution Warning (<10ms)."""
+        try:
+            try:
+                from app.quant_engine.archive_signal_harvester import extract_shareholder_yield_feed
+            except ImportError:
+                from backend.app.quant_engine.archive_signal_harvester import extract_shareholder_yield_feed
+            return extract_shareholder_yield_feed(db, ticker)
+        except Exception:
+            return {"status": "DATA_UNAVAILABLE", "ticker": ticker, "dilution_warning": False}
+
+    @classmethod
     def _fetch_yfinance_options_chain_snapshot(
         cls,
         ticker: str,
@@ -3133,6 +3145,7 @@ class SingleStockXRayEngine:
             "forensic_dossier": forensic_dossier,
             "peer_benchmarks": peer_benchmarks_data,
             "solvency_matrix": solvency_matrix,
+            "shareholder_yield": cls._get_shareholder_yield_safe(db, clean_ticker),
             "sector": sector,
             "industry": industry,
             "gics_sector": sector,

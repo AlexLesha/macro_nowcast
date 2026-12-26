@@ -1459,6 +1459,22 @@ export const METRIC_GLOSSARY: Record<string, { formula?: string; explanation: st
     formula: "Hard Risk Gate: DANGEROUS_DIVERGENCE | CASSI ≥ 70 | (DCFI ≥ 75 & Credit-Vol Z ≥ +1.25σ)",
     explanation: "Automatically steps a GREEN barbell down to AMBER (35% KISS-Lite / 65% T-Bill collateral, short-vol halted) and caps macro throttle at ≤50% before lagging funding alarms fire.",
   },
+  "LPPL CLIMAX": {
+    formula: "Filimonov-Sornette Log-Periodic Power Law Bubble / Crash Climax Fit (R² & Critical Time tc)",
+    explanation: "Detects super-exponential price acceleration prone to sharp reversal within days to weeks (BUBBLE_CLIMAX warns against chasing longs; CRASH_CLIMAX flags capitulation risk/rebound windows).",
+  },
+  "BREADTH THRUST": {
+    formula: "VP Thrust Z ≥ +2.0 (Surge in advancing constituents) vs. Narrow Breadth Divergence Z ≤ −1.5",
+    explanation: "Rare surge in advancing stocks across the market historically marking durable multi-month trend starts; conversely, narrow breadth warns mega-caps are masking weak participation.",
+  },
+  "SHAREHOLDER YIELD": {
+    formula: "Net Buyback Yield [(Repurchases − Share Issuance) ÷ Market Cap] + Dividend Yield",
+    explanation: "Measures true net cash returned per dollar of market cap after accounting for stock-based compensation dilution. Positive = net share cannibal; issuance > buybacks triggers NET DILUTER.",
+  },
+  "PHYSICAL CARRY": {
+    formula: "Annualized Futures Roll Yield (Backwardation + vs. Contango −) + Cash T-Bill Rate (SOFR)",
+    explanation: "Structure #1 physical commodity carry comparing spot-to-forward curve shape adjusted for cash interest. Backwardation pays positive roll yield; deep contango bleeds ETF returns (favor producers instead).",
+  },
   "R-SQUARED": {
     formula: "Coefficient of Determination R² ∈ [0, 1] from Cross-Asset Regression",
     explanation: "Fraction of an asset's trailing return variance explained by the macro factor model; >=0.50 confirms high structural fair-value explanatory power.",

@@ -566,6 +566,16 @@ class CommandSummaryEngine:
                 "proactive_stress_reasons": synthetic_leading_radar["proactive_stress_reasons"],
             },
             "synthetic_leading_radar": synthetic_leading_radar,
+            "vp_climax_breadth": (
+                gms.get("vp_climax_breadth")
+                if isinstance(gms.get("vp_climax_breadth"), dict)
+                else _safe_harvest_vp_climax()
+            ),
+            "buyback_shareholder_yield_macro": (
+                gms.get("buyback_shareholder_yield_macro")
+                if isinstance(gms.get("buyback_shareholder_yield_macro"), dict)
+                else {"status": "DATA_UNAVAILABLE"}
+            ),
             "ibkr_barbell": {
                 "status": "ok",
                 "circuit_breaker_status": cb_status,
@@ -1070,6 +1080,16 @@ class CommandSummaryEngine:
 
         lying_lbl = pca_block.get("lying_asset_class") or "None"
         gap_cnt = len(actionable_gaps)
+        cc_feed = _safe_harvest_commodity_carry()
+        commodity_carry_highlight = {
+            "status": cc_feed.get("status", "DATA_UNAVAILABLE"),
+            "as_of_utc": cc_feed.get("as_of_utc"),
+            "top_backwardation": (cc_feed.get("top_backwardation") or [])[:2],
+            "top_contango": (cc_feed.get("top_contango") or [])[:2],
+            "copper_gold_barometer": cc_feed.get("copper_gold_barometer") or {},
+            "gold_oil_ratio": cc_feed.get("gold_oil_ratio"),
+            "howell_shadow_liquidity": cc_feed.get("howell_shadow_liquidity") or {"status": "DATA_UNAVAILABLE"},
+        }
         return {
             "status": "ok" if (waterfall.get("status") == "ok" or caa_status == "ok" or cta_status == "ok" or inst_rotation.get("status") == "ok") else "CACHE_EMPTY",
             "macro_waterfall": waterfall,
@@ -1079,6 +1099,7 @@ class CommandSummaryEngine:
             "cta_status": cta_status,
             "institutional_rotation": inst_rotation,
             "synthetic_leading_radar": band1.get("synthetic_leading_radar") or {},
+            "commodity_carry_highlight": commodity_carry_highlight,
             "convergence_status": (band1.get("clock_b_regime_trajectory") or {}).get("convergence_status", "DATA_UNAVAILABLE"),
             "plain_english_summary": (
                 f"Cross-asset PCA flags `{lying_lbl}` as the top macro outlier while {gap_cnt} liquid assets trade >=1.5s from cross-asset fair value; "
@@ -1774,3 +1795,29 @@ class CommandSummaryEngine:
                 _MEM_CACHE["ts"] = time.time()
 
         return payload
+
+
+def _safe_harvest_vp_climax() -> Dict[str, Any]:
+    """Read-only DB lookup for VP LPPL Climax & Breadth Thrust (<15ms)."""
+    try:
+        try:
+            from app.quant_engine.archive_signal_harvester import extract_vp_climax_and_breadth_feed
+        except ImportError:
+            from backend.app.quant_engine.archive_signal_harvester import extract_vp_climax_and_breadth_feed
+        with SessionLocal() as db:
+            return extract_vp_climax_and_breadth_feed(db)
+    except Exception:
+        return {"status": "DATA_UNAVAILABLE", "lppl_climax_alerts": []}
+
+
+def _safe_harvest_commodity_carry() -> Dict[str, Any]:
+    """Read-only DB lookup for Physical Commodity Term-Structure Carry (<15ms)."""
+    try:
+        try:
+            from app.quant_engine.archive_signal_harvester import extract_physical_commodity_carry_feed
+        except ImportError:
+            from backend.app.quant_engine.archive_signal_harvester import extract_physical_commodity_carry_feed
+        with SessionLocal() as db:
+            return extract_physical_commodity_carry_feed(db)
+    except Exception:
+        return {"status": "DATA_UNAVAILABLE", "top_backwardation": [], "top_contango": []}

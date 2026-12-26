@@ -112,6 +112,13 @@ class GlobalMacroStateManager:
                     and "capital_flows_state" in db_payload
                     and "leading_indicators" in db_payload
                 ):
+                    if (
+                        "vp_climax_breadth" not in db_payload
+                        or "buyback_shareholder_yield_macro" not in db_payload
+                        or "commodity_carry_feed" not in db_payload
+                    ):
+                        db_payload = dict(db_payload)
+                        db_payload.update(_harvest_archive_feeds_safe())
                     _IN_MEMORY_STATE_CACHE["payload"] = db_payload
                     _IN_MEMORY_STATE_CACHE["timestamp"] = now
                     res = dict(db_payload)
@@ -427,6 +434,7 @@ class GlobalMacroStateManager:
                 "prometheus_signals": _prometheus_signals_summary_safe(),
                 "leading_indicators": leading_summary,
                 "capital_flows_state": cf_state,
+                **_harvest_archive_feeds_safe(),
                 "kiss_lite_summary": kiss_lite_summary,
                 "funding_plumbing": funding_plumbing,
                 "early_risk_off_circuit_breaker": circuit_breaker,
@@ -577,3 +585,33 @@ def _capital_flows_state_safe() -> Dict[str, Any]:
             }
     except Exception:
         return {"status": "DATA_UNAVAILABLE"}
+
+
+def _harvest_archive_feeds_safe() -> Dict[str, Any]:
+    """Reads all 3 harvested Archive signals in a single fast DB session (<30ms, zero scrapes)."""
+    try:
+        try:
+            from app.quant_engine.archive_signal_harvester import (
+                extract_physical_commodity_carry_feed,
+                extract_shareholder_yield_feed,
+                extract_vp_climax_and_breadth_feed,
+            )
+        except ImportError:
+            from backend.app.quant_engine.archive_signal_harvester import (
+                extract_physical_commodity_carry_feed,
+                extract_shareholder_yield_feed,
+                extract_vp_climax_and_breadth_feed,
+            )
+        with SessionLocal() as db:
+            return {
+                "vp_climax_breadth": extract_vp_climax_and_breadth_feed(db),
+                "buyback_shareholder_yield_macro": extract_shareholder_yield_feed(db, ticker=None),
+                "commodity_carry_feed": extract_physical_commodity_carry_feed(db),
+            }
+    except Exception as exc:
+        logger.debug(f"[GlobalMacroStateManager] Archive harvest notice: {exc}")
+        return {
+            "vp_climax_breadth": {"status": "DATA_UNAVAILABLE", "lppl_climax_alerts": []},
+            "buyback_shareholder_yield_macro": {"status": "DATA_UNAVAILABLE"},
+            "commodity_carry_feed": {"status": "DATA_UNAVAILABLE", "ranked_carry": []},
+        }

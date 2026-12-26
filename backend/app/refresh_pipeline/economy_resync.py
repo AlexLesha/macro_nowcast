@@ -392,9 +392,20 @@ class EconomyHistoricalResyncOrchestrator:
         except ImportError:
             from backend.app.quant_engine.commodities_engine import CommoditiesAndAlternativesEngine
         res = await CommoditiesAndAlternativesEngine.refresh_slow_eia_cftc_cache()
+        harvest_info: Dict[str, Any] = {}
+        try:
+            try:
+                from app.quant_engine.archive_signal_harvester import persist_commodities_harvest_feed_async
+            except ImportError:
+                from backend.app.quant_engine.archive_signal_harvester import persist_commodities_harvest_feed_async
+            with SessionLocal() as db:
+                harvest_info = await persist_commodities_harvest_feed_async(db)
+        except Exception as ch_err:
+            logger.debug(f"[EconomyResync] Commodities harvest persist notice: {ch_err}")
         return {
             "eia_keys": len((res or {}).get("eia_live", {})),
             "cftc_keys": len((res or {}).get("cftc_map", {})),
+            "harvest_feed": harvest_info,
         }
 
     def _step_capital_flows_sync(self) -> Dict[str, Any]:

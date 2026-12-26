@@ -1035,6 +1035,37 @@ class CapitalFlowsWorkstationEngine:
             for lr in ledger_rows
         ]
 
+        # Cross-check thematic ETFs against active VP LPPL climax alerts
+        thematic_tks = ("SMH", "BAI", "PAVE", "GRID", "URA", "CIBR")
+        lppl_active_set: set = set()
+        try:
+            try:
+                from app.quant_engine.archive_signal_harvester import extract_vp_climax_and_breadth_feed
+            except ImportError:
+                from backend.app.quant_engine.archive_signal_harvester import extract_vp_climax_and_breadth_feed
+            vp_feed = extract_vp_climax_and_breadth_feed(db)
+            for a in (vp_feed.get("lppl_climax_alerts") or []):
+                if a.get("ticker"):
+                    lppl_active_set.add(str(a["ticker"]).upper())
+            for tk_a in (vp_feed.get("all_active_climax_tickers") or []):
+                lppl_active_set.add(str(tk_a).upper())
+        except Exception:
+            pass
+
+        thematic_lppl_warnings = [tk for tk in thematic_tks if tk in lppl_active_set]
+        for row in pairings:
+            if isinstance(row, dict):
+                tk_p = str(row.get("etf_ticker") or "").upper()
+                if tk_p in thematic_tks or tk_p in lppl_active_set:
+                    row["lppl_bubble_flag"] = tk_p in lppl_active_set
+        for row in (vel_trails.get("etf_flow_tape") or []):
+            if isinstance(row, dict):
+                tk_f = str(row.get("etf_ticker") or "").upper()
+                if tk_f in thematic_tks or tk_f in lppl_active_set:
+                    row["lppl_bubble_flag"] = tk_f in lppl_active_set
+        if isinstance((convergence.get("pillars") or {}).get("vp_radar"), dict):
+            convergence["pillars"]["vp_radar"]["thematic_lppl_warnings"] = thematic_lppl_warnings
+
         return {
             "status": "ok" if (snap_row is not None or reg_cache) else "DATA_UNAVAILABLE",
             "as_of_date": snap_payload.get("as_of_date") or reg_cache.get("as_of_date"),
@@ -1047,6 +1078,7 @@ class CapitalFlowsWorkstationEngine:
             "forward_rotation_playbook": playbook,
             "sleeves": snap_payload.get("sleeves") or reg_cache.get("sleeves") or {},
             "etf_options_pairings": pairings,
+            "thematic_lppl_warnings": thematic_lppl_warnings,
             "pfe_leaders": stock_groups["pfe_leaders"],
             "crowded_exits": stock_groups["crowded_exits"],
             "super_nodes": stock_groups["super_nodes"],
