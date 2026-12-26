@@ -155,22 +155,28 @@ export const HelpGuideLayout: React.FC<{ guide: HelpGuide }> = ({ guide }) => {
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                        <div className="rounded-lg border border-sky-500/25 bg-sky-950/15 p-3 space-y-1">
-                          <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-sky-300 uppercase">
-                            <TrendingUp className="h-3.5 w-3.5 text-sky-400" />
-                            <span>When It Rises (↑)</span>
-                          </div>
-                          <p className="text-xs text-slate-200 leading-relaxed">{it.whenRising}</p>
+                      {(it.whenRising || it.whenFalling) && (
+                        <div className={`grid grid-cols-1 ${it.whenRising && it.whenFalling ? "md:grid-cols-2" : ""} gap-2.5`}>
+                          {it.whenRising && (
+                            <div className="rounded-lg border border-sky-500/25 bg-sky-950/15 p-3 space-y-1">
+                              <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-sky-300 uppercase">
+                                <TrendingUp className="h-3.5 w-3.5 text-sky-400" />
+                                <span>When It Rises (↑)</span>
+                              </div>
+                              <p className="text-xs text-slate-200 leading-relaxed">{it.whenRising}</p>
+                            </div>
+                          )}
+                          {it.whenFalling && (
+                            <div className="rounded-lg border border-violet-500/25 bg-violet-950/15 p-3 space-y-1">
+                              <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-violet-300 uppercase">
+                                <TrendingDown className="h-3.5 w-3.5 text-violet-400" />
+                                <span>When It Falls (↓)</span>
+                              </div>
+                              <p className="text-xs text-slate-200 leading-relaxed">{it.whenFalling}</p>
+                            </div>
+                          )}
                         </div>
-                        <div className="rounded-lg border border-violet-500/25 bg-violet-950/15 p-3 space-y-1">
-                          <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-violet-300 uppercase">
-                            <TrendingDown className="h-3.5 w-3.5 text-violet-400" />
-                            <span>When It Falls (↓)</span>
-                          </div>
-                          <p className="text-xs text-slate-200 leading-relaxed">{it.whenFalling}</p>
-                        </div>
-                      </div>
+                      )}
 
                       <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-3 py-2 text-xs text-emerald-100 leading-relaxed">
                         <strong className="text-emerald-300">How to Act:</strong> {it.action}

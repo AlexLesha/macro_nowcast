@@ -5,8 +5,8 @@ export interface GuideItem {
   formula: string;
   meaning: string;
   thresholds: string;
-  whenRising: string;
-  whenFalling: string;
+  whenRising?: string;
+  whenFalling?: string;
   action: string;
 }
 
@@ -269,149 +269,214 @@ export const HELP_GUIDES: Record<HelpSlug, HelpGuide> = {
           "Outputs your 6–12M Strategic Regime (EXPANSION vs. NEUTRAL vs. CONTRACTION + active Quad 1–4) and Global Cycle Bias. This directly sets the tilt of your Band 3 3M–12M Swing bucket, Band 4 Macro Waterfall, and Band 5 Country rankings — unless Clock A flashes RED, which temporarily pauses risk-on tilts until plumbing heals.",
       },
       {
-        title: "Band 2 & Band 3 · Options Vol Gate, Binary Catalysts & 3-Horizon IBKR Matrix",
+        title: "Band 2 · Options & Vol Gate, Permitted Posture & Next 10-Day Catalysts",
         plainEnglish:
-          "Turns your macro posture into an options traffic light (sell vs. buy vs. cash) and splits every trade idea across three clear timeframes so a one-week headline never sabotages a five-year compounding plan.",
+          "Checks whether index and bond volatility are cheap, fair, or in acute backwardation — then turns those checks plus the early-warning Tail Lead into today's exact options execution permission and a 10-day event-risk calendar.",
         items: [
           {
-            name: "30D VRP Z-Score (Vol Gate)",
-            formula: "VRP Z = [(VIX − 21-Day Realized Volatility) − 252D Mean VRP] ÷ 252D StdDev of VRP",
+            name: "VRP Z (252D) & 30D VRP Spread",
+            formula: "VRP = VIX − 21-Day Realized Volatility  |  VRP Z = (VRP − 252D Mean VRP) ÷ 252D StdDev of VRP",
             meaning:
-              "Variance Risk Premium (VRP) is the gap between 'expected fear' priced into options (VIX) and 'actual recent movement' of the S&P 500 (21D Realized Vol). The Z-Score tells you if that insurance markup is unusually fat or unusually skinny compared to the past year.",
+              "Variance Risk Premium (VRP) is the gap between 'expected fear' priced into options (VIX) and 'actual recent movement' of the S&P 500 (21D Realized Vol). The Z-Score tells you whether that insurance markup is unusually fat or unusually thin compared to the past year.",
             thresholds:
-              "≥ +1.5σ (with CB GREEN) = Rich / harvestable edge (defined-risk credit spreads favored) | +0.5 to +1.5σ = Healthy normal premium | ≤ −1.5σ = Underpriced volatility (options are cheap — buy debit spreads or hedges instead of selling).",
+              "≥ +1.5σ (with CB GREEN & contango) = Rich / harvestable edge (defined-risk credit spreads favored) | +0.5σ to +1.5σ = Normal premium | ≤ −1.0σ to −1.5σ = Cheap options (buy convexity / debit spreads instead of selling).",
             whenRising:
-              "Option sellers are getting paid more extra cushion above actual market moves. Provided Clock A is GREEN, selling defined-risk spreads has a strong statistical tailwind.",
+              "Option sellers are getting paid more cushion above actual market moves. Provided Clock A is GREEN and VIX9D/VIX ≤ 1.0, defined-risk credit spreads carry a statistical tailwind.",
             whenFalling:
               "Option premiums are shrinking relative to actual market swings — selling options pays poorly for the risk taken, and buying protective or directional debit spreads becomes more attractive.",
             action:
-              "Only harvest short-vol credit spreads when VRP Z is positive (ideally ≥ +1.0 to +1.5σ) AND Clock A Circuit Breaker is GREEN. If VRP Z ≤ −1.5σ or CB is RED, switch strictly to debit structures or cash.",
+              "Only harvest short-vol credit spreads when VRP Z is rich (≥ +1.5σ), VIX9D/VIX ≤ 1.0, and Clock A Circuit Breaker is GREEN. Below −1.0σ, favor debit structures or hedges.",
           },
           {
-            name: "10-Day Binary Catalysts & 3-Horizon IBKR Matrix",
-            formula: "Event Distance = Calendar days until next FOMC, CPI, NFP Payrolls, or major Treasury Auction. Horizon buckets: 1W–3M Tactical | 3M–12M Swing | 1Y–5Y Compounding.",
+            name: "VIX9D / VIX Ratio & Term Structure State",
+            formula: "CBOE 9-Day Implied Volatility (VIX9D) ÷ CBOE 30-Day Implied Volatility (VIX)",
             meaning:
-              "Keeps you aware of scheduled macro 'coin flips' that can gap prices overnight, and assigns the right IBKR instrument to each timeframe (SPX/XSP options for tactical, Micro futures MES/MGC/MCL/ZN or ETFs for swing, VT/GLDM/SGOV for compounding).",
+              "Compares immediate 9-day options fear against standard 30-day fear. In healthy markets, the next 30 days carry slightly more uncertainty than the next 9 days (ratio ≤ 1.00x, CONTANGO). When right-now panic surges above next month (> 1.00x, BACKWARDATION), desks are urgently buying crash insurance today.",
             thresholds:
-              "T−2 to T−0 days before CPI/FOMC/NFP = Elevated gap risk (reduce short-dated gamma exposure). Tactical sizing cap = max 1.0% NAV risk per trade.",
+              "≤ 1.00x = CONTANGO (calm / sellable premium) | < 0.94x after a VIX ≥ 24 spike = post-flush cooling | > 1.00x = BACKWARDATION (acute short-term panic) | > 1.05x = Clock A Circuit Breaker stress trigger.",
             whenRising:
-              "As catalyst density rises (e.g., CPI + FOMC in the same week), implied volatility climbs and overnight gap risk spikes — even calm charts can jump 1–2% in seconds.",
+              "Near-term event or crash demand is accelerating faster than 30-day fear. Correlations tighten toward 1 and short-dated option selling faces elevated gap risk.",
             whenFalling:
-              "Right after major events pass ('vol crush'), uncertainty drops fast, letting trends resume cleanly and giving Vanna flows room to support stocks.",
+              "Immediate panic is draining faster than 30-day volatility. Dropping back under 0.94x after a sharp VIX spike signals forced selling is exhausting and snapback odds are improving.",
             action:
-              "Trim or close short-dated naked/tight credit spreads 1–2 days before major Tier-1 releases. Keep tactical swings strictly separate from your 1Y–5Y KISS-Lite core.",
+              "Avoid short-vol selling in BACKWARDATION (> 1.00x). Use a drop back under 0.94x after a VIX ≥ 24 washout as a green light to stage rebound exposure.",
+          },
+          {
+            name: "^MOVE Bond Vol & 1Y Percentile",
+            formula: "ICE BofA 1-Month US Treasury Implied Volatility (^MOVE) + 252-Trading-Day Percentile Rank",
+            meaning:
+              "The bond market's 'VIX.' Because US Treasuries sit underneath global collateral and discount rates, sharp jumps in Treasury volatility typically lead equity volatility and compress stock multiples before equity traders react.",
+            thresholds:
+              "< 90 = Calm Treasury tape | 90 – 105 = Normal watch zone | > 105 (or > 75th–80th 1Y percentile) = Elevated rate-stress warning (tighten equity risk & avoid aggressive short vol).",
+            whenRising:
+              "Rates uncertainty is climbing — Treasury dealers widen spreads, repo collateral haircuts can tighten, and long-duration stocks/bonds face sudden valuation repricing.",
+            whenFalling:
+              "Rate volatility is calming down, easing pressure on bond collateral and giving equity multiples and carry strategies room to stabilize.",
+            action:
+              "When ^MOVE pushes above 105 (or top quartile 1Y percentile), cut equity beta and keep options defined-risk even if equity VIX still looks sleepy.",
+          },
+          {
+            name: "20D Spot-Vol Correlation & 25Δ Put/Call Skew",
+            formula: "20D Rolling Corr(ΔSPY, ΔVIX)  |  25Δ Skew = 30D 25-Delta Put IV − 30D 25-Delta Call IV",
+            meaning:
+              "Spot-Vol Correlation measures whether volatility rises normally when stocks fall (negative correlation) or rises INTO rallies (positive correlation — fragile melt-up / call-squeeze behavior). 25Δ Skew measures how expensive downside put protection is versus upside calls.",
+            thresholds:
+              "Corr −0.50 to −0.85 = Normal crash-put regime | Corr > 0 = UPSIDE_CALL_SQUEEZE (triggers BUY_CHEAP_CONVEXITY) | Steep 25Δ skew = puts rich (put credit spreads / collars pay more) | Flat skew = hedges cheap (debit put spreads favored).",
+            whenRising:
+              "Correlation moving toward or above 0 warns rallies are becoming chase-driven and fragile (vol climbing alongside price). Rising 25Δ skew means institutions are paying up aggressively for downside crash protection.",
+            whenFalling:
+              "Correlation returning into −0.50 to −0.85 restores normal hedging mechanics. Falling/flat 25Δ skew makes outright downside put spreads cheaper to own.",
+            action:
+              "When Corr > 0 (UPSIDE_CALL_SQUEEZE), stop chasing with short vol and favor defined-risk convexity/collars. Match skew: sell rich put skew inside spreads only when CB is GREEN; buy cheap put spreads when skew is flat.",
+          },
+          {
+            name: "Permitted IBKR Options Posture & Tail Lead (VOL_TAIL_LEAD)",
+            formula: "Posture Gate = Decision Tree(CB Status, VRP Z, VIX9D/VIX, RV 20D Pctile, Spot-Vol Regime)  |  Tail Lead (VOL_TAIL_LEAD) = 0–100 score of [VIX9D/VIX + VIX/VIX3M + 10D COR1M Δ + 20D ^MOVE Δ + 25Δ Skew] × 1.25x Fragility Multiplier (when VX COT ≤ 20th pctl & SPY near/below Gamma Flip)",
+            meaning:
+              "Posture is TODAY's execution permission; Tail Lead is the 5–20 trading-day early warning of a volatility regime shift. Together they stop you from collecting pennies in front of a steamroller.",
+            thresholds:
+              "5 Permitted Posture States: HALT_ALL_SHORT_VOL (CB RED — cash / long convexity only) | DEFENSIVE_DEFINED_RISK_ONLY (CB AMBER — tight defined-risk hedges/spreads only) | HARVEST_DEFINED_RISK_VRP (CB GREEN + VRP Z ≥ +1.5σ + VIX9D/VIX ≤ 1.0 — sell defined-risk credit spreads) | BUY_CHEAP_CONVEXITY (RV 20D pctile < 30%, UPSIDE_CALL_SQUEEZE, or VRP Z ≤ −1.0σ — buy debit spreads / hedges) | SELECTIVE_DIRECTIONAL_SPREADS (neutral tape — selective defined-risk verticals).  Tail Lead Zones: ≤ 35 CALM | 36–57 NEUTRAL | 58–69 WARNING | ≥ 70 STRESS.",
+            action:
+              "Always pair both signals: if Posture says HARVEST_DEFINED_RISK_VRP today but Tail Lead climbs into WARNING (58–69) or STRESS (≥ 70), reduce credit-spread sizing, widen protective wings, shorten exposure duration, or pre-stage hedges before VIX9D/VIX flips into backwardation.",
+          },
+          {
+            name: "Next 10-Day Binary Catalysts",
+            formula: "Trading-Day Countdown (T−N) to scheduled Tier-1 events: FOMC, CPI, NFP Payrolls, Treasury QRA, and monthly OPEX.",
+            meaning:
+              "Flags scheduled macro 'coin flips' that can gap prices overnight past normal technical stops or option strike buffers.",
+            thresholds:
+              "T−3 to T−0 trading days fires the amber EVENT VOL ≤ 3D warning badge; T−4 to T−10 gives advance planning time.",
+            action:
+              "Avoid opening fresh short-dated short-gamma or tight credit spreads inside the T−3 to T−0 window. Wait for post-release volatility normalization or trade strictly defined-risk structures sized inside your 1.0% NAV cap.",
           },
         ],
         howGroupWorksTogether:
-          "Clock A approves or vetoes short-vol risk, VRP Z-Score prices whether options are rich or cheap, and the 10-Day Catalyst calendar warns you when binary gap risk could blow past normal statistical moves. The 3-Horizon Matrix then translates all three checks into concrete IBKR instruments for your timeframe.",
+          "Clock A approves or vetoes short-vol risk, VRP Z and VIX9D/VIX price today's insurance edge, ^MOVE and Spot-Vol/25Δ Skew catch cross-asset and squeeze fragility, Tail Lead warns 5–20 sessions ahead of regime breaks, and the 10-Day Catalyst calendar prevents stepping into binary overnight gaps.",
         wholeCardOutcome:
-          "Produces your live Options Execution Gate (e.g., Harvest Credit Spreads vs. Buy Debit Spreads vs. Stand Aside in Cash) alongside exact IBKR vehicle recommendations across 1W–3M Tactical, 3M–12M Swing, and 1Y–5Y Compounding horizons.",
+          "Outputs your exact Permitted IBKR Options Posture (one of 5 clear execution modes) plus an event-gap warning so you know immediately whether to harvest credit spreads, buy cheap convexity, trade selective directional verticals, or stand aside in T-Bills.",
       },
       {
-        title: "Band 4 · Cross-Asset Waterfall, 'Who Is Lying?' PCA & 4-State Rotation Strip",
+        title: "Band 3 · 3-Horizon Unconstrained IBKR Allocation Matrix",
         plainEnglish:
-          "Shows two big forces driving actual prices every day: (1) whether real inflation-adjusted bond yields are pushing asset prices up or down, and (2) where huge institutional ETF money is actually rotating right now.",
+          "Separates every trade into three distinct timeframes — tactical, cycle swing, and multi-year compounding — so a short-term headline or options expiration never sabotages long-term capital allocation.",
         items: [
           {
-            name: "DFII10 60D Δ (10-Year Real TIPS Yield Change)",
-            formula: "DFII10 60D Δ = (Today's 10Y Real TIPS Yield − 10Y Real TIPS Yield 60 trading days ago) × 100  [bps]",
+            name: "Short-Term Tactical Structure (1W – 3M)",
+            formula: "Inputs: Clock A CB Status + Band 2 Permitted Posture + EVENT VOL ≤ 3D  |  Sizing Cap: max 1.0% NAV loss per trade",
             meaning:
-              "This is the 'gravity' of global investing — the yield US government bonds pay ABOVE inflation. Because every stock, ounce of gold, and piece of real estate competes against a risk-free real yield, big 3-month swings in DFII10 re-price everything.",
+              "Defines how to express near-term views without taking open-ended tail risk, keeping margin collateral parked in short-term T-Bills.",
             thresholds:
-              "≥ +15 bps = Rising Real Yields (tightens multiples, strengthens USD, hurts gold & long bonds) | −15 to +15 bps = Neutral | ≤ −15 bps = Falling Real Yields (tailwind for duration, gold, and growth stocks).",
-            whenRising:
-              "The risk-free hurdle rate climbs. P/E multiples compress (especially long-duration tech/growth), gold loses some shine, Treasury bond prices fall, and the US Dollar usually rallies.",
-            whenFalling:
-              "Real bond yields drop, lowering the hurdle rate for risk assets. Long-duration Treasuries (IEF/TLT), Gold (GLDM), and growth equities typically get a powerful valuation tailwind.",
+              "CB GREEN: defined-risk vertical/calendar spreads matching Band 2 Posture | CB AMBER or Event Vol ≤ 3D: reduce sizing, strictly defined-risk spreads only | CB RED: hard-halt ALL short-vol; long convexity debit put spreads or cash collateral only.",
             action:
-              "When DFII10 60D Δ ≥ +15 bps, shorten duration, favor USD/T-Bills/value cash generators, and avoid oversized bets on unprofitable growth. When ≤ −15 bps, lean into Gold, duration, and quality equities.",
+              "Use liquid index/futures option wrappers (e.g., SPX/XSP or CME options) backed by T-Bill collateral. Enforce the 1.0% NAV risk cap and obey the CB RED short-vol kill-switch automatically.",
           },
           {
-            name: "PCA Macro Fair-Value Gap ('Who Is Lying?') & CTA Trend×Carry",
-            formula: "Residual Z = (Actual 60D Return − PCA Macro Predicted Return) ÷ Residual StdDev  |  CTA Score = 0.6 × Multi-Horizon Trend + 0.4 × Annualized Roll/Carry",
+            name: "Mid-Term Cycle Structure (3M – 12M)",
+            formula: "Inputs: CTA Trend×Carry (active when |trend_score| ≥ 0.35) + Clock B Global Credit Impulse + Top Band 5 Country ETFs  |  Stop: 3× ATR_20 Chandelier Trailing Stop",
             meaning:
-              "Principal Component Analysis (PCA) checks how equities, bonds, dollar, and commodities normally move together. When one asset drifts way off its predicted spot, one market is 'lying' (mispriced). CTA Trend×Carry adds systematic futures momentum and roll yield.",
+              "Captures multi-month macro trends using volatility-normalized position sizing so calmer markets carry larger notional and choppy markets automatically shrink.",
             thresholds:
-              "|Residual Z| ≥ 1.5σ (with high R² macro fit) = Statistically stretched mispricing candidate (negative Z = lagging/cheap; positive Z = stretched/expensive).",
-            whenRising:
-              "A rising positive Z means an asset is racing ahead of macro peers (growing pullback/mean-reversion risk). A rising CTA score signals sustained institutional futures trend-following buying.",
-            whenFalling:
-              "A falling negative Z means an asset is lagging behind macro fundamentals (potential catch-up long if fundamentals agree). A falling CTA score warns trend funds are flipping net short.",
+              "Active CTA filter: |trend_score| ≥ 0.35 | Per-trade stop budget: 1.0% NAV to the 3× ATR_20 Chandelier trailing stop | Correlated cluster ceiling: ≤ 25% of portfolio risk budget per asset cluster.",
             action:
-              "Do not blindly fade a strong CTA trend — look for 'Who Is Lying?' gaps where |Z| ≥ 1.5σ AND macro R² is high, then verify fundamentals before trading reversion or catch-up.",
+              "Express directional cycle themes via vol-targeted Micro futures or top-ranked Country/Sector ETFs. Exit systematically on a daily close beyond the 3× ATR Chandelier stop or if cluster exposure crosses 25%.",
           },
           {
-            name: "78-ETF Sleeve Flow Z-Scores & 4-State Institutional Rotation",
-            formula: "Sleeve Flow Z = (5D or 20D Dollar Flow into Sleeve − 60D Mean Flow) ÷ 60D StdDev  —  tracked across 78 institutional ETFs grouped into GROWTH, CYCLICAL, SAFETY, THEMATIC_ACTIVE, and CORE_INDEX.",
+            name: "Long-Term Compounding Structure (1Y – 5Y)",
+            formula: "Inputs: Capital Cycle 3.0 Scarce-Capex Sectors + KISS-Lite Core (global equities / gold, 0% crypto) + T-Bill Collateral Barbell",
             meaning:
-              "Watches where actual big-money dollars are flowing — not opinions on TV. Compares unusual inflows/outflows across Growth, Cyclical, and Safety ETFs and combines them with volatility signals to name the market's active rotation phase.",
+              "Protects the slow-compounding wealth engine from over-trading while dynamically adjusting core equity vs. T-Bill ballast as macro safety shifts.",
             thresholds:
-              "FORCED_SAFETY_STAMPEDE: CB RED OR HY OAS Δ ≥ +40 bps OR (VIX9D/VIX > 1.05 & Neg GEX) + Safety Z > Growth Z (or COR1M ≥ 38) | POST_FLUSH_SNAPBACK: 20D VIX max ≥ 24 & VIX9D/VIX < 0.94 & COR1M dropped ≥ 6 pts | CYCLICAL_BROADENING: CB ≠ RED & VIX < 20 & SPY/RSP < 50DMA & (Cyclical Z ≥ +0.8 or Expanding Credit) | PASSIVE_GROWTH_GRIND: CB GREEN & Net GEX > 0 & VIX < 16.5 & COR1M < 26 & Growth Z ≥ 0.",
-            whenRising:
-              "Rising Sleeve Z (> +0.8 to +2.0) shows sustained institutional accumulation pushing underlying top-held stocks higher day after day via passive creation flows.",
-            whenFalling:
-              "Falling Sleeve Z (< −0.8 to −2.0) warns ETFs are redeeming shares and mechanically selling every stock inside that basket regardless of individual earnings.",
+              "Barbell Split: GREEN = 55% Core / 45% T-Bills | AMBER (or Proactive Stress Override) = 35% Core / 65% T-Bills | RED = 10% Core / 90% T-Bills.",
             action:
-              "Align with the active state: Passive Growth Grind (QQQ/SMH/Growth), Cyclical Broadening (RSP/XLI/PAVE), Forced Safety Stampede (XLP/XLV/SGOV), or Post-Flush Snapback (high-PFE rebounders). Click any Top 3 Beneficiary to vet in Stock Desk.",
+              "Hold diversified core compounding exposure and scarce-capex supply-constrained sectors inside the Core sleeve, while keeping idle dry powder yielding in T-Bill collateral for future dislocations.",
+          },
+        ],
+        howGroupWorksTogether:
+          "Each row isolates its own inputs, preferred IBKR structure, sizing rule, and kill-switch: options gating rules Band 3's 1W–3M sleeve, systematic trend/credit/country ranks drive the 3M–12M sleeve, and Capital Cycle scarcity + the T-Bill Barbell anchor the 1Y–5Y sleeve.",
+        wholeCardOutcome:
+          "Gives you a clean, repeatable allocation template across all three horizons — separating risk budgets, instruments, and exit rules even as the specific tickers rotate week to week.",
+      },
+      {
+        title: "Band 4 · Cross-Asset Waterfall, 'Who Is Lying?' PCA & 4-State Institutional Rotation",
+        plainEnglish:
+          "Maps how macro real yields rank the 5 major asset classes, flags statistically stretched cross-asset deviations, and classifies where real institutional ETF dollars are rotating right now.",
+        items: [
+          {
+            name: "Macro Waterfall Allocation & DFII10 60D Δ Tilt",
+            formula: "5-Asset-Class Rank = Matrix(Clock B Global Credit Impulse Bias × DFII10 60D Δ [bps])  —  Slots: #1–#2 OVERWEIGHT | #3 NEUTRAL | #4–#5 UNDERWEIGHT",
+            meaning:
+              "Combines the credit cycle (EXPANSION / MIXED / CONTRACTION) with the 60-trading-day move in 10Y real TIPS yields (DFII10) — the risk-free hurdle rate that reprices equities, bonds, gold, commodities, and the US Dollar.",
+            thresholds:
+              "DFII10 60D Δ ≥ +15 bps = Rising Real Yields (favors USD & T-Bills; penalizes Duration & long-duration Equities) | −15 to +15 bps = Range-Bound | ≤ −15 bps = Falling Real Yields (tailwind for Duration, Gold & Growth). Expansion + non-rising real yields → Equities & Commodities #1–#2; Contraction + falling real yields → Duration & Gold #1–#2.",
+            action:
+              "Tilt multi-quarter portfolio weight toward the top two OVERWEIGHT asset classes and away from the bottom two UNDERWEIGHT slots rather than chasing headline narratives.",
+          },
+          {
+            name: "'Who Is Lying?' PCA Deviations & CTA Trend×Carry Weights",
+            formula: "PCA Residual Z = (Actual 60D Return − Macro Predicted Return) ÷ Residual StdDev  |  CTA Score = 0.60 × Multi-Horizon Trend + 0.40 × Annualized Roll/Carry",
+            meaning:
+              "PCA tests how liquid asset classes normally move together and spotlights any asset drifting abnormally far from its macro-implied fair value. CTA Trend×Carry quantifies systematic futures positioning momentum blended with carry yield.",
+            thresholds:
+              "Actionable PCA deviation: |Residual Z| ≥ 1.5σ (confirmed by strong regression fit R²): negative Z = lagging catch-up long candidate, positive Z = stretched mean-reversion candidate. Active CTA directional weight threshold: |trend_score| ≥ 0.35.",
+            action:
+              "Treat |Z| ≥ 1.5σ as a deviation watchlist, not an automatic fade — check R² fit and confirm whether CTA trend weight is aligned or actively pushing against reversion before structuring a trade.",
+          },
+          {
+            name: "4-State Institutional Rotation Modes (78-ETF Sleeve Flow Z-Scores)",
+            formula: "Sleeve Flow Z = (5D or 20D Dollar Flow − 60D Mean Flow) ÷ 60D StdDev  across 5 sleeves: GROWTH, CYCLICAL, SAFETY, THEMATIC_ACTIVE, CORE_INDEX",
+            meaning:
+              "Classifies real institutional creation/redemption pressure into one of 4 active rotation modes (plus Mode 0 transition), telling you which equity sleeve holds passive mechanical tailwinds right now.",
+            thresholds:
+              "Mode 1A · PASSIVE_GROWTH_GRIND: CB GREEN, Net GEX > 0, VIX < 16.5, COR1M < 26 & Growth Z ≥ 0 (passive mega-cap/growth grind continues) | Mode 1B · CYCLICAL_BROADENING: CB ≠ RED, VIX < 20, SPY/RSP < 50DMA & (Cyclical Z ≥ +0.8 or Expanding Credit) (breadth expands into cyclicals/equal-weight) | Mode 2A · POST_FLUSH_SNAPBACK: 20D VIX peak ≥ 24, VIX9D/VIX < 0.94 & COR1M dropped ≥ 6 pts (dealer Vanna fuels aggressive Growth & Cyclical rebound) | Mode 2B · FORCED_SAFETY_STAMPEDE: CB RED OR HY OAS 20D Δ ≥ +40 bps OR (VIX9D/VIX > 1.05 & Neg GEX) + Safety Z > Growth Z (or COR1M ≥ 38) (forced hiding in defensive sleeves & T-Bills) | Mode 0 · TRANSITION_MIXED: none of the 4 rules fire — balanced sleeve weights while watching flip triggers.",
+            action:
+              "Rotate sleeve weights to match the active mode: lean into Growth in Mode 1A, broaden into Cyclicals/equal-weight in Mode 1B, deploy into rebounders in Mode 2A, and hide in Safety/T-Bills (shorting crowded exits only if borrow < 5–10%) in Mode 2B. Stay balanced in Mode 0.",
           },
           {
             name: "Leveraged EOD Rebalance ($B) & Bear/Bull Flow Ratio",
-            formula: "Rebalance $ = AUM × L × (L − 1) × Daily Return  (across 15 leveraged/inverse ETFs: +3x, −3x, +2x, −1x)  |  Bear/Bull Ratio = 5D Creations(SQQQ+SOXS+SPXU) ÷ 5D Creations(TQQQ+SOXL+UPRO)",
+            formula: "Lev EOD Rebal ($) = Σ AUM × L × (L − 1) × Daily Return  (15 leveraged/inverse ETFs: +3x, −3x, +2x, −1x)  |  Bear/Bull Ratio = 5D Creations(Inverse 3x Bear ETFs) ÷ 5D Creations(Leveraged 3x Bull ETFs)",
             meaning:
-              "Leveraged ETFs must mechanically buy into up-days and sell into down-days right before the 4:00 PM close to reset their leverage target. Meanwhile, the Bear/Bull Ratio compares retail/hedge panic into 3x inverse ETFs versus bullish 3x ETFs.",
+              "Leveraged ETFs must mechanically buy into up-days and sell into down-days near the 4:00 PM close to keep their target leverage constant. Bear/Bull Flow Ratio compares 5-day inflows into 3x inverse crash bets versus 3x bullish leverage bets.",
             thresholds:
-              "Bear/Bull Ratio ≥ 1.5x – 2.0x = Elevated capitulation hedging (contrarian snapback fuel once fear peaks). Large EOD Rebalance ($B) = stronger final-30-minute market drift.",
-            whenRising:
-              "A surging Bear/Bull Ratio means traders are piling into inverse crash bets (SQQQ/SOXS/SPXU) — creating explosive short-covering fuel once selling stalls. Positive EOD rebalance $B pushes late-day momentum higher.",
-            whenFalling:
-              "A falling Bear/Bull Ratio means traders are abandoning hedges and chasing 3x longs (TQQQ/SOXL/UPRO), leaving the market more vulnerable to sharp air-pocket pullbacks.",
+              "Large positive EOD Rebal ($B) = mechanical late-day buying pressure; large negative = mechanical late-day selling pressure. Bear/Bull Ratio ≥ 1.5x – 2.0x = elevated capitulation hedging (contrarian snapback fuel once VIX9D/VIX < 0.94) | < 0.7x = complacent 3x bull chasing.",
             action:
-              "Watch for Bear/Bull Ratio ≥ 1.5–2.0x near VIX spikes (≥ 24); once VIX9D/VIX rolls below 0.94, pivot from defensive cash toward rebound leaders.",
+              "Avoid fading strong late-day drift when |Lev EOD Rebal| is elevated. When Bear/Bull Ratio surges above 1.5x–2.0x alongside a VIX spike (≥ 24), watch for VIX9D/VIX rolling below 0.94 to pivot from defense into rebound structures.",
           },
         ],
         howGroupWorksTogether:
-          "DFII10 60D Δ and Clock B Credit Impulse feed into the Macro Waterfall to rank the 5 major asset classes from macro fundamentals. At the same time, PCA Gap Radar catches where prices disagree with macro, and the 78-ETF Flow Z-Scores + Leveraged Rebalance/Bear-Bull Ratio show where real institutional cash is actually flowing today.",
+          "DFII10 60D Δ and Clock B Credit Impulse set the strategic 5-asset-class Waterfall order, PCA Residual Z flags where individual assets deviate ≥ 1.5σ from macro fair value, and the 4-State Rotation engine + Leveraged EOD Rebalance / Bear-Bull Ratio confirm where actual institutional cash is flowing today.",
         wholeCardOutcome:
-          "Outputs two concrete decisions: (1) The Macro Waterfall OVERWEIGHT (#1–#2) vs. UNDERWEIGHT (#4–#5) asset class ranking (Expansion + non-rising DFII10 → Equities & Commodities; Contraction + falling DFII10 → Duration & Gold; Rising DFII10 ≥ +15 bps → USD/T-Bills), and (2) The live 4-State Rotation Mode plus the Top 3 clickable Beneficiary tickers.",
+          "Translates macro theory into live portfolio rotation weights — defining OVERWEIGHT vs. UNDERWEIGHT asset classes, stretched fair-value deviations, and the active institutional sleeve regime.",
       },
       {
-        title: "Band 5 & Band 6 · Global Countries 12M & Top 5 Asymmetric Opportunities",
+        title: "Band 5 · Global Countries 12M Composite Weights & Borrow Gate",
         plainEnglish:
-          "Turns the big-picture macro weather into actionable global ETFs and your top 5 cross-engine trade shortlist right on the front page.",
+          "Ranks the 35-country global ETF universe using a transparent 4-factor weighted score (35% / 30% / 20% / 15%) and applies a live IBKR short-borrow cost gate before surfacing any short candidates.",
         items: [
           {
-            name: "Country 12M Composite Score & IBKR Borrow Gate",
-            formula: "Country Composite = Weighted blend of OECD CLI Momentum + Central Bank Policy Cycle + Terms-of-Trade + Equity Momentum (filtered against live IBKR annualized borrow fee %).",
+            name: "4-Factor Country Composite Weighting (100% Total)",
+            formula: "Composite = 0.35 × RelTrend_Pctl + 0.30 × MacroMom + 0.20 × FX_Carry + 0.15 × Breadth_RSI   [all sub-scores scaled 0–100]",
             meaning:
-              "Compares major global country ETFs side-by-side to spot economies entering accelerating tailwinds versus those trapped in slowing credit or tight policy, while making sure short candidates are actually cheap to borrow.",
+              "Blends volatility-adjusted relative price momentum with live leading macro cycles, interest-rate carry differentials, and trend-health confirmation so no single noisy input dominates the global ranking.",
             thresholds:
-              "Top 5 = highest macro tailwinds (Long candidates) | Bottom 5 = weakest tailwinds (Short candidates ONLY if live IBKR borrow fee < 10%/yr).",
-            whenRising:
-              "A rising country score signals improving local leading indicators, friendlier central-bank liquidity, and stronger export/currency support.",
-            whenFalling:
-              "A falling country score reflects weakening growth leads, tighter local liquidity, or worsening terms-of-trade.",
+              "35% Relative Trend vs. Global Benchmark (VT, or 62% SPY / 27% EFA / 11% EEM): vol-adjusted 0.5×6M + 0.5×12M excess log-return ÷ 63D RV, ranked 0–100 percentile across 35 countries  |  30% Macro Momentum: equal average of OECD CLI phase (EXPANSION 78, RECOVERY 62, SLOWDOWN 38, CONTRACTION 22, adjusted by 20×3M Δ), BIS Central Bank stance (EASING 72, HOLD 52, TIGHTENING 34), and 63D commodity export Terms-of-Trade (50 + 2.2 × mean 63D%, clipped 5–95)  |  20% FX Real-Rate Carry vs. USD: 50 + 7.5 × (Local Policy Rate − US 3M Rate), clipped 5–95 (50 neutral fallback)  |  15% Breadth & RSI Confirmation: base 50, ±22 vs 200D SMA, ±15 vs 50D SMA, +10 if RSI-14 is 50–70, −20 blow-off penalty if RSI-14 > 78, −10 falling-knife penalty if RSI-14 < 30 below 200D SMA.",
             action:
-              "Favor long exposure in the Top 5 countries during expanding global cycles. Only consider Bottom 5 shorts if IBKR borrow fees are below 10%/yr and Clock A supports risk.",
+              "Use the factor breakdown to verify WHY a country ranks high or low: strongest durable longs pair high Relative Trend with positive Macro Momentum and above-200D SMA breadth rather than carry alone.",
           },
           {
-            name: "Top 5 Cross-Engine Opportunities & Economy Resync Policy",
-            formula: "Cross-Engine Rank = Highest-scoring setups merged from Trade Ideas 2 (S1–S8, L1–L4), Cross-Asset Gaps, CTA, and Capital Flows PFE — strictly gated by Clock A Circuit Breaker bans.",
+            name: "Top 5 Long / Bottom 5 Short Cutoffs & IBKR Borrow Gate",
+            formula: "Top 5 = Highest 5 Composite Scores  |  Bottom 5 = Lowest 5 Composite Scores  |  Short Gate = Live IBKR Annualized Borrow Fee %",
             meaning:
-              "Surfaces the 5 best setups across the entire platform without needing to open every scanner tab first. The bottom Economy Resync button is a rare maintenance utility that reloads settled/slow economic history (excluding Options Replay) without bloating normal daily refreshes.",
+              "Extracts the top and bottom tail of the 35-country distribution for 12-month macro allocation, then protects short sellers from expensive locate fees and squeeze traps.",
             thresholds:
-              "Circuit Breaker RED automatically suppresses prohibited short-volatility/aggressive long setups. Economy Resync button is manual-only (heavy Neon DB transfer warning).",
-            whenRising:
-              "More high-scoring aligned opportunities indicate broad healthy cross-engine agreement across macro, flows, and technicals.",
-            whenFalling:
-              "Fewer qualifying setups or mostly defensive/cash entries warn you to stay patient and keep dry powder in SGOV/USFR.",
+              "Long Watchlist: Top 5 ranked countries (typically composite ≥ 65–70 and trading above 200D SMA). Short Watchlist: Bottom 5 ranked countries gated by live IBKR borrow fee: < 10%/yr = BORROW_OK (shortable / put spreads allowed) | ≥ 10%/yr = HIGH_BORROW_BLOCK (hard-blocked from direct shorting).",
             action:
-              "Never buy a Band 6 ticker blindly — click it straight into Stock Desk (/stock-xray) to verify cash quality and options skew, then size it in Risk Ledger (/risk-ledger).",
+              "Allocate 12M international tilts across Top 5 Longs when global credit supports risk. Never short a Bottom 5 country flagged HIGH_BORROW_BLOCK (≥ 10%/yr); skip it or express bearish views strictly with defined-risk puts/spreads.",
           },
         ],
         howGroupWorksTogether:
-          "Bands 5 and 6 act as the funnel at the bottom of Macro Command: Clock A safety rules, Clock B cycles, Band 4 Waterfall/Rotation signals, and live IBKR borrow fees all filter the full universe down to 5 global country longs/shorts and 5 top asymmetric trade ideas.",
+          "The 35% Trend + 30% Macro + 20% Carry + 15% Breadth weighting balances price reality, forward economic momentum, rate differentials, and technical exhaustion checks — then the live IBKR borrow fee gate filters out un-shortable or squeeze-prone Bottom 5 markets.",
         wholeCardOutcome:
-          "Locks in your actionable morning shortlist (Top 5 Long / Bottom 5 Short countries + Top 5 cross-engine trades) ready for single-stock verification in Stock Desk and 1% risk sizing in Risk Ledger.",
+          "Delivers an objective, repeatable global allocation shortlist of Top 5 Long countries and borrow-cleared Bottom 5 Short candidates sized inside your Band 3 3M–12M risk budget.",
       },
     ],
     scenarios: [
