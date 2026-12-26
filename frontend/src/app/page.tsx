@@ -76,6 +76,45 @@ export default function CommandCenterHomepage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [compactView, setCompactView] = useState<boolean>(true);
+  const [expandedBands, setExpandedBands] = useState<Record<string, boolean>>({
+    band_3: false,
+    band_4: false,
+    band_5: false,
+    band_6_table: false,
+  });
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("macropulse_home_compact_v1");
+      if (saved === "0") {
+        setCompactView(false);
+        setExpandedBands({ band_3: true, band_4: true, band_5: true, band_6_table: true });
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const applyViewMode = (isCompact: boolean) => {
+    setCompactView(isCompact);
+    setExpandedBands({
+      band_3: !isCompact,
+      band_4: !isCompact,
+      band_5: !isCompact,
+      band_6_table: !isCompact,
+    });
+    try {
+      window.localStorage.setItem("macropulse_home_compact_v1", isCompact ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const toggleBand = (key: string) => {
+    setExpandedBands((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   const [showEconomyConfirm, setShowEconomyConfirm] = useState(false);
   const [economyResyncState, setEconomyResyncState] = useState<{
     status: "IDLE" | "RUNNING" | "COMPLETED" | "FAILED";
@@ -167,6 +206,7 @@ export default function CommandCenterHomepage() {
     }
   };
 
+  const band0 = summary?.band_0_plain_english_briefing || null;
   const band1 = summary?.band_1_macro_command || {};
   const band2 = summary?.band_2_vol_gate || {};
   const band3 = summary?.band_3_horizon_allocation || {};
@@ -174,6 +214,33 @@ export default function CommandCenterHomepage() {
   const band5 = summary?.band_5_countries_12m || {};
   const band6 = summary?.band_6_top_opportunities || {};
   const warnings: string[] = Array.isArray(summary?.upstream_warnings) ? summary.upstream_warnings : [];
+
+  const postureBorderCls =
+    band0?.posture_code === "AGGRESSIVE_RISK_ON"
+      ? "border-l-emerald-400"
+      : band0?.posture_code === "DEFENSIVE_CAUTION"
+        ? "border-l-amber-400"
+        : band0?.posture_code === "CRISIS_HALT_SHORT_VOL"
+          ? "border-l-rose-500"
+          : "border-l-cyan-400";
+
+  const posturePillCls =
+    band0?.posture_code === "AGGRESSIVE_RISK_ON"
+      ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-300"
+      : band0?.posture_code === "DEFENSIVE_CAUTION"
+        ? "bg-amber-500/15 border-amber-500/50 text-amber-300"
+        : band0?.posture_code === "CRISIS_HALT_SHORT_VOL"
+          ? "bg-rose-500/15 border-rose-500/50 text-rose-300"
+          : "bg-cyan-500/15 border-cyan-500/45 text-cyan-300";
+
+  const briefingDotCls = (tone?: string) =>
+    tone === "POSITIVE"
+      ? "bg-emerald-400"
+      : tone === "CAUTION"
+        ? "bg-amber-400"
+        : tone === "DANGER"
+          ? "bg-rose-500"
+          : "bg-cyan-400";
 
   const cb = band1?.clock_a_circuit_breaker || {};
   const traj = band1?.clock_b_regime_trajectory || {};
@@ -240,6 +307,114 @@ export default function CommandCenterHomepage() {
           </button>
         </div>
       )}
+
+      {/* BAND 0: PLAIN-ENGLISH MARKET BRIEFING (ABOVE-THE-FOLD 60-SECOND COCKPIT) */}
+      <section className={`rounded-2xl bg-[#0c121e] border border-slate-800 border-l-4 ${postureBorderCls} p-5 space-y-4 shadow-xl`}>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-lg font-bold text-white tracking-tight">Market Briefing</h1>
+            {band0?.posture_label && (
+              <span className={`px-2.5 py-0.5 rounded-full border text-xs font-semibold ${posturePillCls}`}>
+                {band0.posture_label}
+              </span>
+            )}
+            {band0?.engines_total != null && (
+              <span className="px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-xs font-mono text-slate-200">
+                {band0.engines_agreeing}/{band0.engines_total} Engines Agree
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+            {band0?.as_of_date && (
+              <span className="text-slate-400">As of {band0.as_of_date}</span>
+            )}
+            <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+              <button
+                type="button"
+                onClick={() => applyViewMode(true)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                  compactView ? "bg-cyan-600/30 text-cyan-200" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                Briefing + Key Cards
+              </button>
+              <button
+                type="button"
+                onClick={() => applyViewMode(false)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                  !compactView ? "bg-cyan-600/30 text-cyan-200" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                Expand All Details
+              </button>
+            </div>
+            <ExplainPageLink slug="macro-command" />
+          </div>
+        </div>
+
+        {band0?.agreement_summary && (
+          <p className="text-sm text-slate-300 leading-relaxed">{band0.agreement_summary}</p>
+        )}
+
+        {!band0?.lines || band0.lines.length === 0 ? (
+          <div className="text-sm text-slate-400">
+            {loading ? "Loading plain-English market briefing..." : "Waiting for data sync to build today's market briefing."}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Left Column: Current Market Conditions */}
+            <div className="rounded-xl bg-slate-950/60 border border-slate-800/90 p-4 space-y-3">
+              <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
+                Current Market Conditions
+              </div>
+              <div className="space-y-2.5">
+                {band0.lines
+                  .filter((ln: any) => ln.group === "CONDITIONS")
+                  .map((ln: any) => (
+                    <div key={ln.id} className="flex items-start gap-2.5">
+                      <span className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${briefingDotCls(ln.tone)}`} />
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-bold text-slate-100">{ln.label}</div>
+                        <p className="text-sm text-slate-200 leading-relaxed">{ln.text}</p>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+
+            {/* Right Column: Action Plan & Top Ideas by Horizon */}
+            <div className="rounded-xl bg-slate-950/60 border border-slate-800/90 p-4 space-y-3">
+              <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
+                Action Plan &amp; Top Ideas by Horizon
+              </div>
+              <div className="space-y-2.5">
+                {band0.lines
+                  .filter((ln: any) => ln.group === "ACTIONS")
+                  .map((ln: any) => (
+                    <div key={ln.id} className="flex items-start gap-2.5">
+                      <span className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${briefingDotCls(ln.tone)}`} />
+                      <div className="flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-100">{ln.label}</span>
+                          {ln.deep_link && (
+                            <Link
+                              href={ln.deep_link}
+                              className="text-cyan-400 hover:text-cyan-300 text-xs font-mono shrink-0"
+                            >
+                              &rarr;
+                            </Link>
+                          )}
+                        </div>
+                        <p className="text-sm text-slate-200 leading-relaxed">{ln.text}</p>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* BAND 1: TWO-CLOCK MACRO COMMAND & IBKR BARBELL */}
       <section className="rounded-2xl bg-[#0c121e] border border-slate-800 p-5 space-y-4 shadow-xl">
@@ -863,12 +1038,30 @@ export default function CommandCenterHomepage() {
               Band 3 · 3-Horizon Unconstrained IBKR Allocation Matrix
             </h2>
           </div>
-          <span className="text-xs font-mono text-slate-400">
-            Includes <MetricTip term="CHANDELIER STOP">Chandelier Stop</MetricTip> &amp;{" "}
-            <MetricTip term="CAPITAL CYCLE 3.0">Capital Cycle 3.0</MetricTip>
-          </span>
+          <div className="flex items-center gap-3 text-xs font-mono">
+            <span className="hidden sm:inline text-slate-400">
+              Includes <MetricTip term="CHANDELIER STOP">Chandelier Stop</MetricTip> &amp;{" "}
+              <MetricTip term="CAPITAL CYCLE 3.0">Capital Cycle 3.0</MetricTip>
+            </span>
+            <button
+              type="button"
+              onClick={() => toggleBand("band_3")}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-bold cursor-pointer"
+            >
+              {expandedBands.band_3 ? "Collapse" : "Inspect Detailed Tables →"}
+            </button>
+          </div>
         </div>
 
+        {!expandedBands.band_3 ? (
+          <div className="text-xs font-mono text-slate-300 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {(band3?.horizons || []).map((hz: any) => `${hz.window}: ${hz.posture_badge}`).join("  •  ") ||
+                "3-Horizon IBKR Matrix ready — click to expand."}
+            </span>
+          </div>
+        ) : (
+        <>
         <p className="text-xs text-slate-300 leading-relaxed">
           {band3?.plain_english_summary}
         </p>
@@ -918,6 +1111,8 @@ export default function CommandCenterHomepage() {
             );
           })}
         </div>
+        </>
+        )}
       </section>
 
       {/* BAND 4: 6-12M CROSS-ASSET CAPITAL FLOW RADAR & "WHO IS LYING?" STRIP */}
@@ -929,12 +1124,35 @@ export default function CommandCenterHomepage() {
               Band 4 · 6–12M Cross-Asset Capital Flow Radar &amp; &ldquo;Who Is Lying?&rdquo; Strip
             </h2>
           </div>
-          <Link href="/cross-asset-alpha" className="text-xs font-mono text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1">
-            <span>Open Cross-Asset Gap Radar</span>
-            <ChevronRight className="h-3.5 w-3.5" />
-          </Link>
+          <div className="flex items-center gap-3 text-xs font-mono">
+            <Link href="/cross-asset-alpha" className="text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1">
+              <span>Open Cross-Asset Gap Radar</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => toggleBand("band_4")}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-bold cursor-pointer"
+            >
+              {expandedBands.band_4 ? "Collapse" : "Inspect Detailed Tables →"}
+            </button>
+          </div>
         </div>
 
+        {!expandedBands.band_4 ? (
+          <div className="text-xs font-mono text-slate-300">
+            Rotation: <strong className="text-cyan-300">{String(band4?.institutional_rotation?.rotation_regime || "N/A").replace(/_/g, " ")}</strong>
+            {"  •  "}Macro Waterfall Top:{" "}
+            <strong className="text-emerald-300">
+              {(band4?.macro_waterfall?.ranked_assets || [])
+                .filter((a: any) => a.preference === "OVERWEIGHT")
+                .map((a: any) => a.asset_class)
+                .join(", ") || "N/A"}
+            </strong>
+            {"  •  "}Actionable PCA Gaps: <strong>{(band4?.top_fair_value_gaps || []).length}</strong>
+          </div>
+        ) : (
+        <>
         <p className="text-xs text-slate-300 leading-relaxed">{band4?.plain_english_summary}</p>
 
         {/* Macro Waterfall Preference Bar */}
@@ -1226,6 +1444,8 @@ export default function CommandCenterHomepage() {
             </div>
           );
         })()}
+        </>
+        )}
       </section>
 
       {/* BAND 5: GLOBAL COUNTRIES 12-MONTH ALLOCATION (TOP 5 LONGS / BOTTOM 5 SHORTS ONLY) */}
@@ -1237,12 +1457,35 @@ export default function CommandCenterHomepage() {
               Band 5 · Global Countries 12-Month Allocation (Top 5 Longs &amp; Bottom 5 Shorts)
             </h2>
           </div>
-          <Link href="/global-grid" className="text-xs font-mono text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1">
-            <span>Full Global GRID ({band5?.universe_scored_count ?? 0} scored)</span>
-            <ChevronRight className="h-3.5 w-3.5" />
-          </Link>
+          <div className="flex items-center gap-3 text-xs font-mono">
+            <Link href="/global-grid" className="text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1">
+              <span>Full Global GRID ({band5?.universe_scored_count ?? 0} scored)</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => toggleBand("band_5")}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-bold cursor-pointer"
+            >
+              {expandedBands.band_5 ? "Collapse" : "Inspect Detailed Tables →"}
+            </button>
+          </div>
         </div>
 
+        {!expandedBands.band_5 ? (
+          <div className="text-xs font-mono text-slate-300">
+            Top Longs:{" "}
+            <strong className="text-emerald-300">
+              {(band5?.top_5_longs || []).slice(0, 3).map((r: any) => `$${r.ticker}`).join(", ") || "N/A"}
+            </strong>
+            {"  •  "}Bottom Shorts:{" "}
+            <strong className="text-rose-300">
+              {(band5?.bottom_5_shorts || []).slice(0, 3).map((r: any) => `$${r.ticker}`).join(", ") || "N/A"}
+            </strong>
+            {" "}— Click to expand full 4-factor rankings.
+          </div>
+        ) : (
+        <>
         <p className="text-xs text-slate-300 leading-relaxed">
           {band5?.plain_english_summary}
         </p>
@@ -1330,6 +1573,8 @@ export default function CommandCenterHomepage() {
             </div>
           </div>
         )}
+        </>
+        )}
       </section>
 
       {/* BAND 6: TOP 5 ASYMMETRIC OPPORTUNITIES + ACTIONABLE VERDICT & NEXT TRADE ADVISOR */}
@@ -1341,12 +1586,30 @@ export default function CommandCenterHomepage() {
               Band 6 · Top 5 Asymmetric Opportunities Right Now &amp; Next Trade Advisor
             </h2>
           </div>
-          <Link href="/trade-ideas-2" className="text-xs font-mono text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1">
-            <span>Open Full Trade Ideas 2.0</span>
-            <ChevronRight className="h-3.5 w-3.5" />
-          </Link>
+          <div className="flex items-center gap-3 text-xs font-mono">
+            <Link href="/trade-ideas-2" className="text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1">
+              <span>Open Full Trade Ideas 2.0</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => toggleBand("band_6_table")}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-bold cursor-pointer"
+            >
+              {expandedBands.band_6_table ? "Hide Table" : "Inspect Detailed Tables →"}
+            </button>
+          </div>
         </div>
 
+        {!expandedBands.band_6_table ? (
+          <div className="text-xs font-mono text-slate-300">
+            Top Picks:{" "}
+            <strong className="text-cyan-300">
+              {(band6?.opportunities || []).slice(0, 5).map((op: any) => `$${op.ticker} (${op.direction})`).join(" • ") || "None cached"}
+            </strong>
+          </div>
+        ) : (
+        <>
         <p className="text-xs text-slate-300 leading-relaxed">{band6?.plain_english_summary}</p>
 
         {band6?.status === "CACHE_EMPTY" ? (
@@ -1410,8 +1673,10 @@ export default function CommandCenterHomepage() {
             </table>
           </div>
         )}
+        </>
+        )}
 
-        {/* Actionable Verdict + Where & What to Look Next */}
+        {/* Actionable Verdict + Where & What to Look Next (Always Visible) */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
           <div className="rounded-xl bg-slate-950/80 border border-cyan-500/35 p-4 space-y-2">
             <div className="flex items-center gap-2 text-xs font-mono font-bold text-cyan-300 uppercase">

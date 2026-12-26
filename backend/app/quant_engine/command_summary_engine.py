@@ -1788,6 +1788,7 @@ class CommandSummaryEngine:
             "band_5_countries_12m": band_5,
             "band_6_top_opportunities": band_6,
         }
+        payload["band_0_plain_english_briefing"] = build_plain_english_briefing(payload)
 
         if not force_refresh:
             with _MEM_LOCK:
@@ -1821,3 +1822,390 @@ def _safe_harvest_commodity_carry() -> Dict[str, Any]:
             return extract_physical_commodity_carry_feed(db)
     except Exception:
         return {"status": "DATA_UNAVAILABLE", "top_backwardation": [], "top_contango": []}
+
+
+# Raw internal enum tokens that MUST NEVER appear inside Band 0 plain-English text
+_FORBIDDEN_RAW_ENUMS = (
+    "TRANSITION_MIXED",
+    "DATA_UNAVAILABLE",
+    "CACHE_EMPTY",
+    "HALT_ALL_SHORT_VOL",
+    "HALT_SHORT_VOL",
+    "PFE_5D",
+    "VIX9D_VIX_INVERTED",
+    "FORCED_SAFETY_STAMPEDE",
+    "PASSIVE_GROWTH_GRIND",
+    "CYCLICAL_BROADENING",
+    "POST_FLUSH_SNAPBACK",
+    "DEFENSIVE_DEFINED_RISK_ONLY",
+    "HARVEST_DEFINED_RISK_VRP",
+    "BUY_CHEAP_CONVEXITY",
+    "SELECTIVE_DIRECTIONAL_SPREADS",
+    "BUBBLE_CLIMAX",
+    "CRASH_CLIMAX",
+    "DANGEROUS_DIVERGENCE",
+    "FULL_CONFIRMATION",
+    "MIXED_SIGNALS",
+)
+
+
+def _scrub_plain_english(text: str) -> str:
+    """Final safety guardrail ensuring zero internal enum strings leak into Band 0 copy."""
+    out = str(text or "")
+    replacements = {
+        "TRANSITION_MIXED": "mixed rotation",
+        "DATA_UNAVAILABLE": "waiting for data sync",
+        "CACHE_EMPTY": "waiting for data sync",
+        "HALT_ALL_SHORT_VOL": "pause option selling",
+        "HALT_SHORT_VOL": "pause option selling",
+        "PFE_5D": "passive fund buying",
+        "VIX9D_VIX_INVERTED": "rising short-term fear",
+        "FORCED_SAFETY_STAMPEDE": "flight to safety",
+        "PASSIVE_GROWTH_GRIND": "steady climb in growth stocks",
+        "CYCLICAL_BROADENING": "broader rally into everyday economic stocks",
+        "POST_FLUSH_SNAPBACK": "rebound after a sharp selloff",
+        "DEFENSIVE_DEFINED_RISK_ONLY": "capped-risk trades only",
+        "HARVEST_DEFINED_RISK_VRP": "steady income spreads with capped risk",
+        "BUY_CHEAP_CONVEXITY": "affordable crash protection and directional options",
+        "SELECTIVE_DIRECTIONAL_SPREADS": "selective capped-risk option trades",
+        "BUBBLE_CLIMAX": "stretched rally risk",
+        "CRASH_CLIMAX": "steep selloff exhaustion",
+        "DANGEROUS_DIVERGENCE": "warning mismatch between stock buying and bank plumbing",
+        "FULL_CONFIRMATION": "broad agreement across signals",
+        "MIXED_SIGNALS": "mixed signals",
+    }
+    for raw, clean in replacements.items():
+        if raw in out:
+            out = out.replace(raw, clean)
+    return out
+
+
+def _human_regime_phrase(label: str, quad: str) -> str:
+    u = str(label or "").upper()
+    q = str(quad or "").upper()
+    if "GOLDILOCKS" in u or "1" in q:
+        return "steady growth with cooling inflation"
+    if "REFLATION" in u or "2" in q:
+        return "speeding-up growth alongside firmer prices"
+    if "STAGFLATION" in u or "INFLATION" in u or "3" in q:
+        return "slowing growth while prices stay sticky"
+    if "DEFLATION" in u or "4" in q:
+        return "cooling growth with easing inflation"
+    return "waiting for data sync on the broader economic backdrop"
+
+
+def _human_rotation_phrase(reg: str) -> str:
+    u = str(reg or "").upper()
+    if u in ("PASSIVE_GROWTH_GRIND", "GROWTH_EXPANSION"):
+        return "big funds are steadily adding to large growth stocks"
+    if u in ("CYCLICAL_BROADENING", "CYCLICAL_ROTATION"):
+        return "big funds are spreading money beyond mega-caps into industrials and everyday economic sectors"
+    if u == "POST_FLUSH_SNAPBACK":
+        return "buyers are stepping back in after a sharp market shakeout"
+    if u in ("FORCED_SAFETY_STAMPEDE", "SAFETY_DE_RISKING", "LIQUIDATION_FLUSH"):
+        return "big funds are moving defensively into safer sectors and short-term cash"
+    if u in ("TRANSITION_MIXED", "MIXED"):
+        return "institutional fund flows are mixed without a single dominant leader yet"
+    return "waiting for data sync on institutional fund flows"
+
+
+def build_plain_english_briefing(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Deterministic, zero-jargon Band 0 briefing (<5ms, zero LLM calls, zero mock data).
+    Translates already-loaded Bands 1–6 into 8 concise everyday-English lines.
+    """
+    b1 = (payload or {}).get("band_1_macro_command") or {}
+    b2 = (payload or {}).get("band_2_vol_gate") or {}
+    b3 = (payload or {}).get("band_3_horizon_allocation") or {}
+    b4 = (payload or {}).get("band_4_capital_flows") or {}
+    b5 = (payload or {}).get("band_5_countries_12m") or {}
+    b6 = (payload or {}).get("band_6_top_opportunities") or {}
+
+    cb = b1.get("clock_a_circuit_breaker") or {}
+    traj = b1.get("clock_b_regime_trajectory") or {}
+    gci = traj.get("global_credit_impulse") or {}
+    barbell = b1.get("ibkr_barbell") or {}
+    vp_h = b1.get("vp_climax_breadth") or {}
+    bb_macro = b1.get("buyback_shareholder_yield_macro") or {}
+    actual_exp = barbell.get("actual_exposures_pct") or {}
+    kiss_eq = actual_exp.get("VT") if actual_exp.get("VT") is not None else actual_exp.get("equities")
+
+    inst_rot = b4.get("institutional_rotation") or {}
+    rot_regime = str(inst_rot.get("rotation_regime") or "").upper()
+    cc_hl = b4.get("commodity_carry_highlight") or {}
+    cta_flows = b4.get("cta_flows") or {}
+    waterfall = b4.get("macro_waterfall") or {}
+
+    cb_status = str(cb.get("status") or "").upper()
+    vix9d_vix = b2.get("vix9d_vix_ratio")
+    vrp_z = b2.get("vrp_30d_z_252d")
+    vol_posture = str(b2.get("permitted_options_posture") or "").upper()
+    lppl_alerts = [a for a in (vp_h.get("lppl_climax_alerts") or []) if isinstance(a, dict)]
+    index_climax = [a for a in lppl_alerts if str(a.get("ticker") or "").upper() in ("SPY", "QQQ", "IWM")]
+
+    # --- 5-Pillar Agreement Check ---
+    # 1. Macro / KISS-Lite
+    p1_on = bool(
+        (kiss_eq is not None and float(kiss_eq) >= 60.0)
+        or (kiss_eq is None and str(traj.get("active_regime_label") or "").upper() in ("GOLDILOCKS", "REFLATION"))
+    )
+    # 2. Funding Plumbing Circuit Breaker
+    p2_on = cb_status == "GREEN"
+    # 3. Vol & Options Gate
+    p3_on = bool(
+        (vix9d_vix is not None and float(vix9d_vix) < 1.0)
+        and vol_posture not in ("HALT_ALL_SHORT_VOL", "HALT_SHORT_VOL", "DEFENSIVE_DEFINED_RISK_ONLY")
+        and (vrp_z is None or float(vrp_z) > -1.5)
+    )
+    # 4. Capital Flows Regime
+    p4_on = rot_regime in (
+        "PASSIVE_GROWTH_GRIND",
+        "CYCLICAL_BROADENING",
+        "POST_FLUSH_SNAPBACK",
+        "GROWTH_EXPANSION",
+        "CYCLICAL_ROTATION",
+    )
+    # 5. Cross-Asset / CTA & Market Breadth (handles both list and dict shapes of cta_flows)
+    cta_eq_dir = ""
+    if isinstance(cta_flows, dict):
+        cta_eq_dir = str(cta_flows.get("equities") or cta_flows.get("equity_trend") or "").upper()
+    elif isinstance(cta_flows, list):
+        eq_sigs = [
+            str(x.get("cta_signal") or x.get("signal") or x.get("trend_state") or "").upper()
+            for x in cta_flows
+            if isinstance(x, dict) and str(x.get("asset_class") or "").upper() in ("EQUITY", "EQUITIES", "INDEX")
+        ]
+        bull_c = sum(1 for s in eq_sigs if "LONG" in s or "BULL" in s)
+        bear_c = sum(1 for s in eq_sigs if "SHORT" in s or "BEAR" in s)
+        cta_eq_dir = "SHORT" if bear_c > bull_c else ("LONG" if bull_c > bear_c else "")
+    narrow_warn = bool(vp_h.get("narrow_breadth_warning"))
+    p5_on = bool(
+        "SHORT" not in cta_eq_dir
+        and "BEAR" not in cta_eq_dir
+        and len(index_climax) == 0
+        and not narrow_warn
+    )
+
+    pillars = [
+        ("the broader economy", p1_on),
+        ("bank funding", p2_on),
+        ("market fear gauges", p3_on),
+        ("big-money fund flows", p4_on),
+        ("market breadth and trend", p5_on),
+    ]
+    engines_agreeing = sum(1 for _, ok in pillars if ok)
+    engines_total = 5
+    dissenters = [name for name, ok in pillars if not ok]
+
+    # --- Posture Code & Plain-English Label ---
+    if (
+        cb_status == "RED"
+        or vol_posture in ("HALT_ALL_SHORT_VOL", "HALT_SHORT_VOL")
+        or rot_regime in ("LIQUIDATION_FLUSH", "FORCED_SAFETY_STAMPEDE")
+    ):
+        posture_code = "CRISIS_HALT_SHORT_VOL"
+        posture_label = "High-Stress Alert — Protect Capital & Pause Option Selling"
+        weather_tone = "DANGER"
+    elif cb_status == "AMBER" or engines_agreeing <= 2:
+        posture_code = "DEFENSIVE_CAUTION"
+        posture_label = "Cautious Market — Trim Risk & Hold More Cash"
+        weather_tone = "CAUTION"
+    elif engines_agreeing >= 4 and cb_status == "GREEN" and not index_climax:
+        posture_code = "AGGRESSIVE_RISK_ON"
+        posture_label = "Favorable Conditions — Stay Fully Invested"
+        weather_tone = "POSITIVE"
+    else:
+        posture_code = "SELECTIVE_ROTATION"
+        posture_label = "Selective Rotation — Stay Invested, Be Picky"
+        weather_tone = "NEUTRAL"
+
+    if engines_agreeing == 5:
+        agreement_summary = "All 5 of our main market checks agree that conditions are supportive."
+    elif len(dissenters) == 1:
+        agreement_summary = f"{engines_agreeing} of 5 engines agree — only {dissenters[0]} shows caution right now."
+    elif engines_agreeing == 0:
+        agreement_summary = "0 of 5 engines give a clear green light — protect cash while signals reset."
+    else:
+        agreement_summary = f"{engines_agreeing} of 5 engines agree — stay selective while {', '.join(dissenters[:2])} cool off."
+
+    # --- Line 1: big_picture ---
+    reg_phrase = _human_regime_phrase(traj.get("active_regime_label", ""), traj.get("hedgeye_quad", ""))
+    if "waiting for data sync" in reg_phrase:
+        big_picture_text = "Waiting for data sync on the broader economic backdrop before setting today's weather call."
+    else:
+        big_picture_text = (
+            f"The economy looks like {reg_phrase}. "
+            f"{engines_agreeing} out of {engines_total} checks are aligned with this {posture_label.split('—')[0].strip().lower()} backdrop."
+        )
+
+    # --- Line 2: money_credit ---
+    cycle_bias = str(gci.get("global_cycle_bias") or "").upper()
+    hy_chg = cb.get("hy_oas_chg_20d_bps")
+    if cb_status not in ("GREEN", "AMBER", "RED"):
+        money_text = "Waiting for data sync on bank funding and corporate lending health."
+        money_tone = "NEUTRAL"
+    else:
+        if cb_status == "GREEN":
+            plumb_part = "Bank funding is calm and cash is moving normally through the financial system."
+            money_tone = "POSITIVE"
+        elif cb_status == "AMBER":
+            plumb_part = "Bank funding shows one early caution sign, so keep a little extra cash buffer handy."
+            money_tone = "CAUTION"
+        else:
+            plumb_part = "Bank funding is under serious stress — lenders are tightening cash right away."
+            money_tone = "DANGER"
+
+        if hy_chg is not None and float(hy_chg) > 25:
+            cred_part = "Riskier companies are paying more to borrow compared with last month."
+        elif hy_chg is not None and float(hy_chg) < -10:
+            cred_part = "Corporate borrowing costs have eased over the past month."
+        else:
+            cred_part = "Corporate borrowing costs are steady."
+
+        if cycle_bias == "EXPANSION":
+            imp_part = "Global lending is picking up speed."
+        elif cycle_bias == "CONTRACTION":
+            imp_part = "Global lending is slowing down."
+        elif cycle_bias == "MIXED":
+            imp_part = "Global lending is mixed across major regions."
+        else:
+            imp_part = ""
+        money_text = " ".join(x for x in (plumb_part, cred_part, imp_part) if x)
+
+    # --- Line 3: big_money_flows ---
+    rot_phrase = _human_rotation_phrase(rot_regime)
+    conv = str(b4.get("convergence_status") or "").upper()
+    flows_tone = "POSITIVE" if p4_on else ("DANGER" if rot_regime in ("FORCED_SAFETY_STAMPEDE", "LIQUIDATION_FLUSH") else "NEUTRAL")
+    conv_note = (
+        " One caution: stock buying is not yet backed by calm bank funding."
+        if conv == "DANGEROUS_DIVERGENCE"
+        else (" Real-time fund flows line up cleanly with our broader macro view." if conv == "FULL_CONFIRMATION" else "")
+    )
+    if rot_regime and "waiting for data sync" not in rot_phrase:
+        flows_text = f"Right now, {rot_phrase}.{conv_note}"
+    else:
+        flows_text = "Waiting for data sync on where institutional funds are moving."
+    if flows_tone == "POSITIVE" and conv == "DANGEROUS_DIVERGENCE":
+        flows_tone = "CAUTION"
+
+    # --- Line 4: nearest_risk ---
+    upcoming = b2.get("upcoming_catalysts") or []
+    risk_parts: List[str] = []
+    risk_tone = "NEUTRAL"
+    if vix9d_vix is not None and float(vix9d_vix) >= 1.0:
+        risk_parts.append("Short-term market fear is running hotter than normal next-month levels.")
+        risk_tone = "DANGER" if float(vix9d_vix) >= 1.05 else "CAUTION"
+    if lppl_alerts:
+        top_a = lppl_alerts[0]
+        kind = "a stretched rally prone to a sudden pullback" if top_a.get("climax_type") == "BUBBLE_CLIMAX" else "steep selloff exhaustion that can swing sharply"
+        days_s = f" over roughly the next {top_a['days_to_tc']} days" if top_a.get("days_to_tc") is not None else ""
+        risk_parts.append(f"Watch {top_a.get('ticker')}: price action shows {kind}{days_s}.")
+        if risk_tone == "NEUTRAL":
+            risk_tone = "CAUTION"
+    if upcoming and isinstance(upcoming[0], dict):
+        ev = upcoming[0]
+        d_away = ev.get("trading_days_away")
+        when_s = "very soon" if (d_away is not None and d_away <= 3) else (f"in {d_away} trading days" if d_away is not None else "ahead")
+        risk_parts.append(f"Next major scheduled market event: {ev.get('event')} {when_s}.")
+        if d_away is not None and d_away <= 3 and risk_tone == "NEUTRAL":
+            risk_tone = "CAUTION"
+    if not risk_parts:
+        risk_text = "No immediate panic signal is flashing; keep standard stops and watch upcoming economic releases."
+        risk_tone = "POSITIVE"
+    else:
+        risk_text = " ".join(risk_parts[:2])
+
+    # --- Line 5: portfolio_posture ---
+    core_pct = barbell.get("kiss_lite_pct")
+    tbill_pct = barbell.get("tbill_collateral_pct")
+    short_ok = barbell.get("short_vol_allowed")
+    if core_pct is not None and tbill_pct is not None:
+        opt_rule = (
+            "Steady capped-risk option income trades are allowed."
+            if short_ok
+            else "Pause selling options for income and stick to capped-risk protection or cash."
+        )
+        posture_text = (
+            f"Keep about {core_pct:.0f}% in long-term core holdings (global stocks and gold) "
+            f"and {tbill_pct:.0f}% in safe short-term Treasury bills (SGOV). {opt_rule}"
+        )
+        posture_tone = "POSITIVE" if short_ok else ("DANGER" if cb_status == "RED" else "CAUTION")
+    else:
+        posture_text = "Waiting for data sync to confirm today's split between core holdings and safe short-term Treasury bills."
+        posture_tone = "NEUTRAL"
+
+    # --- Line 6: idea_3m ---
+    top_ops = b6.get("opportunities") or []
+    if posture_code == "CRISIS_HALT_SHORT_VOL":
+        i3_text = "Stay patient and protect capital; look only at capped-risk downside protection or hold cash until fear cools."
+        i3_tone = "DANGER"
+    elif top_ops:
+        op0 = top_ops[0]
+        dir_word = "bearish" if str(op0.get("direction") or "").upper() == "SHORT" else "bullish"
+        i3_text = (
+            f"Top near-term setup leans {dir_word} on {op0.get('ticker')} — "
+            f"size small with a strict 1% maximum loss limit."
+        )
+        i3_tone = "POSITIVE" if posture_code == "AGGRESSIVE_RISK_ON" else "NEUTRAL"
+    else:
+        i3_text = "Waiting for data sync on top fast-moving ideas; keep new trades small and strictly capped in risk."
+        i3_tone = "NEUTRAL"
+
+    # --- Line 7: idea_6_12m ---
+    ranked_wf = waterfall.get("ranked_assets") or []
+    ow_assets = [a.get("asset_class") for a in ranked_wf if a.get("preference") == "OVERWEIGHT" and a.get("asset_class")]
+    top_back = cc_hl.get("top_backwardation") or []
+    top_countries = [c.get("country") for c in (b5.get("top_5_longs") or [])[:2] if c.get("country")]
+    parts_612: List[str] = []
+    if ow_assets:
+        parts_612.append(f"Macro tailwinds favor {' and '.join(str(x).lower() for x in ow_assets[:2])}")
+    if top_back:
+        parts_612.append(f"physical {str(top_back[0].get('name') or top_back[0].get('symbol')).split('(')[0].strip().lower()} offers positive storage-curve carry")
+    if top_countries:
+        parts_612.append(f"top-ranked international markets include {' and '.join(top_countries)}")
+    if parts_612:
+        joined_612 = "; ".join(parts_612) + "."
+        i612_text = joined_612[0].upper() + joined_612[1:]
+        i612_tone = "POSITIVE"
+    else:
+        i612_text = "Waiting for data sync on 6 to 12 month asset, country, and commodity rankings."
+        i612_tone = "NEUTRAL"
+
+    # --- Line 8: idea_12_36m ---
+    bb_gross = bb_macro.get("us_ttm_gross_buybacks_bn")
+    if bb_gross is not None and float(bb_gross) > 0:
+        i1236_text = (
+            f"US companies bought back roughly ${float(bb_gross):,.0f}B of their own shares over the past year — "
+            "favor steady cash-generating businesses returning real money to shareholders and industries with tight new supply."
+        )
+        i1236_tone = "POSITIVE"
+    else:
+        i1236_text = (
+            "Anchor long-term wealth in steady cash-generating businesses that return cash to shareholders "
+            "and in industries where supply is slow to expand."
+        )
+        i1236_tone = "NEUTRAL"
+
+    as_of_raw = str((payload or {}).get("as_of_utc") or "")
+    as_of_date = as_of_raw[:10] if len(as_of_raw) >= 10 else datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    lines = [
+        {"id": "big_picture", "group": "CONDITIONS", "label": "Today's Market Weather", "tone": weather_tone, "text": _scrub_plain_english(big_picture_text)},
+        {"id": "money_credit", "group": "CONDITIONS", "label": "Money & Credit Health", "tone": money_tone, "text": _scrub_plain_english(money_text)},
+        {"id": "big_money_flows", "group": "CONDITIONS", "label": "Where Big Money Is Flowing", "tone": flows_tone, "text": _scrub_plain_english(flows_text)},
+        {"id": "nearest_risk", "group": "CONDITIONS", "label": "Nearest Risk to Watch", "tone": risk_tone, "text": _scrub_plain_english(risk_text)},
+        {"id": "portfolio_posture", "group": "ACTIONS", "label": "Portfolio Posture Today", "tone": posture_tone, "text": _scrub_plain_english(posture_text)},
+        {"id": "idea_3m", "group": "ACTIONS", "label": "Next 0–3 Months (Fast / Speculative)", "tone": i3_tone, "text": _scrub_plain_english(i3_text), "deep_link": "/trade-ideas-2"},
+        {"id": "idea_6_12m", "group": "ACTIONS", "label": "Next 6–12 Months (Macro, Factors & Themes)", "tone": i612_tone, "text": _scrub_plain_english(i612_text), "deep_link": "/trade-ideas-2"},
+        {"id": "idea_12_36m", "group": "ACTIONS", "label": "Next 12–36 Months (Long-Term Compounding)", "tone": i1236_tone, "text": _scrub_plain_english(i1236_text), "deep_link": "/trade-ideas-2"},
+    ]
+
+    return {
+        "as_of_date": as_of_date,
+        "posture_code": posture_code,
+        "posture_label": posture_label,
+        "engines_agreeing": engines_agreeing,
+        "engines_total": engines_total,
+        "agreement_summary": _scrub_plain_english(agreement_summary),
+        "lines": lines,
+    }

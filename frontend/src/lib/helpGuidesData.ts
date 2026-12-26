@@ -68,6 +68,27 @@ export const HELP_GUIDES: Record<HelpSlug, HelpGuide> = {
       "Read left to right: Clock A immediately sets your survival posture (IBKR Barbell), while Clock B plus the 4-State Rotation Strip steer where capital flows across Bands 2–5, producing the Top 5 ranked trade ideas in Band 6.",
     sections: [
       {
+        title: "Band 0 · Plain-English Market Briefing & View Modes",
+        plainEnglish:
+          "Start your morning here — an 8-line, jargon-free 60-second summary translating all six technical bands below into plain English before you inspect any charts or tables.",
+        items: [
+          {
+            name: "Posture Accent Bar, Engine Agreement & View Mode Toggle",
+            formula: "5-Pillar Check = Macro/KISS-Lite + Funding Plumbing + Vol Gate + Capital Flows + CTA/Breadth",
+            meaning:
+              "Color-codes the entire market posture at a glance (Emerald = favorable risk-on, Cyan = selective rotation, Amber = defensive caution, Rose = high-stress alert) and shows how many of the 5 core engines agree.",
+            thresholds:
+              "Briefing + Key Cards (default, saved in localStorage) collapses heavy tables in Bands 3–6 into 1-line previews while keeping Band 0, Bands 1–2, and the bottom Actionable Verdict always visible. Click Expand All Details to open all tables at once.",
+            action:
+              "Read the left column (Current Market Conditions) first, then follow the right column (Action Plan & Top Ideas by Horizon) to verify sizing and next steps.",
+          },
+        ],
+        howGroupWorksTogether:
+          "Generated deterministically in under 10ms directly from the live DB-hydrated data inside Bands 1–6 — zero LLM latency and zero mock values.",
+        wholeCardOutcome:
+          "Tells any investor in 60 seconds whether to stay invested, rotate selectively, hold extra Treasury bills, or pause option selling before diving into technical detail.",
+      },
+      {
         title: "Band 1A · Clock A Early Risk-Off Circuit Breaker (4 Live Plumbing Alarms)",
         plainEnglish:
           "Clock A checks the pipes underneath the stock market. Stocks often look calm right up until bank cash, junk bonds, or short-term options suddenly snap. These four formulas act as early smoke detectors.",
